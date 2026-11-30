@@ -37,6 +37,15 @@ lo, hi = tsr.bounding_box("Body2")
 near(hi[0] - lo[0], 3.8 + 2.8 + ba)
 near(hi[1] - lo[1], 0.1)
 
+# Symmetric: half the depth each side of the sketch; the flat is the same size.
+f = [x for x in tsr.features() if x["command"] == "tsr.sheet.contourFlange"][0]
+tsr.edit_feature(f["id"], extent="Symmetric")
+lo, hi = tsr.bounding_box("Body1")
+near(lo[2], -1.0); near(hi[2], 1.0)
+near(tsr.mass_properties("Body1")["volume"], m["volume"])
+near(tsr.mass_properties("Body2")["volume"], m["volume"])
+tsr.edit_feature(f["id"], extent="One Side")
+
 # Side 2: the material outside the turn (the profile is the inner face).
 tsr.new_document()
 L_profile()

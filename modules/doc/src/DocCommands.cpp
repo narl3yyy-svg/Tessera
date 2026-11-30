@@ -5857,6 +5857,8 @@ public:
     sheetDef(def_, kCmdSheetContourFlange, "Contour Flange", "Makes a sheet metal body along an open profile of lines "
              "(an L, a U, a Z ...): each corner becomes a bend.", "sheet-contour", "Create");
     def_.inputs = {sketchInput(),
+                   choice("extent", "Direction", {"One Side", "Symmetric"},
+                          "One Side: carried from the sketch one way. Symmetric: half the distance each way."),
                    {.id = "distance", .label = "Distance", .tooltip = "How far the profile is carried, square to its sketch.",
                     .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter},
                    choice("side", "Side", {"Side 1", "Side 2"},
@@ -5869,7 +5871,7 @@ public:
                     "(0 inside .. 1 outside); sets how long bends are when flat.",
                     .type = InputType::Real, .defaultValue = 0.44, .unit = Unit::None, .min = 0.0, .max = 1.0},
                    {.id = "flip", .label = "Flip", .tooltip = "Carry the profile the other way.", .type = InputType::Bool,
-                    .defaultValue = false}};
+                    .defaultValue = false, .visibleWhen = "extent=One Side"}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5938,8 +5940,15 @@ public:
     const double t = getReal(in, "thickness"), r = getReal(in, "bendRadius"), k = getReal(in, "kFactor");
     try {
       const gp_Dir n = doc.planeFrame(rec->plane, rec->offset).Direction();
-      cf = kernel::contourFlange(chain(doc, *rec), {n.X(), n.Y(), n.Z()}, t, r, k, getReal(in, "distance"),
-                                 getString(in, "side") == "Side 2", getBool(in, "flip"));
+      auto points = chain(doc, *rec);
+      const bool symmetric = in.count("extent") && getString(in, "extent") == "Symmetric";
+      if (symmetric)   // the profile moved back half the distance, carried the whole way
+        for (auto& p : points) {
+          const double h = getReal(in, "distance") / 2;
+          p = {p.x - n.X() * h, p.y - n.Y() * h, p.z - n.Z() * h};
+        }
+      cf = kernel::contourFlange(points, {n.X(), n.Y(), n.Z()}, t, r, k, getReal(in, "distance"),
+                                 getString(in, "side") == "Side 2", !symmetric && getBool(in, "flip"));
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     } catch (const sketch::SketchError& e) {
