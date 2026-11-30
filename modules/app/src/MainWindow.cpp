@@ -1147,6 +1147,13 @@ void MainWindow::buildShortcuts() {
     if (editor_ || active_) return;
     if (auto err = copyBodies(viewport_->selectedBodies()); !err.isEmpty()) statusBar()->showMessage(err, 4000);
   });
+  add(QKeySequence::SelectAll, [this] {
+    if (editor_ || active_) return;
+    QStringList all;
+    for (const auto& b : session_.document().bodies())
+      if (viewport_->isBodyVisible(qs(b.name))) all << qs(b.name);
+    viewport_->selectItems(all, {});
+  });
   add(QKeySequence::Paste, [this] {
     if (editor_ || active_) return;
     if (auto err = pasteBodies(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
