@@ -2576,6 +2576,24 @@ bool SketchEditor::editText(sketch::Text& t, bool isNew) {
   form->addRow(tr("Height"), height);
   form->addRow(tr("Angle"), angle);
   form->addRow(tr("Font"), font);
+  auto* bold = new QCheckBox(tr("Bold"));
+  bold->setObjectName(QStringLiteral("textBold"));
+  bold->setChecked(t.bold);
+  auto* italic = new QCheckBox(tr("Italic"));
+  italic->setObjectName(QStringLiteral("textItalic"));
+  italic->setChecked(t.italic);
+  auto* styleRow = new QWidget;
+  auto* styleLay = new QHBoxLayout(styleRow);
+  styleLay->setContentsMargins(0, 0, 0, 0);
+  styleLay->addWidget(bold);
+  styleLay->addWidget(italic);
+  styleLay->addStretch();
+  form->addRow(tr("Style"), styleRow);
+  auto* spacing = new QLineEdit(QString::number(fromInternal(t.spacing, unit_), 'g', 6) + QStringLiteral(" ") +
+                                QString::fromUtf8(unitSymbol(unit_).data()));
+  spacing->setObjectName(QStringLiteral("textSpacing"));
+  spacing->setToolTip(tr("Extra space between letters (not in a text box)"));
+  if (t.corner < 0) form->addRow(tr("Character spacing"), spacing);
   if (aligned) form->addRow(t.path >= 0 ? tr("Alignment") : tr("Horizontal"), hAlign);
   if (t.corner >= 0) form->addRow(tr("Vertical"), vAlign);
   if (t.path >= 0) form->addRow(QString(), flip);
@@ -2602,6 +2620,10 @@ bool SketchEditor::editText(sketch::Text& t, bool isNew) {
       t.flip = t.path >= 0 && flip->isChecked();
       t.height = h;
       t.angle = a;
+      t.bold = bold->isChecked();
+      t.italic = italic->isChecked();
+      t.spacing = t.corner >= 0 ? 0.0
+                                : session_.document().evaluate(spacing->text().toStdString(), Unit::Millimeter, localDimensions());
       t.font = font->currentData().toString().isEmpty() && font->currentIndex() != 0 ? font->currentText().toStdString()
                                                                                      : font->currentData().toString().toStdString();
       lastHeight = h;

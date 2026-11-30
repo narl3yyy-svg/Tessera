@@ -412,7 +412,13 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
   try {
     Font_BRepFont font;
     const TCollection_AsciiString family(t.font.empty() ? "sans-serif" : t.font.c_str());
-    if (!font.FindAndInit(family, Font_FontAspect_Regular, t.height, Font_StrictLevel_Any)) return {};
+    const Font_FontAspect aspect = t.bold && t.italic ? Font_FontAspect_BoldItalic
+                                   : t.bold           ? Font_FontAspect_Bold
+                                   : t.italic         ? Font_FontAspect_Italic
+                                                      : Font_FontAspect_Regular;
+    if (!font.FindAndInit(family, aspect, t.height, Font_StrictLevel_Any) &&
+        !font.FindAndInit(family, Font_FontAspect_Regular, t.height, Font_StrictLevel_Any))
+      return {};
     const Point& p = s.points.at(t.point);
     Font_BRepTextBuilder builder;
     if (t.path >= 0) {
@@ -427,7 +433,7 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
       std::vector<double> adv(chars.size());
       double width = 0;
       for (size_t i = 0; i < chars.size(); ++i) {
-        adv[i] = font.AdvanceX(chars[i], i + 1 < chars.size() ? chars[i + 1] : 0);
+        adv[i] = font.AdvanceX(chars[i], i + 1 < chars.size() ? chars[i + 1] : 0) + t.spacing;
         width += adv[i];
       }
       double at = t.hAlign == "center" ? (L - width) / 2 : t.hAlign == "right" ? L - width : 0;
@@ -478,6 +484,26 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
       return builder.Perform(font, fmt, gp_Ax3(anchor, f.Direction(), x));
     }
     const gp_Ax3 pen(toWorld(f, p.x, p.y), f.Direction(), x);
+    if (t.spacing != 0) {
+      // Letter by letter, each advance plus the extra space.
+      std::vector<Standard_Utf32Char> chars;
+      for (NCollection_Utf8Iter it(t.text.c_str()); *it != 0; ++it) chars.push_back(*it);
+      TopoDS_Compound out;
+      BRep_Builder bb;
+      bb.MakeCompound(out);
+      double at = 0;
+      for (size_t i = 0; i < chars.size(); ++i) {
+        if (chars[i] != ' ') {
+          char32_t one[2] = {chars[i], 0};
+          const NCollection_String letter(reinterpret_cast<const Standard_Utf32Char*>(one));
+          const gp_Ax3 here(pen.Location().Translated(gp_Vec(x) * at), f.Direction(), x);
+          const TopoDS_Shape g = builder.Perform(font, letter, here, Graphic3d_HTA_LEFT, Graphic3d_VTA_BOTTOM);
+          if (!g.IsNull()) bb.Add(out, g);
+        }
+        at += font.AdvanceX(chars[i], i + 1 < chars.size() ? chars[i + 1] : 0) + t.spacing;
+      }
+      return out;
+    }
     return builder.Perform(font, NCollection_String(t.text.c_str()), pen, Graphic3d_HTA_LEFT, Graphic3d_VTA_BOTTOM);
   } catch (const Standard_Failure&) {
     return {};

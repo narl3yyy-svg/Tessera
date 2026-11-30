@@ -365,6 +365,9 @@ std::string Sketch::toJson() const {
       jt["h"] = t.height;
       if (t.angle != 0) jt["a"] = t.angle;
       if (!t.font.empty()) jt["font"] = t.font;
+      if (t.bold) jt["bold"] = true;
+      if (t.italic) jt["italic"] = true;
+      if (t.spacing != 0) jt["spacing"] = t.spacing;
       if (t.corner >= 0) jt["corner"] = t.corner;
       if (t.path >= 0) jt["path"] = t.path;
       if (t.flip) jt["flip"] = true;
@@ -442,6 +445,9 @@ Sketch Sketch::fromJson(const std::string& text) {
       t.height = jt.value("h", 0.5);
       t.angle = jt.value("a", 0.0);
       t.font = jt.value("font", std::string{});
+      t.bold = jt.value("bold", false);
+      t.italic = jt.value("italic", false);
+      t.spacing = jt.value("spacing", 0.0);
       t.corner = jt.value("corner", -1);
       t.path = jt.value("path", -1);
       t.flip = jt.value("flip", false);

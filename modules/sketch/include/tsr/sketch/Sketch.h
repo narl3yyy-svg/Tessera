@@ -125,6 +125,8 @@ struct Text {
   double height = 0.5;
   double angle = 0;
   std::string font;   // a font family; empty: the default sans-serif
+  bool bold = false, italic = false;
+  double spacing = 0;  // extra space between letters (cm); text on a point or a path
   // A text box (as the familiar Text command): `point` to `corner`, the
   // lines aligned in it. -1: text on a point.
   int corner = -1;
