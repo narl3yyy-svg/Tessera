@@ -181,6 +181,10 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 - Plane Along Path: no drag handle along the path yet (type the distance). Construction axes fill axis fields (patterns, revolve ...) and construction points fill vertex fields of Construct commands; origin axes and the origin point are picked from the fields' lists, not in the canvas.
 
+## Textures
+
+- A texture is an image laid over every face of a body (right-click the body in the Browser, Texture…), repeated a number of times across each face along the face's own parameters, so its size differs from face to face and it is not placed in real units; no per-face textures, rotation, offset, bump or reflection maps. The image is kept in the design. Textures show in the canvas only (not in drawings or exports).
+
 ## Inserted designs
 
 - A design inserted from a .tsr file comes in as one Insert feature holding its bodies (not its timeline, sketches or joints), in a component named after the file. When the file changes on disk it is read again by itself (Preferences can turn that off; then Update from File), unless a command or sketch is open at that moment, which only shows a message.

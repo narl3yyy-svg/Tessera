@@ -104,6 +104,14 @@ public:
   QString unavailableReason() const { return reason_; }
 
   void setBodies(const std::vector<doc::Body>& bodies);
+  // Textured appearances by body name: the image over each face, `repeat`
+  // times across. Takes effect with the next setBodies().
+  struct Texture {
+    QImage image;
+    double repeat = 1;
+  };
+  void setTextures(std::map<std::string, Texture> textures) { textures_ = std::move(textures); }
+  int texturedBodyCount() const { return texturedShown_; }
   // Canvases: reference images on planes (INSERT > Canvas), see-through and
   // never picked. `frame`: the image's centre, its right and its normal.
   struct CanvasView {
@@ -389,6 +397,8 @@ private:
   Handle(AIS_ViewCube) cube_;
 
   std::vector<doc::Body> bodies_;
+  std::map<std::string, Texture> textures_;
+  int texturedShown_ = 0;
   std::vector<CanvasView> canvases_;
   std::vector<Handle(AIS_InteractiveObject)> canvasObjects_;
   void showCanvases();

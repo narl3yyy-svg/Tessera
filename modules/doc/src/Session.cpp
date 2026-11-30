@@ -366,6 +366,23 @@ std::string Session::historyScript() const {
   return o.str();
 }
 
+std::string Session::setBodyTexture(const std::string& body, const std::string& imageBase64, double repeat) {
+  if (!doc_->body(body)) return "there is no body '" + body + "'";
+  if (!(repeat > 0) || repeat > 1000) return "Texture: the repeat must be more than 0 (and at most 1000)";
+  nlohmann::json all = nlohmann::json::object();
+  try {
+    if (const std::string t = doc_->textures(); !t.empty()) all = nlohmann::json::parse(t);
+  } catch (const std::exception&) {
+  }
+  if (imageBase64.empty()) all.erase(body);
+  else all[body] = {{"image", imageBase64}, {"repeat", repeat}};
+  const std::string json = all.empty() ? std::string() : all.dump();
+  if (json == doc_->textures()) return {};
+  auto err = plainEdit(*doc_, imageBase64.empty() ? "Remove Texture" : "Texture", [&] { doc_->setTextures(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::setSelectionSets(const std::string& json) {
   if (doc_->selectionSets() == json) return {};
   auto err = plainEdit(*doc_, "Selection Sets", [&] { doc_->setSelectionSets(json); });

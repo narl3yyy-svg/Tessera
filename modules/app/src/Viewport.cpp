@@ -9,6 +9,7 @@
 #include <cstring>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <Image_PixMap.hxx>
+#include <Graphic3d_Texture2D.hxx>
 #include <AIS_TexturedShape.hxx>
 #include "Theme.h"
 
@@ -1291,6 +1292,7 @@ void Viewport::rebuild() {
   for (auto& o : edgeOverlays_) context_->Remove(o, false);
   edgeOverlays_.clear();
   clearHlr();
+  texturedShown_ = 0;
 
   for (const auto& b : bodies_) {
     const auto ov = overrides_.find(b.name);
@@ -1307,6 +1309,27 @@ void Viewport::rebuild() {
     if (ghosted_) s->SetTransparency(0.78);
     if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
     applyStyle(s);
+    // A texture: the image over each face (on a white base so its colours stay true).
+    if (auto t = textures_.find(b.name); t != textures_.end() && !t->second.image.isNull()) {
+      const QImage img = t->second.image.convertToFormat(QImage::Format_RGBA8888);
+      Handle(Image_PixMap) pix = new Image_PixMap();
+      if (pix->InitTrash(Image_Format_RGBA, img.width(), img.height())) {
+        for (int y = 0; y < img.height(); ++y)
+          std::memcpy(pix->ChangeRow(y), img.constScanLine(y), static_cast<size_t>(img.width()) * 4);
+        Handle(Graphic3d_Texture2D) tex = new Graphic3d_Texture2D(pix);
+        tex->EnableModulate();
+        tex->EnableRepeat();
+        Graphic3d_MaterialAspect white = s->Attributes()->ShadingAspect()->Material();
+        white.SetColor(Quantity_NOC_WHITE);
+        s->SetMaterial(white);
+        s->Attributes()->SetupOwnShadingAspect();
+        const Handle(Graphic3d_AspectFillArea3d)& fill = s->Attributes()->ShadingAspect()->Aspect();
+        fill->SetTextureMap(tex);
+        fill->SetTextureMapOn();
+        s->SetTextureRepeatUV(gp_Pnt2d(t->second.repeat, t->second.repeat));
+        ++texturedShown_;
+      }
+    }
     // Appearance on single faces, over the body's own (same finish, edges kept).
     if (!coloured.IsNull())
       for (const auto& [ref, colour] : b.faceColors) {

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <sstream>
 #include <array>
 #include <pybind11/stl.h>
@@ -604,6 +605,35 @@ void bindTsr(py::module_& m) {
     order.insert(order.begin() + position, id);
     if (auto err = activeSession().setTimeline(order, marker); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), py::arg("position"), "Move a feature to another place in the timeline.");
+  m.def("set_texture", [](const std::string& body, const std::string& path, double repeat) {
+    std::string b64;
+    if (!path.empty()) {
+      std::ifstream f(path, std::ios::binary);
+      if (!f) throw std::runtime_error("cannot read " + path);
+      const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+      static const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+      for (size_t i = 0; i < bytes.size(); i += 3) {
+        const unsigned n = (static_cast<unsigned char>(bytes[i]) << 16) |
+                           (i + 1 < bytes.size() ? static_cast<unsigned char>(bytes[i + 1]) << 8 : 0) |
+                           (i + 2 < bytes.size() ? static_cast<unsigned char>(bytes[i + 2]) : 0);
+        b64 += abc[(n >> 18) & 63];
+        b64 += abc[(n >> 12) & 63];
+        b64 += i + 1 < bytes.size() ? abc[(n >> 6) & 63] : '=';
+        b64 += i + 2 < bytes.size() ? abc[n & 63] : '=';
+      }
+    }
+    if (auto err = activeSession().setBodyTexture(body, b64, repeat); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("body"), py::arg("path"), py::arg("repeat") = 1.0,
+     "A body's texture: an image file laid over each face, `repeat` times across (empty path: none).");
+  m.def("textures", [] {
+    py::dict out;
+    const std::string t = activeSession().document().textures();
+    if (t.empty()) return out;
+    const auto all = nlohmann::json::parse(t);   // kept: items() refers into it
+    for (const auto& [k, v] : all.items())
+      out[py::str(k)] = py::make_tuple(v.value("image", std::string()).size(), v.value("repeat", 1.0));
+    return out;
+  }, "Textured bodies: {body: (image size in base64 characters, repeat)}.");
   m.def("set_appearance", [](const std::string& body, const std::string& color) {
     if (auto err = activeSession().setBodyLooks({body}, &color, nullptr); !err.empty()) throw std::runtime_error(err);
   }, py::arg("body"), py::arg("color"), "A body's colour, \"#rrggbb\" (empty: the default).");

@@ -89,6 +89,9 @@ public:
   // Section Analysis kept with the design (one undo step; nothing when unchanged).
   std::string setSectionAnalysis(const std::string& json);
   std::string setSelectionSets(const std::string& json);
+  // A body's texture: an image (base64 of the file) repeated `repeat` times
+  // across each face; an empty image takes it off. One undo step.
+  std::string setBodyTexture(const std::string& body, const std::string& imageBase64, double repeat = 1);
   // The design's history as a Python script that builds it again from an
   // empty design: its user parameters, then every feature in timeline order
   // (suppressed ones suppressed). Looks (colours, materials) are not included.

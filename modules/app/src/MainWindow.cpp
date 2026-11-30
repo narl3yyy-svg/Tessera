@@ -1551,6 +1551,27 @@ void MainWindow::refresh() {
   const bool idle = !active_ && !d.hasOpenTransaction();
   undo_->setEnabled(editor_ ? editor_->canUndo() : idle && d.canUndo());
   redo_->setEnabled(editor_ ? editor_->canRedo() : idle && d.canRedo());
+  {
+    // Textured appearances (decoded again only when the design's textures change).
+    static std::string decodedFrom;
+    static std::map<std::string, Viewport::Texture> tex;
+    if (const std::string t = d.textures(); t != decodedFrom) {
+      decodedFrom = t;
+      tex.clear();
+      if (!t.empty())
+      try {
+        const auto all = nlohmann::json::parse(t);   // kept: items() refers into it
+        for (const auto& [body, v] : all.items()) {
+          Viewport::Texture x;
+          x.image = QImage::fromData(QByteArray::fromBase64(QByteArray::fromStdString(v.value("image", std::string()))));
+          x.repeat = v.value("repeat", 1.0);
+          if (!x.image.isNull()) tex[body] = std::move(x);
+        }
+      } catch (const std::exception&) {
+      }
+    }
+    viewport_->setTextures(tex);
+  }
   if (componentColors_) {
     // Each component its own colour (bodies in no component stay as they are).
     static const char* palette[] = {"#e0533d", "#3d8ee8", "#4caf50", "#f2a93b", "#9c5fd6", "#20b2aa", "#e86fb0", "#8d6e63"};
@@ -1769,6 +1790,28 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
     } else {
       QAction* un = m.addAction(tr("Unisolate"), this, [this] { isolateBody({}); });
       un->setObjectName(QStringLiteral("browserUnisolate"));
+    }
+    // Texture: an image laid over the body's faces (an appearance).
+    if (!editor_ && !active_) {
+      const std::string name = body.toStdString();
+      m.addAction(icon(QStringLiteral("appearance")), tr("Texture…"), this, [this, name] {
+        const QString f = QFileDialog::getOpenFileName(this, tr("Texture"), QString(),
+                                                       tr("Images (*.png *.jpg *.jpeg *.bmp)"));
+        if (f.isEmpty()) return;
+        QFile file(f);
+        if (!file.open(QIODevice::ReadOnly) || QImage::fromData(file.readAll()).isNull()) {
+          statusBar()->showMessage(tr("Could not read %1 as an image").arg(f), 5000);
+          return;
+        }
+        file.seek(0);
+        bool ok = false;
+        const double repeat = QInputDialog::getDouble(this, tr("Texture"), tr("Times across each face:"), 1.0, 0.01, 1000, 2, &ok);
+        if (!ok) return;
+        if (auto err = session_.setBodyTexture(name, file.readAll().toBase64().toStdString(), repeat); !err.empty())
+          statusBar()->showMessage(qs(err), 5000);
+      });
+      if (session_.document().textures().find("\"" + name + "\"") != std::string::npos)
+        m.addAction(tr("Remove Texture"), this, [this, name] { (void)session_.setBodyTexture(name, {}); });
     }
   }
   if (it->flags() & Qt::ItemIsUserCheckable) {

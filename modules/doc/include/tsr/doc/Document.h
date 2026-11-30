@@ -247,6 +247,10 @@ public:
   // Selection Sets: [{"name", "items": ["Body1", "Body1|face|<ref>", ...]}].
   std::string selectionSets() const;
   void setSelectionSets(const std::string& json);
+  // Textured appearances, JSON {"<body>": {"image": base64, "repeat": n}}
+  // (empty: none). Needs a transaction.
+  std::string textures() const;
+  void setTextures(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);
