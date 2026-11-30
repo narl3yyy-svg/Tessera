@@ -5541,6 +5541,121 @@ private:
   CommandDef def_;
 };
 
+// Contour Flange: a sheet bent along an open chain of lines in a sketch.
+class SheetContourFlange final : public Command {
+public:
+  SheetContourFlange() {
+    sheetDef(def_, kCmdSheetContourFlange, "Contour Flange", "Makes a sheet metal body along an open profile of lines "
+             "(an L, a U, a Z ...): each corner becomes a bend.", "sheet-contour", "Create");
+    def_.inputs = {sketchInput(),
+                   {.id = "distance", .label = "Distance", .tooltip = "How far the profile is carried, square to its sketch.",
+                    .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter},
+                   choice("side", "Side", {"Side 1", "Side 2"},
+                          "Which side of the profile the material goes (Side 1: its left, seen from above the sketch)."),
+                   {.id = "thickness", .label = "Thickness", .tooltip = "Sheet metal rule: the sheet's thickness.",
+                    .type = InputType::Real, .defaultValue = 0.1, .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true},
+                   {.id = "bendRadius", .label = "Bend Radius", .tooltip = "Sheet metal rule: inside radius of the bends.",
+                    .type = InputType::Real, .defaultValue = 0.1, .unit = Unit::Millimeter, .min = 0.0},
+                   {.id = "kFactor", .label = "K-Factor", .tooltip = "Sheet metal rule: where the neutral layer lies "
+                    "(0 inside .. 1 outside); sets how long bends are when flat.",
+                    .type = InputType::Real, .defaultValue = 0.44, .unit = Unit::None, .min = 0.0, .max = 1.0},
+                   {.id = "flip", .label = "Flip", .tooltip = "Carry the profile the other way.", .type = InputType::Bool,
+                    .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (std::abs(getReal(in, "distance")) < 1e-9) return "Distance: must not be zero";
+    return sketchError(docOf(ctx), in);
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    if (getString(in, "sketch").empty())
+      if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
+  }
+  // The sketch's (non-construction) lines as one open chain, in order.
+  static std::vector<kernel::Vec3> chain(const Document& doc, const SketchRecord& rec) {
+    const sketch::Sketch sk = sketch::Sketch::fromJson(rec.data);
+    const gp_Ax3 frame = doc.planeFrame(rec.plane, rec.offset);
+    std::vector<std::pair<int, int>> lines;
+    for (const auto& e : sk.entities) {
+      if (e.construction || e.projected) continue;
+      if (e.type != sketch::EntityType::Line)
+        throw CommandError(rec.name + ": a contour flange profile is made of lines only");
+      lines.emplace_back(e.a, e.b);
+    }
+    if (lines.empty()) throw CommandError(rec.name + " has no lines");
+    // Points match by place (lines drawn end to end may not share a point).
+    auto at = [&](int i) { return std::make_pair(sk.points[i].x, sk.points[i].y); };
+    auto same = [&](int i, int j) {
+      return std::hypot(sk.points[i].x - sk.points[j].x, sk.points[i].y - sk.points[j].y) < 1e-7;
+    };
+    auto degree = [&](int pt) {
+      int d = 0;
+      for (const auto& [a, b] : lines) d += same(a, pt) + same(b, pt);
+      return d;
+    };
+    int start = -1;
+    for (const auto& [a, b] : lines) {
+      if (degree(a) > 2 || degree(b) > 2) throw CommandError(rec.name + ": the lines branch; draw one open profile");
+      if (start < 0 && degree(a) == 1) start = a;
+      if (start < 0 && degree(b) == 1) start = b;
+    }
+    if (start < 0) throw CommandError(rec.name + ": the profile is closed; use Flange for a closed shape");
+    std::vector<int> order{start};
+    std::vector<bool> used(lines.size(), false);
+    for (size_t k = 0; k < lines.size(); ++k) {
+      bool found = false;
+      for (size_t i = 0; i < lines.size() && !found; ++i) {
+        if (used[i]) continue;
+        const auto [a, b] = lines[i];
+        if (same(a, order.back())) order.push_back(b), found = true;
+        else if (same(b, order.back())) order.push_back(a), found = true;
+        if (found) used[i] = true;
+      }
+      if (!found) throw CommandError(rec.name + ": the lines do not join into one profile");
+    }
+    std::vector<kernel::Vec3> out;
+    for (int i : order) {
+      const auto [x, y] = at(i);
+      const gp_Pnt p = sketch::toWorld(frame, x, y);
+      out.push_back({p.X(), p.Y(), p.Z()});
+    }
+    return out;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
+    kernel::ContourFlange cf;
+    const double t = getReal(in, "thickness"), r = getReal(in, "bendRadius"), k = getReal(in, "kFactor");
+    try {
+      const gp_Dir n = doc.planeFrame(rec->plane, rec->offset).Direction();
+      cf = kernel::contourFlange(chain(doc, *rec), {n.X(), n.Y(), n.Z()}, t, r, k, getReal(in, "distance"),
+                                 getString(in, "side") == "Side 2", getBool(in, "flip"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    } catch (const sketch::SketchError& e) {
+      throw CommandError(e.what());
+    } catch (const DocumentError& e) {
+      throw CommandError(e.what());
+    }
+    const std::string name = doc.nextBodyName();
+    doc.noteTool(cf.folded, "new", "");
+    doc.addBody(name, cf.folded);
+    Json walls = Json::array(), bends = Json::array();
+    for (const auto& w : cf.walls) {
+      Json m = Json::array();
+      for (double v : w.toFlat) m.push_back(v);
+      walls.push_back({{"n", vecJson(xyzOf(w.normal))}, {"c", vecJson(xyzOf(w.centre))}, {"m", m}});
+    }
+    for (const auto& [a, b] : cf.bendLines) bends.push_back({a.x, a.y, a.z, b.x, b.y, b.z});
+    const Json js = {{"t", t}, {"r", r}, {"k", k}, {"walls", walls}, {"bends", bends}};
+    doc.setBodySheet(name, js.dump(), cf.flat);
+  }
+
+private:
+  CommandDef def_;
+};
+
 Json sheetOf(const Document& doc, const std::string& body) {
   const auto b = doc.body(body);
   if (!b || b->sheet.empty()) throw CommandError("Body: '" + body + "' is not a sheet metal body (make it with Flange)");
@@ -5902,6 +6017,7 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<SurfaceUntrim>());
   // SHEET METAL tab.
   registry.add(std::make_unique<SheetFlange>());
+  registry.add(std::make_unique<SheetContourFlange>());
   registry.add(std::make_unique<SheetEdgeFlange>());
   registry.add(std::make_unique<SheetFlatPattern>());
 }

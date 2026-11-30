@@ -1,13 +1,15 @@
 // Sheet metal (SHEET METAL tab): walls of one thickness joined by round bends.
 // The folded body is built directly; the document keeps the flat pattern
 // beside it, grown strip by strip as flanges are added (see DocCommands).
-#include <BRepAlgoAPI_Splitter.hxx>
-#include <BRepBuilderAPI_MakeEdge.hxx>
-#include <TopTools_ListOfShape.hxx>
 #include "tsr/kernel/Kernel.h"
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <GC_MakeArcOfCircle.hxx>
+#include <Geom_TrimmedCurve.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>
@@ -230,6 +232,155 @@ TopoDS_Shape imprintLines(const TopoDS_Shape& body, const std::vector<std::pair<
     return body;
   } catch (const Standard_Failure& e) {
     throw KernelError(std::string("Flat Pattern failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
+}
+
+ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double thickness, double radius,
+                            double kFactor, double distance, bool right, bool flip) {
+  if (points.size() < 2) throw KernelError("Contour Flange: the profile needs at least one line");
+  if (thickness <= 0) throw KernelError("Contour Flange: the thickness must be more than zero");
+  if (std::abs(distance) < 1e-9) throw KernelError("Contour Flange: the distance must not be zero");
+  try {
+    const gp_Dir Z(normal.x, normal.y, normal.z);
+    const gp_Pnt O(points[0].x, points[0].y, points[0].z);
+    gp_Vec first(O, gp_Pnt(points[1].x, points[1].y, points[1].z));
+    first -= gp_Vec(Z) * first.Dot(gp_Vec(Z));
+    if (first.Magnitude() < 1e-9) throw KernelError("Contour Flange: the first line has no length");
+    const gp_Ax3 frame(O, Z, gp_Dir(first));
+    const gp_Dir X = frame.XDirection(), Y = frame.YDirection();
+    // The chain in the profile plane (x along the first line).
+    std::vector<gp_XY> p;
+    for (const auto& v : points) {
+      const gp_Vec d(O, gp_Pnt(v.x, v.y, v.z));
+      const gp_XY q(d.Dot(gp_Vec(X)), d.Dot(gp_Vec(Y)));
+      if (!p.empty() && (q - p.back()).Modulus() < 1e-9) continue;
+      p.push_back(q);
+    }
+    const size_t n = p.size();
+    if (n < 2) throw KernelError("Contour Flange: the profile needs at least one line");
+    auto world = [&](const gp_XY& q) { return O.Translated(gp_Vec(X) * q.X() + gp_Vec(Y) * q.Y()); };
+    auto worldDir = [&](const gp_XY& d) { return gp_Vec(X) * d.X() + gp_Vec(Y) * d.Y(); };
+    const double s = right ? -1 : 1;   // material side: left (+) or right (-) of the chain
+    std::vector<gp_XY> u(n - 1), nl(n - 1);
+    for (size_t i = 0; i + 1 < n; ++i) {
+      gp_XY d = p[i + 1] - p[i];
+      d /= d.Modulus();
+      u[i] = d;
+      nl[i] = gp_XY(-d.Y(), d.X());
+    }
+    // Corners: the turn, the radius of each face, the tangent points on the
+    // profile face (A) and the offset face (B).
+    struct Corner {
+      double turn = 0;
+      gp_XY t1A, t2A, t1B, t2B, centre;
+      double rhoA = 0, rhoB = 0;
+      bool bend = false;
+    };
+    std::vector<Corner> corners(n);   // corners[i]: at p[i], 0 < i < n - 1
+    for (size_t i = 1; i + 1 < n; ++i) {
+      Corner& c = corners[i];
+      c.turn = std::atan2(u[i - 1].Crossed(u[i]), u[i - 1].Dot(u[i]));
+      if (std::abs(c.turn) < 1e-9) continue;   // straight on: no bend
+      if (std::abs(c.turn) > std::numbers::pi - 1e-6)
+        throw KernelError("Contour Flange: a corner folds the profile back on itself");
+      c.bend = true;
+      const bool inside = (c.turn > 0) == (s > 0);   // the material on the inside of the turn
+      c.rhoA = inside ? radius + thickness : radius;
+      c.rhoB = inside ? radius : radius + thickness;
+      const double d = c.rhoA * std::tan(std::abs(c.turn) / 2);
+      c.t1A = p[i] - u[i - 1] * d;
+      c.t2A = p[i] + u[i] * d;
+      c.centre = c.t1A + nl[i - 1] * ((c.turn > 0 ? 1 : -1) * c.rhoA);
+      c.t1B = c.t1A + nl[i - 1] * (s * thickness);
+      c.t2B = c.t2A + nl[i] * (s * thickness);
+    }
+    // Straight parts of each wall on face A.
+    std::vector<gp_XY> startA(n - 1), endA(n - 1);
+    for (size_t i = 0; i + 1 < n; ++i) {
+      startA[i] = i > 0 && corners[i].bend ? corners[i].t2A : p[i];
+      endA[i] = i + 2 < n && corners[i + 1].bend ? corners[i + 1].t1A : p[i + 1];
+      if ((endA[i] - startA[i]).Dot(u[i]) < -1e-9)
+        throw KernelError("Contour Flange: a line is too short for the bends at its ends");
+    }
+    // The outline: face A along the chain, across the end, face B back, across the start.
+    BRepBuilderAPI_MakeWire wire;
+    auto line = [&](const gp_XY& a, const gp_XY& b) {
+      if ((b - a).Modulus() > 1e-9) wire.Add(BRepBuilderAPI_MakeEdge(world(a), world(b)).Edge());
+    };
+    auto arc = [&](const gp_XY& a, const gp_XY& b, const gp_XY& centre, double rho) {
+      gp_XY mid = (a - centre) + (b - centre);
+      mid /= mid.Modulus();
+      const Handle(Geom_TrimmedCurve) c = GC_MakeArcOfCircle(world(a), world(centre + mid * rho), world(b)).Value();
+      wire.Add(BRepBuilderAPI_MakeEdge(c).Edge());
+    };
+    gp_XY at = p[0];
+    for (size_t i = 1; i + 1 < n; ++i) {
+      const Corner& c = corners[i];
+      if (!c.bend) continue;
+      line(at, c.t1A);
+      arc(c.t1A, c.t2A, c.centre, c.rhoA);
+      at = c.t2A;
+    }
+    line(at, p[n - 1]);
+    const gp_XY endB = p[n - 1] + nl[n - 2] * (s * thickness), startB = p[0] + nl[0] * (s * thickness);
+    line(p[n - 1], endB);
+    at = endB;
+    for (size_t i = n - 2; i >= 1; --i) {
+      const Corner& c = corners[i];
+      if (c.bend) {
+        line(at, c.t2B);
+        arc(c.t2B, c.t1B, c.centre, c.rhoB);
+        at = c.t1B;
+      }
+      if (i == 1) break;
+    }
+    line(at, startB);
+    line(startB, p[0]);
+    if (!wire.IsDone()) throw KernelError("Contour Flange: the profile could not be joined into an outline");
+    BRepBuilderAPI_MakeFace face(wire.Wire(), true);
+    if (!face.IsDone()) throw KernelError("Contour Flange: the outline does not make a face");
+    const gp_Vec along = gp_Vec(Z) * (flip ? -distance : distance);
+    BRepPrimAPI_MakePrism prism(face.Face(), along, true);
+    if (!prism.IsDone()) throw KernelError("Contour Flange: the kernel could not extrude the profile");
+
+    ContourFlange out;
+    out.folded = prism.Shape();
+    // Flat: the walls one after another along X, each bend its length on the
+    // neutral layer.
+    double x = 0, phi = 0;
+    for (size_t i = 0; i + 1 < n; ++i) {
+      if (i > 0) phi += corners[i].turn;
+      const double len = (endA[i] - startA[i]).Modulus();
+      ContourWall w;
+      const gp_Vec wn = worldDir(nl[i]);
+      w.normal = {wn.X(), wn.Y(), wn.Z()};
+      const gp_Pnt c = world((startA[i] + endA[i]) / 2 + nl[i] * (s * thickness / 2)).Translated(along / 2);
+      w.centre = {c.X(), c.Y(), c.Z()};
+      gp_Trsf rot, move;
+      rot.SetRotation(gp_Ax1(world(startA[i]), Z), -phi);
+      move.SetTranslation(world(startA[i]), O.Translated(gp_Vec(X) * x));
+      const gp_Trsf m = move * rot;
+      for (int r = 1, k = 0; r <= 3; ++r)
+        for (int col = 1; col <= 4; ++col) w.toFlat[k++] = m.Value(r, col);
+      out.walls.push_back(w);
+      x += len;
+      if (i + 2 < n && corners[i + 1].bend) {
+        const double ba = std::abs(corners[i + 1].turn) * (radius + kFactor * thickness);
+        const gp_Pnt b0 = O.Translated(gp_Vec(X) * (x + ba / 2));
+        const gp_Pnt b1 = b0.Translated(along);
+        out.bendLines.push_back({{b0.X(), b0.Y(), b0.Z()}, {b1.X(), b1.Y(), b1.Z()}});
+        x += ba;
+      }
+    }
+    // The flat sheet: x long, the thickness to the material side.
+    const gp_Pnt f0 = O, f1 = O.Translated(gp_Vec(X) * x);
+    const gp_Vec off = gp_Vec(Y) * (s * thickness);
+    BRepBuilderAPI_MakePolygon rect(f0, f1, f1.Translated(off), f0.Translated(off), true);
+    out.flat = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(rect.Wire(), true).Face(), along, true).Shape();
+    if (!BRepCheck_Analyzer(out.folded).IsValid()) throw KernelError("Contour Flange: the result is not a valid solid");
+    return out;
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Contour Flange failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
   }
 }
 

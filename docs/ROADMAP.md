@@ -20,7 +20,7 @@ Each phase ends with something usable; nothing below is promised by date.
 | P8 | **Drawings**: 2D drawings from the model with views, sections, dimensions, PDF/DXF output | **partly done** (standard and isometric views, section A-A, detail view, title block, dimensions, PDF / DXF) |
 | P9 | **Inspect and appearance**: measure, section analysis, materials and appearances, physical properties | |
 | P10 | **Scripting parity**: the `adsk.core` / `adsk.fusion` API surface needed to run typical Fusion add-ins | |
-| P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend, ruled, untrim, reverse normal), SHEET METAL tab (flange with rules, edge flange, flat pattern) | **done** |
+| P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend, ruled, untrim, reverse normal), SHEET METAL tab (flange with rules, contour flange, edge flange, flat pattern with bend lines) | **done** |
 | later | Drawing annotations (notes, GD&T, parts lists), several sheets | |
 
 Not planned: cloud storage/collaboration (designs are local files), anything that copies Autodesk branding,

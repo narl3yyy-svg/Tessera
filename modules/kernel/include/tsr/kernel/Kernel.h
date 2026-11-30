@@ -388,6 +388,22 @@ struct EdgeFlange {
 };
 EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double thickness, double radius,
                       double angle, double height, bool flip);
+// Contour Flange: a sheet bent along an open chain of straight lines (the
+// points, in order, in a plane with normal `normal`): each corner becomes a
+// bend of inner radius `radius`, the material `thickness` thick on the left
+// of the chain (seen from the normal; the right when `right`), the profile
+// carried `distance` along the normal (the other way when `flip`).
+struct ContourWall {
+  Vec3 normal, centre;          // its face normal and middle
+  std::array<double, 12> toFlat;   // the move that lays it flat (gp_Trsf values, row by row)
+};
+struct ContourFlange {
+  TopoDS_Shape folded, flat;
+  std::vector<ContourWall> walls;
+  std::vector<std::pair<Vec3, Vec3>> bendLines;   // on the flat, each bend's centre line
+};
+ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double thickness, double radius,
+                            double kFactor, double distance, bool right, bool flip);
 // The flat strip a flange becomes: the side face swept `length` along `dir`.
 TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
 TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);
