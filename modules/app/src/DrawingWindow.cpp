@@ -32,6 +32,7 @@
 #include <QPageSize>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QTextStream>
@@ -1084,6 +1085,23 @@ void DrawingWindow::rebuild() {
   // Notes, on the sheet itself (left-aligned at their point). A note with
   // "|" in it is a feature control frame: each part in a box of its own.
   for (const auto& n : notes_) {
+    // "datum:A": a datum feature symbol, the letter boxed on a filled triangle.
+    if (n.text.startsWith(QLatin1String("datum:"), Qt::CaseInsensitive)) {
+      const QString letter = n.text.mid(6).trimmed();
+      const double h = 6;
+      QPainterPath box, tri;
+      box.addRect(QRectF(n.at.x() - h / 2, n.at.y() - h / 2, h, h));
+      box.moveTo(n.at.x(), n.at.y() + h / 2);
+      box.lineTo(n.at.x(), n.at.y() + h);
+      tri.moveTo(n.at.x() - 2, n.at.y() + h + 2.5);
+      tri.lineTo(n.at.x() + 2, n.at.y() + h + 2.5);
+      tri.lineTo(n.at.x(), n.at.y() + h);
+      tri.closeSubpath();
+      pathItem(nullptr, scene_, box, pen(0.35), "TEXT");
+      pathItem(nullptr, scene_, tri, pen(0.1), "TEXT", true);
+      text(nullptr, scene_, letter, n.at, 3.5, 0, "TEXT");
+      continue;
+    }
     if (!n.text.contains(QLatin1Char('|'))) {
       auto* t = text(nullptr, scene_, n.text, n.at, 3.5, 0, "TEXT");
       t->setPos(t->pos() + QPointF(t->boundingRect().width() * t->scale() / 2, 0));
@@ -1156,11 +1174,28 @@ void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, boo
   if (QPointF::dotProduct(mid - (a + b) / 2, n) < 0) n = -n;
   auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, formatLength(len, v.k) + dimSuffix_, mid + n * 2.6, 3.5, rotation, "DIMTEXT");
+  // A limit tolerance "+0.1/-0.05" is stacked small after the value.
+  static const QRegularExpression stacked(QStringLiteral("^\\s*([+-][0-9.]+)\\s*/\\s*([+-][0-9.]+)\\s*$"));
+  const auto limits = stacked.match(dimSuffix_);
+  auto* t = text(nullptr, scene_, formatLength(len, v.k) + (limits.hasMatch() ? QString() : dimSuffix_), mid + n * 2.6,
+                 3.5, rotation, "DIMTEXT");
   t->setData(kDimIndex, dimIndex_);
   attach(v.group, l);
   attach(v.group, h);
   attach(v.group, t);
+  if (limits.hasMatch()) {
+    const double r = rotation * std::numbers::pi / 180;
+    const QPointF along(std::cos(r), std::sin(r)), up(std::sin(r), -std::cos(r));
+    const double w = t->boundingRect().width() * t->scale();
+    const QPointF c = mid + n * 2.6;
+    for (const auto& [part, side] : {std::pair{limits.captured(1), 1.0}, std::pair{limits.captured(2), -1.0}}) {
+      auto* s = text(nullptr, scene_, part, QPointF(0, 0), 2.0, rotation, "DIMTEXT");
+      const double sw = s->boundingRect().width() * s->scale();
+      s->setPos(s->pos() + c + along * (w / 2 + 0.8 + sw / 2) + up * (side * 1.3));
+      s->setData(kDimIndex, dimIndex_);
+      attach(v.group, s);
+    }
+  }
 }
 
 // An angle between two arms meeting at a corner: an arc through `at` from
