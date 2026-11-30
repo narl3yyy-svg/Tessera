@@ -165,6 +165,9 @@ public:
   QDialog* openContactSets();      // ASSEMBLE > Contact Sets
   void insertCanvas();             // INSERT > Canvas
   void insertDecal();              // INSERT > Decal (a flat face selected first)
+  // Insert into this design: another .tsr design's bodies as a component;
+  // empty on success, else why not.
+  QString insertDesign(const QString& path);
   // A decal (image) on a flat face; empty on success, else why not.
   QString addDecal(const TopoDS_Face& face, const QByteArray& image);
   // A decal's frame on its face as the body is now (nothing if the face is gone).

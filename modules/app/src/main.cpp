@@ -392,6 +392,20 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (std::abs(cv.width - 20) > 1e-9 || std::abs(cv.x + 1) > 1e-9) return fail("calibration result");
   }
 
+  // Insert a design into this one: its bodies arrive as a component named after the file.
+  {
+    QTemporaryDir tmp;
+    const QString part = tmp.filePath(QStringLiteral("bracket part.tsr"));
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 1.0}, {"height", 1.0}}).empty()) return fail("part box");
+    s.save(part.toStdString());
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty()) return fail("host box");
+    if (!w.insertDesign(part).isEmpty()) return fail("insert design");
+    const auto comp = s.document().component("bracket_part");
+    if (s.document().bodies().size() != 2 || !comp || comp->bodies.size() != 1) return fail("inserted component");
+  }
+
   // Display > Ground Shadow on and off.
   if (auto* gs = w.findChild<QAction*>(QStringLiteral("groundShadow"))) {
     const bool was = gs->isChecked();

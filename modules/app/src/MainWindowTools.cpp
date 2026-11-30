@@ -59,7 +59,10 @@
 #include <QVBoxLayout>
 
 #include <BRepAlgoAPI_Common.hxx>
+#include <BRep_Builder.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopoDS_Compound.hxx>
+#include <cctype>
 
 #include <cmath>
 
@@ -1907,12 +1910,52 @@ void MainWindow::print3d() {
   }
 }
 
+// Insert into this design: another design's bodies, as they are now, as a
+// component named after the file (a copy: later changes to that file do not
+// come through).
+QString MainWindow::insertDesign(const QString& path) {
+  std::unique_ptr<doc::Document> other;
+  try {
+    other = doc::Document::load(path.toStdString());
+  } catch (const std::exception& e) {
+    return qs(e.what());
+  }
+  BRep_Builder bb;
+  TopoDS_Compound all;
+  bb.MakeCompound(all);
+  int n = 0;
+  for (const auto& b : other->bodies()) {
+    bb.Add(all, b.shape);
+    ++n;
+  }
+  if (n == 0) return tr("%1 has no bodies").arg(QFileInfo(path).fileName());
+  // A free component name from the file's.
+  std::string base = QFileInfo(path).completeBaseName().toStdString();
+  for (char& ch : base)
+    if (!std::isalnum(static_cast<unsigned char>(ch))) ch = '_';
+  if (base.empty() || std::isdigit(static_cast<unsigned char>(base[0]))) base = "Design_" + base;
+  std::string name = base;
+  for (int i = 2; session_.document().component(name); ++i) name = base + "_" + std::to_string(i);
+  tsr::Inputs in;
+  in["source"] = path.toStdString();
+  in["brep"] = kernel::toBrep(all);
+  in["component"] = name;
+  return qs(session_.run(doc::kCmdInsert, in));
+}
+
 void MainWindow::insertFile() {
   if (editor_ || active_) return;
-  const QString path = QFileDialog::getOpenFileName(this, tr("Insert Mesh / CAD File"), QString(),
-                                                    tr("CAD and mesh files (*.step *.stp *.iges *.igs *.stl *.brep)"));
+  const QString path = QFileDialog::getOpenFileName(
+      this, tr("Insert Mesh / CAD File"), QString(),
+      tr("Designs and CAD / mesh files (*.tsr *.step *.stp *.iges *.igs *.stl *.brep)"));
   if (path.isEmpty()) return;
   try {
+    if (path.endsWith(QLatin1String(".tsr"), Qt::CaseInsensitive)) {
+      if (auto err = insertDesign(path); !err.isEmpty()) throw std::runtime_error(err.toStdString());
+      viewport_->fitAll();
+      statusBar()->showMessage(tr("Inserted %1 as a component").arg(QFileInfo(path).fileName()), 5000);
+      return;
+    }
     const TopoDS_Shape s = kernel::importShape(path.toStdString());
     if (auto err = session_.run(doc::kCmdInsert, {{"source", path.toStdString()}, {"brep", kernel::toBrep(s)}});
         !err.empty())

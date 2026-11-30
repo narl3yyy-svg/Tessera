@@ -1848,6 +1848,9 @@ public:
          .defaultValue = std::string{}, .optional = true},
         {.id = "brep", .label = "Geometry", .tooltip = "BREP text (internal units).", .type = InputType::String,
          .defaultValue = std::string{}},
+        // A design inserted into this one comes in as a component of its own.
+        {.id = "component", .label = "Component", .tooltip = "Empty: plain bodies. Else the component they form.",
+         .type = InputType::String, .defaultValue = std::string{}, .optional = true},
     };
   }
   const CommandDef& def() const override { return def_; }
@@ -1860,9 +1863,22 @@ public:
       throw CommandError(e.what());
     }
     // One body per solid; shells/faces (open meshes) become one body.
-    int solids = 0;
-    for (TopExp_Explorer it(s, TopAbs_SOLID); it.More(); it.Next(), ++solids) doc.addBody(doc.nextBodyName(), it.Current());
-    if (solids == 0) doc.addBody(doc.nextBodyName(), s);
+    std::vector<std::string> added;
+    for (TopExp_Explorer it(s, TopAbs_SOLID); it.More(); it.Next()) {
+      added.push_back(doc.nextBodyName());
+      doc.addBody(added.back(), it.Current());
+    }
+    if (added.empty()) {
+      added.push_back(doc.nextBodyName());
+      doc.addBody(added.back(), s);
+    }
+    if (const std::string comp = in.count("component") ? getString(in, "component") : std::string(); !comp.empty()) {
+      if (doc.component(comp)) throw CommandError("Component: '" + comp + "' already exists");
+      Component c;
+      c.name = comp;
+      c.bodies = added;
+      doc.setComponent(c);
+    }
   }
 
 private:
