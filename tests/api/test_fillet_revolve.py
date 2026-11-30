@@ -79,3 +79,23 @@ assert abs(removed - approx) < 0.05 * approx, (removed, approx)
 tsr.edit_feature(f["id"], radiusType="Constant")
 assert abs(32 - tsr.mass_properties("Body1")["volume"] - 4 * 0.04 * (1 - _m.pi / 4)) < 1e-6
 print("variable fillet: OK")
+
+# Revolve about any line of the sketch, by its number: a 10 x 20 mm
+# rectangle at x = 20 mm about its bottom line (1) makes a 20 mm radius disc
+# 10 mm thick; about its left line (4), a 10 mm radius rod 20 mm long.
+import json as _json
+for line, vol in ((1, _m.pi * 2 ** 2 * 1), (4, _m.pi * 1 ** 2 * 2)):
+    tsr.new_document()
+    tsr.run_command("tsr.sketch.create", plane="XY", data=_json.dumps({
+        "points": [[0, 0], [2, 0], [3, 0], [3, 2], [2, 2]],
+        "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]},
+                     {"type": "line", "p": [3, 4]}, {"type": "line", "p": [4, 1]}], "constraints": []}))
+    tsr.run_command("tsr.feature.revolve", axis="Sketch line", axisLine=line)
+    assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+    assert abs(tsr.mass_properties("Body1")["volume"] - vol) < 1e-6, (line, tsr.mass_properties("Body1"))
+try:
+    tsr.run_command("tsr.feature.revolve", axis="Sketch line", axisLine=7)
+    raise AssertionError("a seventh line accepted")
+except RuntimeError as e:
+    assert "4 line(s)" in str(e), e
+print("revolve about a sketch line: OK")

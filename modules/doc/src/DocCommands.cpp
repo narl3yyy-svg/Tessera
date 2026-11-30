@@ -1169,7 +1169,7 @@ gp_Ax1 edgeAxis(const Document& doc, const std::string& body, const std::string&
 }
 
 gp_Ax1 revolveAxis(const Document& doc, const std::string& sketchName, const std::string& axis,
-                   const std::string& constructionAxis) {
+                   const std::string& constructionAxis, int lineNumber) {
   const auto rec = sketchFor(doc, sketchName);
   if (!rec) throw CommandError("Sketch: '" + sketchName + "' does not exist");
   gp_Ax3 frame;
@@ -1201,6 +1201,23 @@ gp_Ax1 revolveAxis(const Document& doc, const std::string& sketchName, const std
         break;
       }
     if (!found) throw CommandError("Axis: " + rec->name + " has no construction line (press X while drawing a line)");
+  } else if (axis == "Sketch line") {
+    // The n-th line of the sketch, in the order they were drawn.
+    int n = 0;
+    bool found = false;
+    for (const auto& e : sk.entities)
+      if (e.type == sketch::EntityType::Line && ++n == lineNumber) {
+        const gp_Pnt a = sketch::toWorld(frame, sk.points[e.a].x, sk.points[e.a].y);
+        const gp_Pnt b = sketch::toWorld(frame, sk.points[e.b].x, sk.points[e.b].y);
+        if (a.Distance(b) < 1e-9) throw CommandError("Axis line: that line has no length");
+        o = a;
+        d = gp_Dir(gp_Vec(a, b));
+        found = true;
+        break;
+      }
+    if (!found)
+      throw CommandError("Axis line: " + rec->name + " has " + std::to_string(n) + " line(s), not " +
+                         std::to_string(lineNumber));
   } else if (axis == "X") {
     d = gp_Dir(1, 0, 0);
   } else if (axis == "Y") {
@@ -1236,9 +1253,13 @@ public:
         {.id = "profiles", .label = "Profiles", .tooltip = "Click regions of the sketch. None picked: all of them.",
          .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true},
         choice("axis", "Axis",
-               {"Sketch Y axis", "Sketch X axis", "Construction line", "X", "Y", "Z", "Construction axis", "Edge"},
-               "Axis to turn about. Construction line: the sketch's first construction line. Edge: a straight "
-               "edge of a body, clicked in the canvas."),
+               {"Sketch Y axis", "Sketch X axis", "Construction line", "Sketch line", "X", "Y", "Z",
+                "Construction axis", "Edge"},
+               "Axis to turn about. Construction line: the sketch's first construction line. Sketch line: any "
+               "line of the sketch, by its number. Edge: a straight edge of a body, clicked in the canvas."),
+        {.id = "axisLine", .label = "Axis line", .tooltip = "Which line of the sketch: 1 the first drawn, 2 the next ...",
+         .type = InputType::Integer, .defaultValue = std::int64_t{1}, .unit = Unit::None, .min = 1.0,
+         .visibleWhen = "axis=Sketch line"},
         {.id = "constructionAxis", .label = "Construction axis", .tooltip = "A construction axis (Construct panel).",
          .type = InputType::Axis, .defaultValue = std::string("Z"), .visibleWhen = "axis=Construction axis"},
         {.id = "axisEdge", .label = "Axis edge", .tooltip = "Click a straight edge of a body.", .type = InputType::Edges,
@@ -1310,7 +1331,8 @@ public:
     const gp_Ax1 ax = getString(in, "axis") == "Edge"
                           ? edgeAxis(doc, getString(in, "axisBody"), getString(in, "axisEdge"))
                           : revolveAxis(doc, getString(in, "sketch"), getString(in, "axis"),
-                                        in.count("constructionAxis") ? getString(in, "constructionAxis") : std::string());
+                                        in.count("constructionAxis") ? getString(in, "constructionAxis") : std::string(),
+                                        in.count("axisLine") ? static_cast<int>(getInt(in, "axisLine")) : 1);
     const gp_Pnt o = ax.Location();
     const gp_Dir d = ax.Direction();
     TopoDS_Shape tool;

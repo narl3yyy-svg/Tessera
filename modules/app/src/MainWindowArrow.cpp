@@ -405,7 +405,8 @@ void MainWindow::updateDragArrow() {
     if (!rec || !angle) return off();
     try {
       const gp_Ax1 axis = doc::revolveAxis(doc, sketchName.toStdString(), active_->textInput(QStringLiteral("axis")).toStdString(),
-                                           active_->textInput(QStringLiteral("constructionAxis")).toStdString());
+                                           active_->textInput(QStringLiteral("constructionAxis")).toStdString(),
+                                           static_cast<int>(active_->intInput(QStringLiteral("axisLine")).value_or(1)));
       const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
       const auto profiles = cachedProfiles(sketch::Sketch::fromJson(rec->data), frame);
       GProp_GProps all;

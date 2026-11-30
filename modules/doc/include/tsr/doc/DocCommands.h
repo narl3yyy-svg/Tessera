@@ -104,7 +104,7 @@ inline constexpr const char* kCmdSphere = "tsr.primitive.sphere";
 // The world axis Revolve turns about, from its inputs (sketch, axis choice,
 // construction axis). Throws CommandError when it cannot be found.
 gp_Ax1 revolveAxis(const Document& doc, const std::string& sketch, const std::string& axis,
-                   const std::string& constructionAxis);
+                   const std::string& constructionAxis, int lineNumber = 1);
 inline constexpr const char* kCmdTorus = "tsr.primitive.torus";
 inline constexpr const char* kCmdCone = "tsr.primitive.cone";
 
