@@ -194,6 +194,13 @@ std::vector<BRepEdge> edgesOf(const py::object& o) {
   return out;
 }
 
+struct ConstructionPlanes {};
+struct ConstructionPlaneInput {
+  std::string base;
+  ValueInput offset;
+  bool set = false;
+};
+
 struct ConstructionAxis {
   std::string spec;   // "X", "Y", "Z"
 };
@@ -485,6 +492,34 @@ void bindAdsk(py::module_& adsk) {
 
   py::class_<ConstructionPlane>(fusion, "ConstructionPlane")
       .def_property_readonly("name", [](const ConstructionPlane& p) { return p.spec; });
+  py::class_<ConstructionPlaneInput>(fusion, "ConstructionPlaneInput")
+      .def("setByOffset",
+           [](ConstructionPlaneInput& in, const ConstructionPlane& plane, const ValueInput& offset) {
+             in.base = plane.spec;
+             in.offset = offset;
+             in.set = true;
+             return true;
+           },
+           py::arg("planarEntity"), py::arg("offset"));
+  py::class_<ConstructionPlanes>(fusion, "ConstructionPlanes")
+      .def("createInput", [](const ConstructionPlanes&) { return ConstructionPlaneInput{}; })
+      .def("add",
+           [](const ConstructionPlanes&, const ConstructionPlaneInput& in) {
+             if (!in.set) throw std::runtime_error("set how the plane is made first (setByOffset)");
+             tsr::Inputs cmd;
+             cmd["plane"] = in.base;
+             cmd["distance"] = in.offset.isReal ? Value(in.offset.real) : Value(in.offset.text);
+             raiseIfError(activeSession().run(doc::kCmdOffsetPlane, cmd));
+             return ConstructionPlane{activeSession().document().planes().back().name};
+           },
+           py::arg("input"))
+      .def_property_readonly("count", [](const ConstructionPlanes&) { return activeSession().document().planes().size(); })
+      .def("item",
+           [](const ConstructionPlanes&, std::size_t i) -> py::object {
+             const auto all = activeSession().document().planes();
+             return i < all.size() ? py::cast(ConstructionPlane{all[i].name}) : py::none();
+           },
+           py::arg("index"));
 
   py::class_<SketchLine>(fusion, "SketchLine");
   py::class_<SketchCircle>(fusion, "SketchCircle");
@@ -719,6 +754,7 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("xYConstructionPlane", [](const Component&) { return ConstructionPlane{"XY"}; })
       .def_property_readonly("xZConstructionPlane", [](const Component&) { return ConstructionPlane{"XZ"}; })
       .def_property_readonly("yZConstructionPlane", [](const Component&) { return ConstructionPlane{"YZ"}; })
+      .def_property_readonly("constructionPlanes", [](const Component&) { return ConstructionPlanes{}; })
       .def_property_readonly("xConstructionAxis", [](const Component&) { return ConstructionAxis{"X"}; })
       .def_property_readonly("yConstructionAxis", [](const Component&) { return ConstructionAxis{"Y"}; })
       .def_property_readonly("zConstructionAxis", [](const Component&) { return ConstructionAxis{"Z"}; });

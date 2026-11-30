@@ -87,4 +87,16 @@ ci = root.features.chamferFeatures.createInput(bottom[0], True)
 ci.setToEqualDistance(adsk.core.ValueInput.createByString("1 mm"))
 root.features.chamferFeatures.add(ci)
 assert abs(root.bRepBodies.item(0).volume - (v - 0.5 * 0.1 * 0.1 * 2)) < 1e-6, root.bRepBodies.item(0).volume
+# A construction plane 30 mm up, a sketch on it, a boss extruded from there.
+planes = root.constructionPlanes
+pi_ = planes.createInput()
+pi_.setByOffset(root.xYConstructionPlane, adsk.core.ValueInput.createByReal(3.0))
+up = planes.add(pi_)
+assert planes.count == 1 and planes.item(0).name == up.name
+s7 = root.sketches.add(up)
+s7.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(1, 1, 0), 0.5)
+root.features.extrudeFeatures.addSimple(s7.profiles.item(0), adsk.core.ValueInput.createByReal(1.0),
+                                        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+lo, hi = tsr.bounding_box(root.bRepBodies.item(1).name)
+assert abs(lo[2] - 3) < 1e-9 and abs(hi[2] - 4) < 1e-9, (lo, hi)
 print("adsk sketch and extrude: OK")
