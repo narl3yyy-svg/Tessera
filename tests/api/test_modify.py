@@ -67,4 +67,14 @@ tsr.run_command("tsr.feature.shell", faces="1,1,2", thickness=0.2, direction="Bo
 assert abs(tsr.mass_properties("Body1")["volume"] - (2.2 * 2.2 * 2.1 - 1.8 * 1.8 * 1.9)) < 1e-6
 lo, hi = tsr.bounding_box("Body1")
 assert abs(lo[0] + 0.1) < 1e-6 and abs(hi[2] - 2.0) < 1e-6, (lo, hi)
+# Non Uniform scale: a 20 mm round cylinder, 10 mm high, stretched 2x in X and
+# 3x in Z about the origin: an elliptic cylinder, its volume exact.
+import math
+tsr.new_document()
+tsr.run_command("tsr.primitive.cylinder", diameter=2.0, height=1.0)
+tsr.run_command("tsr.feature.scale", body="Body1", scaleType="Non Uniform", xFactor=2.0, yFactor=1.0, zFactor=3.0,
+                about="Origin")
+assert abs(tsr.mass_properties("Body1")["volume"] - math.pi * 6) < 1e-5, tsr.mass_properties("Body1")
+lo, hi = tsr.bounding_box("Body1")
+assert abs(hi[0] - 2) < 1e-6 and abs(hi[1] - 1) < 1e-6 and abs(hi[2] - 3) < 1e-6, (lo, hi)
 print("api modify: OK")

@@ -149,6 +149,9 @@ TopoDS_Shape moved(const TopoDS_Shape& s, Vec3 offset, Vec3 pivot, Vec3 axisDir,
 TopoDS_Shape mirrored(const TopoDS_Shape& s, Vec3 origin, Vec3 normal);
 // Uniform scale about `center`; factor > 0.
 TopoDS_Shape scaled(const TopoDS_Shape& s, double factor, Vec3 center);
+// Non-uniform: separate factors along X, Y and Z about `center` (curved faces
+// become free-form where the factors differ).
+TopoDS_Shape scaledXYZ(const TopoDS_Shape& s, Vec3 factors, Vec3 center);
 
 // Measurement of one or two picked shapes (vertex, edge, face or solid).
 struct Measurement {

@@ -63,6 +63,9 @@
 #include <TopoDS_Shell.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
+#include <BRepBuilderAPI_GTransform.hxx>
+#include <BRepBuilderAPI_NurbsConvert.hxx>
+#include <gp_GTrsf.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <TopExp_Explorer.hxx>
@@ -832,6 +835,24 @@ TopoDS_Shape mirrored(const TopoDS_Shape& s, Vec3 origin, Vec3 normal) {
   gp_Trsf t;
   t.SetMirror(gp_Ax2(pnt(origin), gp_Dir(normal.x, normal.y, normal.z)));
   return guarded("Mirror", [&] { return BRepBuilderAPI_Transform(s, t, true).Shape(); });
+}
+
+TopoDS_Shape scaledXYZ(const TopoDS_Shape& s, Vec3 f, Vec3 c) {
+  if (f.x <= 0 || f.y <= 0 || f.z <= 0) throw KernelError("Scale: every factor must be more than zero");
+  TopoDS_Shape r = guarded("Scale", [&]() -> TopoDS_Shape {
+    gp_GTrsf g;
+    g.SetValue(1, 1, f.x);
+    g.SetValue(2, 2, f.y);
+    g.SetValue(3, 3, f.z);
+    // About the centre: x' = c + F (x - c).
+    g.SetTranslationPart(gp_XYZ(c.x * (1 - f.x), c.y * (1 - f.y), c.z * (1 - f.z)));
+    // As exact NURBS first: an uneven scale of their control points is exact.
+    BRepBuilderAPI_NurbsConvert nurbs(s, true);
+    BRepBuilderAPI_GTransform t(nurbs.IsDone() ? nurbs.Shape() : s, g, true);
+    return t.IsDone() ? t.Shape() : TopoDS_Shape();
+  });
+  if (r.IsNull() || !isValid(r)) throw KernelError("Scale: the kernel could not scale this body unevenly");
+  return r;
 }
 
 TopoDS_Shape scaled(const TopoDS_Shape& s, double factor, Vec3 center) {
@@ -2892,7 +2913,15 @@ MassProperties massProperties(const TopoDS_Shape& s) {
     m.centerOfMass = {c.X(), c.Y(), c.Z()};
     return m;
   }
-  BRepGProp::VolumeProperties(s, vol);
+  // Free-form (B-spline, Bezier) faces: the adaptive integration, which the
+  // fixed-order one is not accurate enough for on rational surfaces.
+  bool freeForm = false;
+  for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More() && !freeForm; fx.Next()) {
+    const GeomAbs_SurfaceType t = BRepAdaptor_Surface(TopoDS::Face(fx.Current()), false).GetType();
+    freeForm = t == GeomAbs_BSplineSurface || t == GeomAbs_BezierSurface;
+  }
+  if (freeForm) BRepGProp::VolumeProperties(s, vol, 1e-9, true);
+  else BRepGProp::VolumeProperties(s, vol);
   m.volume = vol.Mass();
   const gp_Pnt c = vol.CentreOfMass();
   m.centerOfMass = {c.X(), c.Y(), c.Z()};

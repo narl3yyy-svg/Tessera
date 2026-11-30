@@ -1862,10 +1862,19 @@ private:
 class Scale final : public Command {
 public:
   Scale() {
-    commonDef(def_, kCmdScale, "Scale", "Scales a body uniformly.", "scale");
+    commonDef(def_, kCmdScale, "Scale", "Scales a body, the same way in every direction or by X, Y and Z.", "scale");
+    auto factor = [](const char* id, const char* label, const char* when) {
+      return InputDef{.id = id, .label = label, .tooltip = "2 doubles that size.", .type = InputType::Real,
+                      .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = std::nullopt, .minExclusive = true,
+                      .visibleWhen = when};
+    };
     def_.inputs = {bodyInput(),
-                   {.id = "factor", .label = "Scale factor", .tooltip = "2 doubles every size.", .type = InputType::Real,
-                    .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = std::nullopt, .minExclusive = true},
+                   choice("scaleType", "Scale Type", {"Uniform", "Non Uniform"},
+                          "Uniform: one factor. Non Uniform: a factor along each of X, Y and Z."),
+                   factor("factor", "Scale factor", "scaleType=Uniform"),
+                   factor("xFactor", "X factor", "scaleType=Non Uniform"),
+                   factor("yFactor", "Y factor", "scaleType=Non Uniform"),
+                   factor("zFactor", "Z factor", "scaleType=Non Uniform"),
                    choice("about", "About", {"Body centre", "Origin"}, "Point that stays fixed.")};
   }
   const CommandDef& def() const override { return def_; }
@@ -1877,7 +1886,10 @@ public:
     const TopoDS_Shape s = doc.body(name)->shape;
     try {
       const kernel::Vec3 c = getString(in, "about") == "Origin" ? kernel::Vec3{} : bodyCentre(s);
-      doc.replaceBody(name, kernel::scaled(s, getReal(in, "factor"), c));
+      if (in.count("scaleType") && getString(in, "scaleType") == "Non Uniform")
+        doc.replaceBody(name, kernel::scaledXYZ(s, {getReal(in, "xFactor"), getReal(in, "yFactor"), getReal(in, "zFactor")}, c));
+      else
+        doc.replaceBody(name, kernel::scaled(s, getReal(in, "factor"), c));
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     }
@@ -2400,7 +2412,7 @@ void runPattern(Document& doc, const Inputs& in, const std::vector<CopyFn>& all)
       }
     for (size_t i = 0; i < all.size(); ++i)
       if (std::find(skip.begin(), skip.end(), static_cast<int>(i) + 1) == skip.end()) copies.push_back(all[i]);
-    if (copies.empty()) throw CommandError("Suppress: every copy is left out");
+    if (copies.empty() && !all.empty()) throw CommandError("Suppress: every copy is left out");
   }
   try {
     if (stringOr(in, "patternType", "Bodies") == "Faces") {
