@@ -474,14 +474,75 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
       const double au = t.hAlign == "center" ? (u0 + u1) / 2 : t.hAlign == "right" ? u1 : u0;
       const double av = t.vAlign == "middle" ? (v0 + v1) / 2 : t.vAlign == "top" ? v1 : v0;
       const gp_Pnt anchor = toWorld(f, p.x, p.y).Translated(gp_Vec(x) * au + gp_Vec(y) * av);
+      if (t.spacing != 0) {
+        // Character spacing: laid out here, letter by letter - words wrapped
+        // to the box's width, each line aligned, the block aligned on the anchor.
+        std::vector<std::vector<Standard_Utf32Char>> lines(1);
+        std::vector<Standard_Utf32Char> chars;
+        for (NCollection_Utf8Iter it(t.text.c_str()); *it != 0; ++it) chars.push_back(*it);
+        auto widthOf = [&](const std::vector<Standard_Utf32Char>& l) {
+          double w = 0;
+          for (size_t i = 0; i < l.size(); ++i) w += font.AdvanceX(l[i], i + 1 < l.size() ? l[i + 1] : 0) + t.spacing;
+          return l.empty() ? 0.0 : w - t.spacing;
+        };
+        const double boxW = u1 - u0;
+        std::vector<Standard_Utf32Char> word;
+        auto flushWord = [&] {
+          auto& line = lines.back();
+          std::vector<Standard_Utf32Char> joined = line;
+          if (!joined.empty()) joined.push_back(' ');
+          joined.insert(joined.end(), word.begin(), word.end());
+          if (!line.empty() && boxW > 1e-9 && widthOf(joined) > boxW) lines.push_back(word);
+          else line = joined;
+          word.clear();
+        };
+        for (Standard_Utf32Char ch : chars) {
+          if (ch == '\n') {
+            flushWord();
+            lines.emplace_back();
+          } else if (ch == ' ') {
+            flushWord();
+          } else {
+            word.push_back(ch);
+          }
+        }
+        flushWord();
+        const double lineH = font.LineSpacing(), ascent = font.Ascender(), descent = -font.Descender();
+        const double n = static_cast<double>(lines.size());
+        // Baseline of the first line, so the block meets the anchor as aligned.
+        const double top = t.vAlign == "top" ? 0 : t.vAlign == "middle" ? ((n - 1) * lineH + ascent + descent) / 2
+                                                                        : (n - 1) * lineH + ascent + descent;
+        // Letters are placed by the bottom of their line (below the baseline).
+        TopoDS_Compound out;
+        BRep_Builder bb;
+        bb.MakeCompound(out);
+        for (size_t li = 0; li < lines.size(); ++li) {
+          const auto& line = lines[li];
+          const double w = widthOf(line);
+          double at = t.hAlign == "center" ? -w / 2 : t.hAlign == "right" ? -w : 0;
+          const double yb = top - (ascent + descent) - static_cast<double>(li) * lineH;
+          for (size_t i = 0; i < line.size(); ++i) {
+            if (line[i] != ' ') {
+              char32_t one[2] = {line[i], 0};
+              const NCollection_String letter(reinterpret_cast<const Standard_Utf32Char*>(one));
+              const gp_Ax3 here(anchor.Translated(gp_Vec(x) * at + gp_Vec(y) * yb), f.Direction(), x);
+              const TopoDS_Shape g = builder.Perform(font, letter, here, Graphic3d_HTA_LEFT, Graphic3d_VTA_BOTTOM);
+              if (!g.IsNull()) bb.Add(out, g);
+            }
+            at += font.AdvanceX(line[i], i + 1 < line.size() ? line[i + 1] : 0) + t.spacing;
+          }
+        }
+        return out;
+      }
       Handle(Font_TextFormatter) fmt = new Font_TextFormatter();
       fmt->SetupAlignment(t.hAlign == "center" ? Graphic3d_HTA_CENTER : t.hAlign == "right" ? Graphic3d_HTA_RIGHT
                                                                                             : Graphic3d_HTA_LEFT,
                          t.vAlign == "middle" ? Graphic3d_VTA_CENTER : t.vAlign == "top" ? Graphic3d_VTA_TOP
                                                                                         : Graphic3d_VTA_BOTTOM);
       // Lines longer than the box wrap at a word (the box's width).
-      if (u1 - u0 > 1e-9) {
-        fmt->SetWrapping(static_cast<Standard_ShortReal>(u1 - u0));
+      if (u1 - u0 > 1e-9 && font.Scale() > 0) {
+        // In the font's own units (the builder scales them to the model).
+        fmt->SetWrapping(static_cast<Standard_ShortReal>((u1 - u0) / font.Scale()));
         fmt->SetWordWrapping(true);
       }
       fmt->Append(NCollection_String(t.text.c_str()), *font.FTFont());
