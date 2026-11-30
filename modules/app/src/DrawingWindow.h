@@ -66,6 +66,8 @@ public:
   // Detail B of a view: a circle round `centre` (view group coordinates,
   // sheet mm) reaching `edge`, drawn `factor` times larger.
   bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
+  void setDetailRectangular(bool on);   // Detail B's boundary a rectangle (else a circle)
+  bool detailRectangular() const;
   // An auxiliary view of `view`, square to the line through a and b (view
   // group coordinates, sheet mm).
   bool addAuxiliary(const QString& view, QPointF a, QPointF b);
@@ -147,11 +149,13 @@ private:
   struct Detail {
     QString parent;
     QPointF c;        // centre, the parent's view-plane cm
-    double r = 0;     // radius, cm
+    double r = 0;     // radius, cm (a rectangle's: half its side)
     int factor = 2;
+    bool square = false;   // a rectangular boundary, not a circle
   };
   struct Clip {
     double cx, cy, r;   // model cm
+    bool square = false;
   };
   // A dimension placed by hand, in view-plane cm, so it survives a rebuild.
   struct UserDim {
@@ -225,6 +229,7 @@ private:
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;
   QComboBox* detailScale_ = nullptr;
+  QComboBox* detailShape_ = nullptr;   // Detail B's boundary: Circle or Rectangle
   std::optional<Detail> detail_;
   kernel::Vec3 sectionPoint_{};   // a point of the cutting plane (cm)
   std::optional<std::pair<int, QPointF>> detailCentre_;   // detail tool: (view, group point)

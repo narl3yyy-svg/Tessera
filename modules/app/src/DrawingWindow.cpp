@@ -197,6 +197,45 @@ std::vector<std::vector<std::pair<double, double>>> clipToCircle(const std::vect
   return out;
 }
 
+// The parts of a polyline inside a square (centre, half side), clipped
+// segment by segment (Liang-Barsky).
+std::vector<std::vector<std::pair<double, double>>> clipToSquare(const std::vector<std::pair<double, double>>& pts,
+                                                                  double cx, double cy, double h) {
+  std::vector<std::vector<std::pair<double, double>>> out;
+  std::vector<std::pair<double, double>> cur;
+  for (size_t i = 1; i < pts.size(); ++i) {
+    const auto [ax, ay] = pts[i - 1];
+    const auto [bx, by] = pts[i];
+    const double dx = bx - ax, dy = by - ay;
+    double t0 = 0, t1 = 1;
+    bool in = true;
+    for (const auto& [p, q] : {std::pair{-dx, ax - (cx - h)}, std::pair{dx, (cx + h) - ax}, std::pair{-dy, ay - (cy - h)},
+                               std::pair{dy, (cy + h) - ay}}) {
+      if (std::abs(p) < 1e-15) {
+        if (q < 0) in = false;
+        continue;
+      }
+      const double r = q / p;
+      if (p < 0) t0 = std::max(t0, r);
+      else t1 = std::min(t1, r);
+    }
+    if (!in || t0 >= t1) {
+      if (!cur.empty()) out.push_back(std::move(cur)), cur.clear();
+      continue;
+    }
+    const std::pair<double, double> p0{ax + dx * t0, ay + dy * t0}, p1{ax + dx * t1, ay + dy * t1};
+    if (cur.empty() || t0 > 1e-12) {
+      if (!cur.empty()) out.push_back(std::move(cur)), cur.clear();
+      cur.push_back(p0);
+    }
+    cur.push_back(p1);
+    if (t1 < 1 - 1e-12) out.push_back(std::move(cur)), cur.clear();
+  }
+  if (cur.size() >= 2) out.push_back(std::move(cur));
+  std::erase_if(out, [](const auto& l) { return l.size() < 2; });
+  return out;
+}
+
 // 45 degree hatch lines filling closed loops (even-odd: holes stay empty),
 // `gap` apart; everything in sheet mm.
 std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loops, double gap) {
@@ -352,6 +391,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
                           QStringLiteral("10×")});
   detailScale_->setToolTip(tr("How much larger the detail view is than its parent view."));
   form->addRow(tr("Detail B enlargement"), detailScale_);
+  detailShape_ = new QComboBox;
+  detailShape_->setObjectName(QStringLiteral("detailShape"));
+  detailShape_->addItems({tr("Circle"), tr("Rectangle")});
+  detailShape_->setToolTip(tr("The detail's boundary: a circle, or a square as wide as the circle would be."));
+  form->addRow(tr("Detail B boundary"), detailShape_);
   title_ = new QLineEdit(title);
   number_ = new QLineEdit;
   author_ = new QLineEdit(qEnvironmentVariable("USER"));
@@ -379,6 +423,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   });
   connect(sectionAt_, &QDoubleSpinBox::editingFinished, this, [this] {
     projections_.erase(QStringLiteral("section"));
+    rebuild();
+  });
+  connect(detailShape_, &QComboBox::currentIndexChanged, this, [this] {
+    if (detail_) detail_->square = detailShape_->currentIndex() == 1;
     rebuild();
   });
   connect(detailScale_, &QComboBox::currentIndexChanged, this, [this] {
@@ -725,12 +773,16 @@ bool DrawingWindow::addAuxiliary(const QString& view, QPointF a, QPointF b) {
   return false;
 }
 
+void DrawingWindow::setDetailRectangular(bool on) { detailShape_->setCurrentIndex(on ? 1 : 0); }
+bool DrawingWindow::detailRectangular() const { return detail_ && detail_->square; }
+
 bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge, int factor) {
   for (const auto& v : views_)
     if (v.key == view && dirOf(view) && view != QLatin1String("iso")) {
       const double r = std::hypot(edge.x() - centre.x(), edge.y() - centre.y()) / v.k;
       if (r < 1e-9) return false;
-      detail_ = Detail{view, QPointF(centre.x() / v.k + v.cx, -centre.y() / v.k + v.cy), r, factor};
+      detail_ = Detail{view, QPointF(centre.x() / v.k + v.cx, -centre.y() / v.k + v.cy), r, factor,
+                       detailShape_ && detailShape_->currentIndex() == 1};
       std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
       rebuild();
       return true;
@@ -950,7 +1002,8 @@ QString DrawingWindow::sheetState() const {
                                               {QStringLiteral("x"), detail_->c.x()},
                                               {QStringLiteral("y"), detail_->c.y()},
                                               {QStringLiteral("r"), detail_->r},
-                                              {QStringLiteral("factor"), detail_->factor}};
+                                              {QStringLiteral("factor"), detail_->factor},
+                                              {QStringLiteral("square"), detail_->square}};
   for (size_t i = 0; i < auxes_.size(); ++i)
     o[i == 0 ? QStringLiteral("aux") : QStringLiteral("aux2")] =
         QJsonObject{{QStringLiteral("parent"), auxes_[i].parent},
@@ -1020,7 +1073,10 @@ void DrawingWindow::restoreSheet(const QString& json) {
     const QJsonObject d = o[QLatin1String("detail")].toObject();
     detail_ = Detail{d[QLatin1String("parent")].toString(),
                      QPointF(d[QLatin1String("x")].toDouble(), d[QLatin1String("y")].toDouble()),
-                     d[QLatin1String("r")].toDouble(), d[QLatin1String("factor")].toInt(2)};
+                     d[QLatin1String("r")].toDouble(), d[QLatin1String("factor")].toInt(2),
+                     d[QLatin1String("square")].toBool()};
+    const QSignalBlocker quietShape(detailShape_);
+    detailShape_->setCurrentIndex(detail_->square ? 1 : 0);
   }
   userDims_.clear();
   auto pt = [](const QJsonValue& v) {
@@ -1167,8 +1223,9 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
         drawLine(l.points, &l, pn, layer, snaps);
         continue;
       }
-      // A detail view: only what lies inside its circle (no longer whole circles).
-      const auto parts = clipToCircle(l.points, clip->cx, clip->cy, clip->r);
+      // A detail view: only what lies inside its circle or rectangle (no longer whole circles).
+      const auto parts = clip->square ? clipToSquare(l.points, clip->cx, clip->cy, clip->r)
+                                      : clipToCircle(l.points, clip->cx, clip->cy, clip->r);
       const bool whole = parts.size() == 1 && parts.front().size() == l.points.size();
       for (const auto& part : parts) drawLine(part, whole ? &l : nullptr, pn, layer, snaps);
     }
@@ -1199,7 +1256,8 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
     const double r = clip->r * k;
     info.box = QRectF(-r, -r, 2 * r, 2 * r);
     QPainterPath ring;
-    ring.addEllipse(QPointF(0, 0), r, r);
+    if (clip->square) ring.addRect(QRectF(-r, -r, 2 * r, 2 * r));
+    else ring.addEllipse(QPointF(0, 0), r, r);
     attach(g, pathItem(nullptr, scene_, ring, pen(0.35), "VISIBLE"));
   } else {
     info.box = QRectF(local(p.box[0], p.box[3]), local(p.box[2], p.box[1]));
@@ -1287,7 +1345,8 @@ void DrawingWindow::drawDetailCircle(const ViewInfo& parent) {
   const QPointF c((detail_->c.x() - parent.cx) * parent.k, -(detail_->c.y() - parent.cy) * parent.k);
   const double r = detail_->r * parent.k;
   QPainterPath ring;
-  ring.addEllipse(c, r, r);
+  if (detail_->square) ring.addRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r));
+  else ring.addEllipse(c, r, r);
   attach(parent.group, pathItem(nullptr, scene_, ring, pen(0.35), "CUTLINE"));
   attach(parent.group,
          text(nullptr, scene_, QStringLiteral("B"), c + QPointF(r * 0.75 + 3, -r * 0.75 - 3), 3.5));
@@ -1399,7 +1458,7 @@ void DrawingWindow::rebuild() {
         ViewInfo info;
         if (k == QLatin1String("detail"))
           drawView(k, projection(detail_->parent), QPointF(x, y), info, detail_->factor,
-                   Clip{detail_->c.x(), detail_->c.y(), detail_->r});
+                   Clip{detail_->c.x(), detail_->c.y(), detail_->r, detail_->square});
         else
           drawView(k, projection(k), QPointF(x, y), info);
         views_.push_back(std::move(info));

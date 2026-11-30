@@ -1506,7 +1506,16 @@ int main(int argc, char** argv) {
       tsr::app::DrawingWindow* d = window.openDrawing();
       // Section A-A through the middle (seen from the right) and a detail of the front view.
       d->setSection(1, 0.0);
-      const bool detail = d->addDetail(QStringLiteral("front"), QPointF(0, 0), QPointF(8, 0), 2);
+      bool detail = d->addDetail(QStringLiteral("front"), QPointF(0, 0), QPointF(8, 0), 2);
+      {
+        // A rectangular boundary: the detail view as wide, its corners filled.
+        const double round = d->viewWidth(QStringLiteral("detail"));
+        d->setDetailRectangular(true);
+        const double square = d->viewWidth(QStringLiteral("detail"));
+        detail = detail && d->detailRectangular() && std::abs(round - square) < 1e-6 && square > 0;
+        if (!detail) std::fprintf(stderr, "detail rectangle: %g / %g\n", round, square);
+        d->setDetailRectangular(false);
+      }
       const int hatches = d->hatchCount();
       const int centres = d->centreMarkCount();
       const int parts = d->partsListRows();
