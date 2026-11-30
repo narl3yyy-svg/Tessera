@@ -507,6 +507,25 @@ void MainWindow::buildAppBar() {
                       this, [this] { saveAs(); });
   setIcon(fileMenu->addAction(tr("Export…"), this, [this] { exportDesign(); }), QStringLiteral("export"));
   {
+    // The timeline as a Python script that builds the design again.
+    QAction* history = fileMenu->addAction(tr("Export History as Script…"), this, [this] {
+      const QString path = QFileDialog::getSaveFileName(this, tr("Export History as Script"),
+                                                        tr("history.py"), tr("Python script (*.py)"));
+      if (path.isEmpty()) return;
+      QFile f(path);
+      if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+          f.write(QByteArray::fromStdString(session_.historyScript())) < 0) {
+        QMessageBox::warning(this, tr("Export History"), tr("Could not write %1").arg(path));
+        return;
+      }
+      statusBar()->showMessage(tr("Wrote %1: run it in an empty design (File > Run Script) to build this design.")
+                                   .arg(QFileInfo(path).fileName()),
+                               6000);
+    });
+    history->setObjectName(QStringLiteral("exportHistory"));
+    setIcon(history, QStringLiteral("export"));
+  }
+  {
     QAction* drawing = fileMenu->addAction(tr("New Drawing from Design…"), this, [this] { openDrawing(); });
     drawing->setObjectName(QStringLiteral("newDrawing"));
     setIcon(drawing, QStringLiteral("drawing"));

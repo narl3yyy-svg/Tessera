@@ -213,6 +213,8 @@ void bindTsr(py::module_& m) {
   }, py::arg("enabled"), py::arg("components"));
   m.def("contact_collision", [] { return activeSession().contactCollision(); },
         "With contact sets on: which two of their components overlap now, else ''.");
+  m.def("history_script", [] { return activeSession().historyScript(); },
+        "The design's history as a Python script that builds it again in an empty design.");
   m.def("motion_study", [] { return activeSession().document().motionStudy(); },
         "The motion study kept with the design, as JSON (empty: none).");
   m.def("set_motion_study", [](const std::string& json) {

@@ -86,6 +86,10 @@ public:
   // The motion study kept with the design (checked: joints exist, steps in
   // time order); one undo step.
   std::string setMotionStudy(const std::string& json);
+  // The design's history as a Python script that builds it again from an
+  // empty design: its user parameters, then every feature in timeline order
+  // (suppressed ones suppressed). Looks (colours, materials) are not included.
+  std::string historyScript() const;
   // Contact Sets: which components, and whether they are on (one undo step).
   std::string setContactSet(bool enabled, const std::vector<std::string>& components);
   // With contact sets on: the first two of their components whose bodies

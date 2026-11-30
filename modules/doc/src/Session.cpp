@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <sstream>
 #include <map>
 
 namespace tsr::doc {
@@ -303,6 +305,50 @@ std::string Session::contactCollision() const {
         for (const auto& sb : comps[b].second)
           if (kernel::overlaps(sa, sb)) return comps[a].first + " meets " + comps[b].first;
   return {};
+}
+
+std::string Session::historyScript() const {
+  auto str = [](const std::string& s) { return nlohmann::json(s).dump(); };   // a valid Python string literal
+  auto value = [&](const Value& v) -> std::string {
+    if (const bool* b = std::get_if<bool>(&v)) return *b ? "True" : "False";
+    if (const std::int64_t* i = std::get_if<std::int64_t>(&v)) return std::to_string(*i);
+    if (const double* d = std::get_if<double>(&v)) {
+      char buf[64];
+      std::snprintf(buf, sizeof buf, "%.17g", *d);
+      std::string t = buf;
+      if (t.find_first_of(".eEn") == std::string::npos) t += ".0";
+      return t;
+    }
+    if (const std::string* s = std::get_if<std::string>(&v)) return str(*s);
+    return "None";
+  };
+  std::ostringstream o;
+  o << "# Tessera design history: run it in an empty design (File > Run Script) to build the design again.\n";
+  o << "import tsr\n\ncmd = tsr.run_command\n\n";
+  for (const auto& p : doc_->userParameters())
+    o << "cmd(\"" << kCmdAddUserParameter << "\", name=" << str(p.name) << ", expression=" << str(p.expression)
+      << ", unit=" << str(p.unit) << ", comment=" << str(p.comment) << ")\n";
+  std::vector<std::string> suppressed;
+  for (const auto& f : doc_->features()) {
+    // Inputs as a dict (an input's id may be a Python keyword).
+    o << "cmd(" << str(f.commandId) << ", **{";
+    bool first = true;
+    // A value typed as an expression is kept under "=<id>": the script passes
+    // the expression, so the feature stays tied to its parameters.
+    for (const auto& [k, v] : f.inputs) {
+      if (std::holds_alternative<std::monostate>(v)) continue;
+      std::string key = k;
+      if (!key.empty() && key[0] == '=') key = key.substr(1);
+      else if (f.inputs.count("=" + key)) continue;
+      o << (first ? "" : ", ") << str(key) << ": " << value(v);
+      first = false;
+    }
+    o << "})   # " << f.name << "\n";
+    if (f.suppressed) suppressed.push_back(f.name);
+  }
+  for (const auto& n : suppressed)
+    o << "tsr.suppress_feature([f[\"id\"] for f in tsr.features() if f[\"name\"] == " << str(n) << "][0], True)\n";
+  return o.str();
 }
 
 std::string Session::setMotionStudy(const std::string& json) {
