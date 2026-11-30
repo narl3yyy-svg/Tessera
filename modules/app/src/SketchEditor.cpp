@@ -348,6 +348,22 @@ int SketchEditor::selectAllCurves() {
   return static_cast<int>(selection_.size());
 }
 
+std::vector<int> SketchEditor::selectedCurves() const {
+  std::vector<int> out;
+  for (const auto& h : selection_)
+    if (h.kind == Hit::Entity && std::find(out.begin(), out.end(), h.index) == out.end()) out.push_back(h.index);
+  return out;
+}
+
+int SketchEditor::selectCurves(const std::vector<int>& curves) {
+  if (tool_ != Tool::Select) setTool(Tool::Select);
+  selection_.clear();
+  for (int i : curves)
+    if (i >= 0 && i < static_cast<int>(sk_.entities.size())) selection_.push_back(Hit{Hit::Entity, i});
+  rebuild();
+  return static_cast<int>(selection_.size());
+}
+
 void SketchEditor::escape() {
   if (valueBox_) {
     valueBox_->deleteLater();

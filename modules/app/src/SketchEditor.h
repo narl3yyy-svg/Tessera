@@ -95,6 +95,10 @@ public:
   bool hasSelection() const { return !selection_.empty(); }
   // Ctrl+A: every curve of the sketch selected (with the Select tool).
   int selectAllCurves();
+  // Selection sets: the selected curves (entity indices), and those curves
+  // selected again (with the Select tool; returns how many there were).
+  std::vector<int> selectedCurves() const;
+  int selectCurves(const std::vector<int>& curves);
   // Ctrl+C / Ctrl+V in the sketch: the selected curves copied, then a copy
   // put down centred on the cursor (and selected). Returns how many.
   int copySelection();

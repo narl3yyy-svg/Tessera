@@ -283,6 +283,28 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (onCurve() != tiedBefore + 2) return fail("trimmed ends not kept on the circle");
   w.cancelSketch();
 
+  // Selection sets of sketch curves: made in the sketch, clicked later they
+  // open it again with those curves selected.
+  s.newDocument();
+  if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")},
+                                   {"data", std::string(R"({"points":[[0,0],[1,0],[1,1],[0,1]],"entities":[)"
+                                                        R"({"type":"line","p":[0,1]},{"type":"line","p":[1,2]},)"
+                                                        R"({"type":"line","p":[2,3]}],"constraints":[]})")}})
+           .empty())
+    return fail("sketch for a selection set");
+  {
+    auto* se = w.editSketch(s.document().features().back().id);
+    if (!se || se->selectCurves({0, 2}) != 2) return fail("sketch curves selected");
+    if (!w.createSelectionSet().isEmpty()) return fail("sketch selection set");
+    if (s.document().selectionSets().find("sketch:Sketch1|2") == std::string::npos) return fail("sketch set items");
+    w.cancelSketch();
+    if (w.selectSelectionSet(QStringLiteral("Selection Set 1")) != 2 || !w.sketchEditor() ||
+        w.sketchEditor()->selectedCurves() != std::vector<int>{0, 2})
+      return fail("sketch selection set reselected");
+    w.cancelSketch();
+    (void)s.setSelectionSets({});
+  }
+
   // Fillet an edge through the dialog (edge picked as the canvas would).
   s.newDocument();
   if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");

@@ -190,7 +190,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   });
   connect(browser_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
     // A selection set: its items selected again.
-    if (const QString set = item->data(0, kSelectionSetRole).toString(); !set.isEmpty() && !editor_) {
+    if (const QString set = item->data(0, kSelectionSetRole).toString(); !set.isEmpty()) {
       const int n = selectSelectionSet(set);
       statusBar()->showMessage(tr("%n item(s) of %1 selected.", nullptr, n).arg(set), 3000);
       return;
@@ -1539,7 +1539,12 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
             }),
             ui(tr("Look At"), "look-at", [this] { if (editor_) viewport_->lookAt(editor_->frame()); }),
             ui(tr("Cancel Sketch"), "undo", [this] { QTimer::singleShot(0, this, [this] { cancelSketch(); }); })};
-    if (picked) list.insert(list.begin(), ui(tr("Delete"), "remove", [this] { if (editor_) editor_->deleteSelection(); }));
+    if (picked) {
+      list.insert(list.begin(), ui(tr("Create Selection Set"), "select", [this] {
+                    if (auto err = createSelectionSet(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
+                  }));
+      list.insert(list.begin(), ui(tr("Delete"), "remove", [this] { if (editor_) editor_->deleteSelection(); }));
+    }
   } else if (active_) {
     QPointer<CommandDialog> dlg = active_;
     ring = {ui(tr("OK"), "finish", [dlg] { if (dlg) dlg->accept(); }), {}, {}, {}, ui(tr("Cancel"), "undo", [dlg] { if (dlg) dlg->reject(); })};
@@ -2014,6 +2019,12 @@ void MainWindow::isolateBody(const QString& body) {
 
 // Selection Sets: what is selected now kept under a name, and selected again.
 QString MainWindow::createSelectionSet() {
+  nlohmann::json items = nlohmann::json::array();
+  if (editor_) {   // in a sketch: its selected curves
+    for (int i : editor_->selectedCurves()) items.push_back("sketch:" + editor_->name().toStdString() + "|" + std::to_string(i));
+    if (items.empty()) return tr("Select sketch curves first.");
+    return addSelectionSet(items);
+  }
   const auto subs = viewport_->selectedSubShapes();
   // A body counts as itself only when none of its faces / edges is what is picked.
   QStringList bodies;
@@ -2024,7 +2035,6 @@ QString MainWindow::createSelectionSet() {
   for (QTreeWidgetItem* it : browser_->selectedItems())
     if (const QString c = it->data(0, kComponentRole).toString(); !c.isEmpty() && !comps.contains(c)) comps << c;
   if (bodies.isEmpty() && subs.empty() && comps.isEmpty()) return tr("Select bodies, components, faces or edges first.");
-  nlohmann::json items = nlohmann::json::array();
   for (const QString& c : comps) items.push_back("component:" + c.toStdString());
   for (const QString& b : bodies) items.push_back(b.toStdString());
   for (const auto& [body, s] : subs) {
@@ -2040,6 +2050,10 @@ QString MainWindow::createSelectionSet() {
     } catch (const std::exception&) {
     }
   }
+  return addSelectionSet(items);
+}
+
+QString MainWindow::addSelectionSet(const nlohmann::json& items) {
   nlohmann::json sets = nlohmann::json::array();
   try {
     if (!session_.document().selectionSets().empty()) sets = nlohmann::json::parse(session_.document().selectionSets());
@@ -2058,6 +2072,38 @@ QString MainWindow::createSelectionSet() {
 }
 
 int MainWindow::selectSelectionSet(const QString& name) {
+  // Sketch curves: that sketch opened (if it is not the one being edited)
+  // with them selected.
+  QString sketchName;
+  std::vector<int> curves;
+  try {
+    for (const auto& set : nlohmann::json::parse(session_.document().selectionSets())) {
+      if (qs(set.value("name", std::string())) != name) continue;
+      for (const auto& item : set.value("items", nlohmann::json::array())) {
+        const std::string spec = item.get<std::string>();
+        if (spec.rfind("sketch:", 0) != 0) continue;
+        const auto bar = spec.rfind('|');
+        if (bar == std::string::npos) continue;
+        sketchName = qs(spec.substr(7, bar - 7));
+        curves.push_back(std::atoi(spec.c_str() + bar + 1));
+      }
+    }
+  } catch (const std::exception&) {
+  }
+  if (!sketchName.isEmpty()) {
+    if (editor_ && editor_->name() != sketchName) {
+      statusBar()->showMessage(tr("%1 is in %2: finish this sketch first.").arg(name, sketchName), 4000);
+      return 0;
+    }
+    if (!editor_) {
+      int id = -1;
+      for (const auto& f : session_.document().features())
+        if (f.commandId == doc::kCmdSketch && qs(f.name) == sketchName) id = f.id;
+      if (id < 0 || !editSketch(id)) return 0;
+    }
+    return editor_->selectCurves(curves);
+  }
+  if (editor_) return 0;
   const auto [bodies, subs] = selectionSetItems(name);
   return viewport_->selectItems(bodies, subs);
 }

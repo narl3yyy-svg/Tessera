@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QMainWindow>
+#include <nlohmann/json.hpp>
 #include <QUuid>
 #include <QMap>
 #include <QPointF>
@@ -131,7 +132,8 @@ public:
   void isolateBody(const QString& body);   // empty: Unisolate
   // Selection Sets: the selection kept under a name (empty: done, else why
   // not), and a set selected again (how many items were found).
-  QString createSelectionSet();
+  QString createSelectionSet();   // in a sketch: its selected curves
+  QString addSelectionSet(const nlohmann::json& items);
   int selectSelectionSet(const QString& name);
   // What a selection set holds now: whole bodies (a component's: its bodies
   // as they are now) and faces / edges / vertices.

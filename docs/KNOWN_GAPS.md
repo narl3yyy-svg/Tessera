@@ -204,3 +204,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Configurations
 
 - One table per design. Columns are user parameters, feature suppression, feature values (a distance, count, choice or switch of one feature, typed per row), sketch dimensions (named ones: d1, d2 ...), body materials and body appearances. Activating a row changes the design itself (no configured Browser); Export All writes one file per row (the design is put back after).
+
+## Selection Sets
+
+- Faces, edges and vertices are kept by reference (found again after edits, like feature inputs); bodies and components by name. Sketch curves are kept by their number in the sketch, so deleting an earlier curve shifts the set onto the next one; a set holds the curves of one sketch only (not mixed with bodies).
