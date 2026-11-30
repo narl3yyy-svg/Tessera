@@ -221,6 +221,13 @@ struct SketchPoint {
   std::string sketch;
   int index;
 };
+struct GeometricConstraints {
+  std::string sketch;
+};
+struct GeometricConstraint {
+  std::string sketch;
+  int index;
+};
 struct SketchDimensions {
   std::string sketch;
 };
@@ -725,6 +732,7 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("sketchCurves", [](const Sketch& s) { return SketchCurves{s.name}; })
       .def_property_readonly("sketchPoints", [](const Sketch& s) { return SketchPoints{s.name}; })
       .def_property_readonly("sketchDimensions", [](const Sketch& s) { return SketchDimensions{s.name}; })
+      .def_property_readonly("geometricConstraints", [](const Sketch& s) { return GeometricConstraints{s.name}; })
       .def_property_readonly("profiles", [](const Sketch& s) { return Profiles{s.name}; });
 
   py::class_<Sketches>(fusion, "Sketches")
@@ -904,6 +912,50 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("value", [constraintOf](const SketchDimension& d) {
         return constraintOf(d.sketch, d.index).value("v", 0.0);
       });
+  // Curves and points as constraint references: entities "e", points "p".
+  auto curveIndex = [](const py::handle& h) -> int {
+    if (py::isinstance<SketchLine>(h)) return h.cast<SketchLine>().index;
+    if (py::isinstance<SketchCircle>(h)) return h.cast<SketchCircle>().index;
+    if (py::isinstance<SketchArc>(h)) return h.cast<SketchArc>().index;
+    if (py::isinstance<SketchFittedSpline>(h)) return h.cast<SketchFittedSpline>().index;
+    throw std::runtime_error("expected a sketch curve");
+  };
+  auto addConstraint = [](const std::string& sketchName, nlohmann::json c) {
+    return editSketch(sketchName, [&](nlohmann::json& d, auto&) {
+      d["constraints"].push_back(std::move(c));
+      return GeometricConstraint{sketchName, static_cast<int>(d["constraints"].size() - 1)};
+    });
+  };
+  py::class_<GeometricConstraint>(fusion, "GeometricConstraint");
+  py::class_<GeometricConstraints>(fusion, "GeometricConstraints")
+      .def("addHorizontal", [curveIndex, addConstraint](const GeometricConstraints& g, py::object line) {
+        return addConstraint(g.sketch, {{"type", "horizontal"}, {"e", {curveIndex(line)}}});
+      }, py::arg("line"))
+      .def("addVertical", [curveIndex, addConstraint](const GeometricConstraints& g, py::object line) {
+        return addConstraint(g.sketch, {{"type", "vertical"}, {"e", {curveIndex(line)}}});
+      }, py::arg("line"))
+      .def("addParallel", [curveIndex, addConstraint](const GeometricConstraints& g, py::object a, py::object b) {
+        return addConstraint(g.sketch, {{"type", "parallel"}, {"e", {curveIndex(a), curveIndex(b)}}});
+      }, py::arg("lineOne"), py::arg("lineTwo"))
+      .def("addPerpendicular", [curveIndex, addConstraint](const GeometricConstraints& g, py::object a, py::object b) {
+        return addConstraint(g.sketch, {{"type", "perpendicular"}, {"e", {curveIndex(a), curveIndex(b)}}});
+      }, py::arg("lineOne"), py::arg("lineTwo"))
+      .def("addEqual", [curveIndex, addConstraint](const GeometricConstraints& g, py::object a, py::object b) {
+        return addConstraint(g.sketch, {{"type", "equal"}, {"e", {curveIndex(a), curveIndex(b)}}});
+      }, py::arg("curveOne"), py::arg("curveTwo"))
+      .def("addTangent", [curveIndex, addConstraint](const GeometricConstraints& g, py::object a, py::object b) {
+        return addConstraint(g.sketch, {{"type", "tangent"}, {"e", {curveIndex(a), curveIndex(b)}}});
+      }, py::arg("curveOne"), py::arg("curveTwo"))
+      .def("addConcentric", [curveIndex, addConstraint](const GeometricConstraints& g, py::object a, py::object b) {
+        return addConstraint(g.sketch, {{"type", "concentric"}, {"e", {curveIndex(a), curveIndex(b)}}});
+      }, py::arg("entityOne"), py::arg("entityTwo"))
+      .def("addCoincident", [curveIndex, addConstraint](const GeometricConstraints& g, const SketchPoint& p, py::object other) {
+        // Onto another point, or onto a curve.
+        if (py::isinstance<SketchPoint>(other))
+          return addConstraint(g.sketch, {{"type", "coincident"}, {"p", {p.index, other.cast<SketchPoint>().index}}});
+        return addConstraint(g.sketch, {{"type", "pointOnEntity"}, {"p", {p.index}}, {"e", {curveIndex(other)}}});
+      }, py::arg("point"), py::arg("entity"));
+
   py::class_<SketchDimensions>(fusion, "SketchDimensions")
       .def("addDistanceDimension",
            [](const SketchDimensions& s, const SketchPoint& a, const SketchPoint& b, DimensionOrientations o,

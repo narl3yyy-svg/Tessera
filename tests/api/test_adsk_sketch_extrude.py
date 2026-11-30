@@ -152,4 +152,20 @@ assert abs(root.bRepBodies.item(0).volume - 18) < 1e-6, root.bRepBodies.item(0).
 c = s9.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(2, 1.5, 0), 0.5)
 dd = dims.addDiameterDimension(c, adsk.core.Point3D.create(3, 3, 0))
 assert abs(dd.value - 1.0) < 1e-9 and c.centerSketchPoint.geometry.x == 2
+# Geometric constraints: a slightly tilted line made level, a second line made
+# square to it, and a point put onto the first.
+s10 = root.sketches.add(root.xYConstructionPlane)
+L = s10.sketchCurves.sketchLines
+l1 = L.addByTwoPoints(adsk.core.Point3D.create(20, 0, 0), adsk.core.Point3D.create(24, 0.3, 0))
+l2 = L.addByTwoPoints(adsk.core.Point3D.create(24, 0.3, 0), adsk.core.Point3D.create(24.2, 3, 0))
+gc = s10.geometricConstraints
+gc.addHorizontal(l1)
+gc.addPerpendicular(l1, l2)
+a0, a1 = l1.startSketchPoint.geometry, l1.endSketchPoint.geometry
+b1 = l2.endSketchPoint.geometry
+assert abs(a0.y - a1.y) < 1e-6, (a0.y, a1.y)
+assert abs(b1.x - a1.x) < 1e-6, (b1.x, a1.x)                       # upright now
+pt = s10.sketchPoints.add(adsk.core.Point3D.create(22, 0.5, 0))
+gc.addCoincident(pt, l1)
+assert abs(pt.geometry.y - l1.startSketchPoint.geometry.y) < 1e-6, (pt.geometry.y, l1.startSketchPoint.geometry.y)
 print("adsk sketch and extrude: OK")
