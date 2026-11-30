@@ -163,6 +163,10 @@ public:
   void setBodiesGhosted(bool on);
   // Display > Ground Shadow: a soft shadow on the ground under the bodies.
   void setGroundShadow(bool on);
+  // Y up: standard views, the ViewCube and the ground grid as if Y were up.
+  void setYUp(bool on);
+  bool yUp() const { return yUp_; }
+  V3d_TypeOfOrientation oriented(V3d_TypeOfOrientation zUp) const;
   bool groundShadow() const { return groundShadow_; }
   bool gridVisible() const { return grid_; }
   void setOrbitTool(bool on);   // left-drag orbits instead of selecting
@@ -479,6 +483,7 @@ private:
   bool boxDrag_ = false;
   bool boxPicking_ = false;
   bool groundShadow_ = false;
+  bool yUp_ = false;
   std::vector<Handle(AIS_InteractiveObject)> shadowObjects_;
   void rebuildShadow();
   bool freeform_ = false;

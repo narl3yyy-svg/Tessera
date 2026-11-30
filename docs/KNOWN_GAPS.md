@@ -16,7 +16,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 | P0-8 | Builds against OCCT 7.9.2 (the Kubuntu 26.04 package), not 8.0 | 8.0 not packaged | when packaged, or a source build |
 | P0-9 | Lab 10.0.60.100 is 4 cores / 15 GB / iGPU, not the plan's 32 cores / 128 GB; it cannot host the Windows reference VM | Hardware | Hardware decision pending |
 | P1-1 | Primitives are placed by typed X/Y/Z and an axis choice, not by clicking a sketch plane and point in the canvas | Sketching and in-canvas manipulators not built yet | P2 (sketch) |
-| P1-2 | Z is up and the grid is the XY plane; there is no Y-up option | Simplicity | P2 (preferences) |
+| P1-2 | ~~Z is up; there is no Y-up option~~ Closed: *Preferences → Default modeling orientation* Y up turns the standard views, the ViewCube, the grid (XZ) and the ground shadow. Constrained orbit still keeps Z up, and sketch planes and primitives keep their world axes | | closed |
 | P1-3 | ~~Timeline has no feature groups~~ Closed: groups of neighbouring features (Create Group, Ungroup, Rename; collapsed groups drag as one). Whether a group is open is not saved; groups cannot nest | | closed |
 | P1-4 | ~~Recompute replays every feature~~ Partly closed: an edit replays from the first changed feature on (what the features before it made is restored from memory; a design just opened replays fully once). Features after the changed one still all replay, even ones that do not depend on it (no dependency tracking), and body references are by name, not topological naming | P1 scope | P3 (topological naming) |
 | P1-5 | Body visibility is view state, not saved in the document | P1 scope | P2 |

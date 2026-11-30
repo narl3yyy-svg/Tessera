@@ -68,7 +68,7 @@ never needs the network.
 
 | Action | How |
 |---|---|
-| Orbit / pan / zoom | **Shift + middle drag** / **middle drag** / **wheel** (other schemes in *File → Preferences*, which also has Incremental Move: drag arrows and the move triad in round steps) |
+| Orbit / pan / zoom | **Shift + middle drag** / **middle drag** / **wheel** (other schemes in *File → Preferences*, which also has Incremental Move: drag arrows and the move triad in round steps, and Y up as the default modeling orientation) |
 | Draw off the sketch plane | Sketch Palette > *3D Sketch*: clicks snap to body corners anywhere in space; double-click a point (Select) to type its height |
 | Sketch tools not on the ribbon | Click a panel title (*CREATE ▾*, *MODIFY ▾*, *CONSTRAINTS ▾*): its menu lists every tool in it, e.g. Ellipse, Conic Curve, the sketch patterns, Chamfer, Extend, Break, Move/Copy |
 | Standard views | Click the ViewCube (faces, edges, corners; drag it to orbit), or *Views* on the navigation bar; **F6** fits, **Home** resets |

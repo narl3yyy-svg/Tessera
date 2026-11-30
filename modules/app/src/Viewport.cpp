@@ -238,9 +238,10 @@ Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent) {
     view_->ChangeRenderingParams().IsAntialiasingEnabled = true;
 
     view_->TriedronDisplay(Aspect_TOTP_LEFT_LOWER, Quantity_NOC_GRAY40, 0.08, V3d_ZBUFFER);
-    view_->SetProj(V3d_TypeOfOrientation_Zup_AxoRight);
+    view_->SetProj(oriented(V3d_TypeOfOrientation_Zup_AxoRight));
 
     cube_ = new AIS_ViewCube();
+    cube_->SetYup(yUp_);
     cube_->SetSize(55);
 
     cube_->SetFontHeight(12);
@@ -1371,10 +1372,40 @@ void Viewport::fitAll() {
   redrawAll();
 }
 
+// Y up (Preferences): the standard views and the ViewCube as if Y were up,
+// and the ground grid in the XZ plane.
+V3d_TypeOfOrientation Viewport::oriented(V3d_TypeOfOrientation o) const {
+  if (!yUp_) return o;
+  switch (o) {
+    case V3d_TypeOfOrientation_Zup_Front: return V3d_TypeOfOrientation_Yup_Front;
+    case V3d_TypeOfOrientation_Zup_Back: return V3d_TypeOfOrientation_Yup_Back;
+    case V3d_TypeOfOrientation_Zup_Top: return V3d_TypeOfOrientation_Yup_Top;
+    case V3d_TypeOfOrientation_Zup_Bottom: return V3d_TypeOfOrientation_Yup_Bottom;
+    case V3d_TypeOfOrientation_Zup_Left: return V3d_TypeOfOrientation_Yup_Left;
+    case V3d_TypeOfOrientation_Zup_Right: return V3d_TypeOfOrientation_Yup_Right;
+    case V3d_TypeOfOrientation_Zup_AxoRight: return V3d_TypeOfOrientation_Yup_AxoRight;
+    case V3d_TypeOfOrientation_Zup_AxoLeft: return V3d_TypeOfOrientation_Yup_AxoLeft;
+    default: return o;
+  }
+}
+
+void Viewport::setYUp(bool on) {
+  if (yUp_ == on) return;
+  yUp_ = on;
+  if (viewer_.IsNull() || view_.IsNull()) return;
+  viewer_->SetPrivilegedPlane(gp_Ax3(gp::Origin(), on ? gp::DY() : gp::DZ(), gp::DX()));
+  if (!cube_.IsNull()) {
+    cube_->SetYup(on);
+    if (!context_.IsNull()) context_->Redisplay(cube_, false);
+  }
+  rebuildShadow();
+  home();
+}
+
 void Viewport::home() {
   if (view_.IsNull()) return;
   AbortViewAnimation();
-  view_->SetProj(V3d_TypeOfOrientation_Zup_AxoRight);
+  view_->SetProj(oriented(V3d_TypeOfOrientation_Zup_AxoRight));
   fitAll();
 }
 
@@ -1428,7 +1459,7 @@ void Viewport::glideTo(V3d_TypeOfOrientation o) {
   if (view_.IsNull()) return;
   Handle(Graphic3d_Camera) start = new Graphic3d_Camera(view_->Camera());
   AbortViewAnimation();
-  view_->SetProj(o);
+  view_->SetProj(oriented(o));
   bool any = false;
   for (const auto& [name, shape] : shapes_) any = any || context_->IsDisplayed(shape);
   if (any) {
@@ -1464,6 +1495,9 @@ void Viewport::rebuildShadow() {
   for (auto& o : shadowObjects_) context_->Remove(o, false);
   shadowObjects_.clear();
   if (!groundShadow_) return;
+  // The ground's frame: e1, e2 across it, `up` out of it (Z, or Y with Y up).
+  const gp_Vec up = yUp_ ? gp_Vec(0, 1, 0) : gp_Vec(0, 0, 1);
+  const gp_Vec e1(1, 0, 0), e2 = up.Crossed(e1);   // Z up: (0,1,0); Y up: (0,0,-1)
   std::vector<gp_Pnt> nodes;
   double zMin = 1e300, size = 0;
   for (const auto& b : bodies_) {
@@ -1474,7 +1508,9 @@ void Viewport::rebuildShadow() {
       const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(fx.Current()), loc);
       if (tri.IsNull()) continue;
       for (int i = 1; i <= tri->NbNodes(); ++i) {
-        nodes.push_back(tri->Node(i).Transformed(loc.Transformation()));
+        const gp_Pnt w = tri->Node(i).Transformed(loc.Transformation());
+        // In the ground's frame: (along e1, along e2, height).
+        nodes.emplace_back(gp_Vec(w.XYZ()).Dot(e1), gp_Vec(w.XYZ()).Dot(e2), gp_Vec(w.XYZ()).Dot(up));
         zMin = std::min(zMin, nodes.back().Z());
       }
     }
@@ -1519,7 +1555,8 @@ void Viewport::rebuildShadow() {
       gp_XY d = p.XY() - centre;
       const double len = d.Modulus();
       if (len > 1e-12) d *= (len + size * grow[layer]) / len;
-      poly.Add(gp_Pnt(centre.X() + d.X(), centre.Y() + d.Y(), zMin - size * 0.002 * (layer + 1)));
+      const double a = centre.X() + d.X(), b = centre.Y() + d.Y(), h = zMin - size * 0.002 * (layer + 1);
+      poly.Add(gp_Pnt((e1 * a + e2 * b + up * h).XYZ()));
     }
     poly.Close();
     BRepBuilderAPI_MakeFace face(poly.Wire(), true);

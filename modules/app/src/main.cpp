@@ -437,6 +437,19 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("ground shadow entry");
   }
 
+  // Preferences > Y up: standard views as if Y were up; the ground shadow
+  // goes under the model in the XZ plane.
+  w.viewport()->setYUp(true);
+  if (!w.viewport()->yUp() ||
+      w.viewport()->oriented(V3d_TypeOfOrientation_Zup_Top) != V3d_TypeOfOrientation_Yup_Top ||
+      w.viewport()->oriented(V3d_TypeOfOrientation_Zup_AxoRight) != V3d_TypeOfOrientation_Yup_AxoRight)
+    return fail("y up orientation");
+  w.viewport()->setGroundShadow(true);
+  w.viewport()->setGroundShadow(false);
+  w.viewport()->setYUp(false);
+  if (w.viewport()->oriented(V3d_TypeOfOrientation_Zup_Top) != V3d_TypeOfOrientation_Zup_Top)
+    return fail("z up orientation");
+
   // Browser > Isolate: only that body shows; Unisolate puts the others back.
   s.newDocument();
   if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||

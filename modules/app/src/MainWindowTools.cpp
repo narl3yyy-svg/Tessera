@@ -2085,6 +2085,7 @@ void MainWindow::applyPreferences() {
     viewport_->setIncrements(0, 0);
   viewport_->setGridSnap(s.value(QStringLiteral("grid/snap"), true).toBool());
   viewport_->setAdaptiveGrid(s.value(QStringLiteral("grid/adaptive"), true).toBool());
+  viewport_->setYUp(s.value(QStringLiteral("nav/yUp"), false).toBool());
 }
 
 void MainWindow::showPreferences() {
@@ -2112,6 +2113,13 @@ void MainWindow::showPreferences() {
   nf->addRow(QString(), reverse);
   nf->addRow(tr("Orbit type"), orbit);
   nf->addRow(tr("Default camera"), camera);
+  // Default modeling orientation: which world axis the standard views,
+  // the ViewCube and the ground treat as up.
+  auto* upAxis = new QComboBox;
+  upAxis->setObjectName(QStringLiteral("upAxis"));
+  upAxis->addItems({tr("Z up"), tr("Y up")});
+  upAxis->setCurrentIndex(s.value(QStringLiteral("nav/yUp"), false).toBool() ? 1 : 0);
+  nf->addRow(tr("Default modeling orientation"), upAxis);
   lay->addWidget(nav);
 
   auto* gen = new QGroupBox(tr("General"));
@@ -2159,6 +2167,7 @@ void MainWindow::showPreferences() {
   s.setValue(QStringLiteral("nav/reverseZoom"), reverse->isChecked());
   s.setValue(QStringLiteral("nav/constrainedOrbit"), orbit->currentIndex() == 1);
   s.setValue(QStringLiteral("nav/perspective"), camera->currentIndex() == 1);
+  s.setValue(QStringLiteral("nav/yUp"), upAxis->currentIndex() == 1);
   s.setValue(QStringLiteral("doc/defaultUnits"), units->currentText());
   s.setValue(QStringLiteral("autosave/minutes"), autosave->value());
   s.setValue(QStringLiteral("nav/incremental"), incremental->isChecked());
