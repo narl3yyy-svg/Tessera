@@ -3317,6 +3317,7 @@ bool SketchEditor::hudTool() const {
     case Tool::CircumscribedPolygon:
     case Tool::EdgePolygon:
     case Tool::Slot:
+    case Tool::Ellipse:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3368,6 +3369,7 @@ void SketchEditor::ensureHud() {
     case Tool::CircumscribedPolygon: fields = {{HudField::Length, tr("Diameter")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::EdgePolygon: fields = {{HudField::Length, tr("Length")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::Slot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
+    case Tool::Ellipse: fields = {{HudField::Length, tr("Major radius")}, {HudField::Length, tr("Minor radius")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
@@ -3459,6 +3461,23 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double r = hudLocked(0) ? hudValue(0) / 2 : dist;
       return {a.x + ux * r, a.y + uy * r};
     }
+    case Tool::Ellipse: {
+      // First the axis end (the major radius from the centre), then a point
+      // the minor radius across that axis, on the cursor's side.
+      const Pick& c = steps_.front();
+      if (steps_.size() == 1) {
+        const double r = hudLocked(0) ? hudValue(0) : dist;
+        return {c.x + ux * r, c.y + uy * r};
+      }
+      const Pick& e = steps_[1];
+      const double A = std::hypot(e.x - c.x, e.y - c.y);
+      if (A < 1e-12) return {x, y};
+      const double nx = -(e.y - c.y) / A, ny = (e.x - c.x) / A;
+      const double across = (x - c.x) * nx + (y - c.y) * ny;
+      const double B = hudLocked(1) ? hudValue(1) : std::abs(across);
+      const double side = across < 0 ? -1 : 1;
+      return {c.x + nx * B * side, c.y + ny * B * side};
+    }
     case Tool::Arc: {
       // First the start (at the radius from the centre), then the end (the
       // sweep anticlockwise from the start).
@@ -3547,6 +3566,18 @@ void SketchEditor::updateHud(double x, double y) {
     case Tool::Circle:
       live = {{2 * dist, {a.x + dist * 0.7071 + off, a.y + dist * 0.7071 + off}}};
       break;
+    case Tool::Ellipse: {
+      const Pick& c = steps_.front();
+      if (steps_.size() == 1) {
+        live = {{dist, {(c.x + x) / 2, (c.y + y) / 2 + off}}, {0.0, {c.x - off * 3, c.y - off}}};
+      } else {
+        const Pick& e = steps_[1];
+        const double A = std::hypot(e.x - c.x, e.y - c.y);
+        const double B = A > 1e-12 ? std::abs((x - c.x) * -(e.y - c.y) / A + (y - c.y) * (e.x - c.x) / A) : 0.0;
+        live = {{A, {(c.x + e.x) / 2, (c.y + e.y) / 2 - off}}, {B, {x + off, y + off}}};
+      }
+      break;
+    }
     case Tool::Arc: {
       const Pick& c = steps_.front();
       if (steps_.size() == 1) {

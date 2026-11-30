@@ -902,6 +902,38 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     key(hbox, Qt::Key_Return);
   }
   if (ed->sketch().entities.size() != 4) return fail("Tab / Enter in the size boxes did not create the rectangle");
+  {
+    // Ellipse: its major radius typed, then the minor one.
+    ed->setTool(Tool::Ellipse);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    ed->clickAt(10, 10);
+    ed->hoverAt(11, 10.2);
+    auto* major = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudMajor radius"));
+    auto* minor = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudMinor radius"));
+    if (!major || !minor) return fail("ellipse size boxes");
+    auto key = [](QObject* to, int k) {
+      QKeyEvent press(QEvent::KeyPress, k, Qt::NoModifier);
+      QCoreApplication::sendEvent(to, &press);
+    };
+    major->setText(QStringLiteral("30"));
+    emit major->textEdited(major->text());
+    key(major, Qt::Key_Return);
+    ed->hoverAt(10.2, 11);
+    minor->setText(QStringLiteral("10"));
+    emit minor->textEdited(minor->text());
+    key(minor, Qt::Key_Return);
+    const auto& es = ed->sketch().entities;
+    if (es.size() != 5 || es.back().type != tsr::sketch::EntityType::Ellipse || std::abs(es.back().radius - 1.0) > 1e-9)
+      return fail("ellipse made from its size boxes");
+    const auto& sp = ed->sketch().points;
+    const auto& ax = sp[es.back().a];
+    const auto& ctr = sp[es.back().center];
+    if (std::abs(std::hypot(ax.x - ctr.x, ax.y - ctr.y) - 3.0) > 1e-6) return fail("ellipse major radius");
+    ed->undo();   // the rectangle alone, for the extrude below
+    if (ed->sketch().entities.size() != 4) return fail("ellipse undo");
+    ed->setTool(Tool::Select);
+  }
   if (!w.finishSketch()) return fail("finish rectangle sketch");
 
   // Extrude by dragging the arrow, then pull a face of the result.
