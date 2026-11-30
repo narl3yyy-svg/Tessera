@@ -78,6 +78,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_contact_sets.py)
   add_test(NAME api_sheet_bend
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sheet_bend.py)
+  add_test(NAME api_profile_identity
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_profile_identity.py)
   add_test(NAME api_surface_ruled
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface_ruled.py)
   add_test(NAME api_sheet_metal

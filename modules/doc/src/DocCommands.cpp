@@ -635,6 +635,66 @@ std::vector<std::pair<double, double>> parsePoints(const std::string& text) {
   return out;
 }
 
+// A profile's middle in its sketch's coordinates.
+std::pair<double, double> profileCentre(const sketch::Profile& p, const gp_Ax3& frame) {
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(p.face, g);
+  double x = 0, y = 0;
+  sketch::toSketch(frame, g.CentreOfMass(), x, y);
+  return {x, y};
+}
+
+// A picked profile: a point inside it, and (when recorded) its area and
+// middle, so it can be found again if an edit moves it off that point.
+struct ProfilePick {
+  double x = 0, y = 0;
+  bool signature = false;
+  double area = 0, cx = 0, cy = 0;
+};
+std::vector<ProfilePick> parsePicks(const std::string& text) {
+  std::vector<ProfilePick> out;
+  const auto points = parsePoints(text);   // checks the x,y at the front of each
+  size_t start = 0;
+  for (const auto& [x, y] : points) {
+    size_t end = text.find(';', start);
+    if (end == std::string::npos) end = text.size();
+    std::vector<double> v;
+    std::stringstream ss(text.substr(start, end - start));
+    for (std::string tok; std::getline(ss, tok, ',');) {
+      try {
+        v.push_back(std::stod(tok));
+      } catch (const std::exception&) {
+        break;
+      }
+    }
+    ProfilePick p{x, y};
+    if (v.size() >= 5) p = {x, y, true, v[2], v[3], v[4]};
+    out.push_back(p);
+    start = end + 1;
+  }
+  return out;
+}
+
+// Each pick with its profile's area and middle added ("x,y,area,cx,cy").
+std::string completeProfilePicks(const SketchProfiles& sp, const std::string& picked) {
+  if (picked.empty()) return picked;
+  std::string out;
+  for (const auto& p : parsePicks(picked)) {
+    std::ostringstream item;
+    item.precision(12);
+    item << p.x << ',' << p.y;
+    const int i = sketch::profileAt(sp.profiles, sp.frame, p.x, p.y);
+    if (i >= 0) {
+      const auto [cx, cy] = profileCentre(sp.profiles[i], sp.frame);
+      item << ',' << sp.profiles[i].area << ',' << cx << ',' << cy;
+    } else if (p.signature) {
+      item << ',' << p.area << ',' << p.cx << ',' << p.cy;
+    }
+    out += (out.empty() ? "" : ";") + item.str();
+  }
+  return out;
+}
+
 // The faces of the picked profiles; all of them when none are picked.
 std::vector<TopoDS_Shape> pickedFaces(const SketchProfiles& sp, const std::string& picked, const std::string& sketchName) {
   std::vector<TopoDS_Shape> faces;
@@ -643,8 +703,25 @@ std::vector<TopoDS_Shape> pickedFaces(const SketchProfiles& sp, const std::strin
     return faces;
   }
   std::vector<int> used;
-  for (const auto& [x, y] : parsePoints(picked)) {
-    const int i = sketch::profileAt(sp.profiles, sp.frame, x, y);
+  for (const auto& pick : parsePicks(picked)) {
+    int i = sketch::profileAt(sp.profiles, sp.frame, pick.x, pick.y);
+    if (i < 0 && pick.signature && pick.area > 0) {
+      // The point is no longer inside a region: the region most like the one
+      // picked (its middle nearest, its size within a quarter to four times).
+      double best = 1e300;
+      const double scale = std::sqrt(pick.area);
+      for (int k = 0; k < static_cast<int>(sp.profiles.size()); ++k) {
+        if (std::find(used.begin(), used.end(), k) != used.end()) continue;
+        const double ratio = sp.profiles[k].area / pick.area;
+        if (ratio < 0.25 || ratio > 4) continue;
+        const auto [cx, cy] = profileCentre(sp.profiles[k], sp.frame);
+        const double d = std::hypot(cx - pick.cx, cy - pick.cy) / scale + std::abs(std::log(ratio));
+        if (d < best && d < 2.5) {
+          best = d;
+          i = k;
+        }
+      }
+    }
     if (i < 0) throw CommandError("Profiles: a picked profile no longer exists in " + sketchName);
     if (std::find(used.begin(), used.end(), i) == used.end()) {
       used.push_back(i);
@@ -784,6 +861,18 @@ public:
     // Record which sketch was meant, so later sketches do not change it.
     if (getString(in, "sketch").empty())
       if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
+    completeProfiles(in, doc);
+  }
+
+  // Picked profiles also remember their size and middle (see pickedFaces).
+  static void completeProfiles(Inputs& in, const Document& doc) {
+    if (!in.count("profiles") || getString(in, "profiles").empty()) return;
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) return;
+    try {
+      in["profiles"] = completeProfilePicks(profilesOf(doc, *rec), getString(in, "profiles"));
+    } catch (const std::exception&) {
+    }
   }
 
   // A picked face to extrude up to, as a full reference (found again after
@@ -1164,6 +1253,13 @@ public:
     const Document& doc = docOf(ctx);
     if (getString(in, "sketch").empty())
       if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
+    if (!getString(in, "profiles").empty())
+      if (const auto rec = sketchFor(doc, getString(in, "sketch"))) {
+        try {
+          in["profiles"] = completeProfilePicks(profilesOf(doc, *rec), getString(in, "profiles"));
+        } catch (const std::exception&) {
+        }
+      }
     if (getString(in, "axis") == "Edge" && in.count("axisEdge") && !getString(in, "axisEdge").empty()) {
       const std::string ref = getString(in, "axisEdge");
       std::string body = in.count("axisBody") ? getString(in, "axisBody") : std::string{};
