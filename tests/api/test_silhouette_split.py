@@ -60,4 +60,19 @@ for faces_, why in [("1,0,1", "along the cylinder's axis"), ("0,0,2", "so far")]
         assert why in str(e), e
     else:
         raise AssertionError("split %s" % faces_)
+# A torus (ring 40 mm across, tube 10 mm) seen from above, along its axis:
+# the outline is its equator, so it splits into top and bottom halves.
+# From the front its outline is not flat: explained.
+tsr.new_document()
+cmd("tsr.primitive.torus", diameter=4.0, section=1.0)
+ring = tsr.mass_properties("Body1")["volume"]
+cmd("tsr.feature.silhouetteSplit", body="Body1", faces="2.5,0,0", direction="XY", operation="Split Solid Body")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+for b in ("Body1", "Body2"):
+    assert abs(tsr.mass_properties(b)["volume"] - ring / 2) < 1e-6, tsr.mass_properties(b)
+try:
+    tsr.edit_feature(tsr.features()[-1]["id"], direction="XZ")
+    raise AssertionError("split a torus seen from its side")
+except RuntimeError as e:
+    assert "along its axis" in str(e), e
 print("silhouette split: OK")

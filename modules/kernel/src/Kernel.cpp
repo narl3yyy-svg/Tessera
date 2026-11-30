@@ -2379,7 +2379,17 @@ std::pair<Vec3, Vec3> silhouettePlane(const TopoDS_Shape& face, Vec3 dirv) {
     const gp_Vec n = v.Crossed(w);
     return {vec(apex.XYZ()), vec(gp_Dir(n).XYZ())};
   }
-  throw KernelError("Silhouette Split: works on cylinders, cones and spheres so far");
+  if (s.GetType() == GeomAbs_Torus) {
+    // Seen along its axis, a torus's outline is its two equator circles, in
+    // the plane through its centre square to the axis. From any other side
+    // the outline does not lie in a plane.
+    const gp_Ax1 ax = s.Torus().Axis();
+    const gp_Vec a(ax.Direction());
+    if (std::abs(d.Normalized().Dot(a)) < 1 - 1e-6)
+      throw KernelError("Silhouette Split: a torus has a flat outline only when seen along its axis; pick that direction");
+    return {vec(ax.Location().XYZ()), vec(ax.Direction().XYZ())};
+  }
+  throw KernelError("Silhouette Split: works on cylinders, cones, spheres and tori (along their axis) so far");
 }
 
 bool touching(const TopoDS_Shape& a, const TopoDS_Shape& b) {
