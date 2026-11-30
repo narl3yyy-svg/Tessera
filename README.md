@@ -114,7 +114,9 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | Area | Planned |
 |---|---|
 | **Sketch** | 3D sketch: constraints in space |
+| **Create** | Sweep guide rails, and a profile partway along its path; Create Form (T-spline free-form bodies) |
 | **Modify** | Setback fillet corners |
+| **Assemble** | Components in files of their own, Activate Component |
 | **Drawings** | Several breaks per view |
 
 **Not planned:** cloud storage or collaboration, user accounts and logins, telemetry, electronics / PCB design, CAM, simulation, rendering, mesh and plastic workspaces.
