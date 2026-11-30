@@ -147,3 +147,10 @@ assert plain[0] - rnd[0] > quarter_r, (plain, rnd)   # folded: the corner and bo
 assert plain[0] - sq[0] > plain[0] - rnd[0]
 small = corner("Round", 0.2)              # a 2 mm relief
 near(plain[1] - small[1], 3 * math.pi * 0.1 ** 2 / 4 * 0.1)
+
+# Corner Close: the second flange carried on past the corner by bend radius and
+# thickness, so the corner is shut; the flat strips do not overlap.
+closed = corner("Close")
+near(closed[0] - plain[0], 0.2 * (math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) + 0.1 * 1.0))
+near(closed[1] - plain[1], 0.1 * (math.pi / 2 * 0.15 + 1.0) * 0.2)
+print("corner close: OK")

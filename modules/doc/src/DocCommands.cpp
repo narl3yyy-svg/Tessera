@@ -6195,9 +6195,10 @@ public:
                    {.id = "offset2", .label = "Offset (end)", .tooltip = "How far from the edge's end the flange stops.",
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
                     .visibleWhen = "width=Offsets"},
-                   choice("cornerRelief", "Corner Relief", {"None", "Round", "Square"},
+                   choice("cornerRelief", "Corner", {"None", "Round", "Square", "Close"},
                           "Where this flange meets an earlier one at a corner: cut a round or square relief through "
-                          "the corner so the bends do not tear."),
+                          "the corner so the bends do not tear, or Close it (this flange carried on past the "
+                          "corner by the bend radius and thickness)."),
                    {.id = "reliefSize", .label = "Relief Size", .tooltip = "Across the relief. 0: twice the bend "
                     "radius plus thickness (the whole bend).",
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
@@ -6262,10 +6263,24 @@ public:
       }
       if (edge.IsNull()) throw CommandError("Edges: an edge is no longer on the body (two flanges on one edge?)");
       kernel::EdgeFlange ef;
+      // The flange's ends: short of the edge's ends (Offsets), or, closing a
+      // corner, carried on past an end that meets an earlier flange.
+      const bool partial = in.count("width") && getString(in, "width") == "Offsets";
+      double o1 = partial ? getReal(in, "offset1") : 0.0, o2 = partial ? getReal(in, "offset2") : 0.0;
+      if (in.count("cornerRelief") && getString(in, "cornerRelief") == "Close") {
+        BRepAdaptor_Curve ec(TopoDS::Edge(edge));
+        const gp_Pnt q0 = ec.Value(ec.FirstParameter()), q1 = ec.Value(ec.LastParameter());
+        auto meets = [&](const gp_Pnt& q) {
+          for (const Json& f : js.value("flangeEdges", Json::array()))
+            for (const char* key : {"a", "b"})
+              if (q.XYZ().IsEqual(xyzOf(f[key]), 1e-6)) return true;
+          return false;
+        };
+        if (std::abs(o1) < 1e-12 && meets(q0)) o1 = -(r + t);
+        if (std::abs(o2) < 1e-12 && meets(q1)) o2 = -(r + t);
+      }
       try {
-        const bool partial = in.count("width") && getString(in, "width") == "Offsets";
-        ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"), partial ? getReal(in, "offset1") : 0.0,
-                                partial ? getReal(in, "offset2") : 0.0);
+        ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"), o1, o2);
       } catch (const kernel::KernelError& e) {
         throw CommandError(e.what());
       }
@@ -6311,11 +6326,11 @@ public:
         BRepAdaptor_Curve ec(TopoDS::Edge(edge));
         const gp_Vec half = gp_Vec(flatDir) * (bendLength / 2);
         gp_Pnt e0 = ec.Value(ec.FirstParameter()), e1 = ec.Value(ec.LastParameter());
-        if (in.count("width") && getString(in, "width") == "Offsets") {
+        {
           const gp_Vec u(e0, e1);
           const double len = u.Magnitude();
-          e0.Translate(u * (getReal(in, "offset1") / len));
-          e1.Translate(-u * (getReal(in, "offset2") / len));
+          e0.Translate(u * (o1 / len));
+          e1.Translate(-u * (o2 / len));
         }
         const gp_Pnt a = e0.Transformed(parent).Translated(half);
         const gp_Pnt b = e1.Transformed(parent).Translated(half);
@@ -6329,14 +6344,14 @@ public:
       {
         BRepAdaptor_Curve ec(TopoDS::Edge(edge));
         gp_Pnt e0 = ec.Value(ec.FirstParameter()), e1 = ec.Value(ec.LastParameter());
-        if (in.count("width") && getString(in, "width") == "Offsets") {
+        {
           const gp_Vec u(e0, e1);
           const double len = u.Magnitude();
-          e0.Translate(u * (getReal(in, "offset1") / len));
-          e1.Translate(-u * (getReal(in, "offset2") / len));
+          e0.Translate(u * (o1 / len));
+          e1.Translate(-u * (o2 / len));
         }
         const std::string relief = in.count("cornerRelief") ? getString(in, "cornerRelief") : "None";
-        if (relief != "None") {
+        if (relief == "Round" || relief == "Square") {
           const double size = getReal(in, "reliefSize") > 1e-9 ? getReal(in, "reliefSize") : 2 * (r + t);
           const double reach = t + r;   // the bends, not the walls past them
           const gp_Dir along = ec.Line().Direction();

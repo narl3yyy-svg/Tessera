@@ -137,7 +137,7 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edgeShape, d
     // thickness (not the whole side face, which may run on into other bends).
     gp_Pnt p0 = c.Value(c.FirstParameter()), p1 = c.Value(c.LastParameter());
     // Partial width: the flange starts and stops short of the edge's ends.
-    if (offsetStart < 0 || offsetEnd < 0) throw KernelError("Flange: the offsets cannot be negative");
+    // Negative offsets carry the flange on past the edge's end (a closed corner).
     if (offsetStart + offsetEnd >= p0.Distance(p1) - 1e-7)
       throw KernelError("Flange: the offsets leave no flange (they add up to the edge's length or more)");
     {
