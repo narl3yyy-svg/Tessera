@@ -233,9 +233,16 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   ed->setTool(Tool::Circle);
   ed->clickAt(30, 0);
   ed->clickAt(32, 0);
+  auto onCurve = [&] {
+    int n = 0;
+    for (const auto& c : ed->sketch().constraints) n += c.type == tsr::sketch::ConstraintType::PointOnEntity;
+    return n;
+  };
+  const int tiedBefore = onCurve();
   ed->setTool(Tool::Trim);
   ed->clickAt(30.5, 0);   // on the line, inside the circle
   if (ed->sketch().entities.size() != before + 3) return fail("trim did not split the line");
+  if (onCurve() != tiedBefore + 2) return fail("trimmed ends not kept on the circle");
   w.cancelSketch();
 
   // Fillet an edge through the dialog (edge picked as the canvas would).

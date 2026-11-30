@@ -3914,6 +3914,8 @@ void SketchEditor::trimAt(double x, double y, bool breakOnly) {
     return;
   }
 
+  const size_t entitiesBefore = sk_.entities.size();
+  const sketch::Point endA = target.a >= 0 ? P[target.a] : sketch::Point{}, endB = target.b >= 0 ? P[target.b] : sketch::Point{};
   if (target.type == EntityType::Line) {
     const auto a = P[target.a], b = P[target.b];
     const double dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
@@ -3996,6 +3998,44 @@ void SketchEditor::trimAt(double x, double y, bool breakOnly) {
         } else {
           sk_.entities[ei].a = at(hi);
           detachPoint(oldA);
+        }
+      }
+    }
+  }
+  // The new ends stay on the curves they were cut at.
+  if (ei < static_cast<int>(sk_.entities.size()) && sk_.entities[ei].type != EntityType::Circle) {
+    std::vector<int> pieces{ei};
+    for (size_t k = entitiesBefore; k < sk_.entities.size(); ++k) pieces.push_back(static_cast<int>(k));
+    auto same = [](const sketch::Point& p, const sketch::Point& q) { return std::hypot(p.x - q.x, p.y - q.y) < 1e-9; };
+    const double tol = 1e-6;
+    for (int piece : pieces) {
+      for (int end : {sk_.entities[piece].a, sk_.entities[piece].b}) {
+        if (end < 0) continue;
+        const sketch::Point p = sk_.points[end];
+        if (same(p, endA) || same(p, endB)) continue;   // an original end
+        for (int j = 0; j < static_cast<int>(sk_.entities.size()); ++j) {
+          if (std::find(pieces.begin(), pieces.end(), j) != pieces.end()) continue;
+          const Entity& o = sk_.entities[j];
+          // Its own end there: coincident; else on it.
+          int sharedEnd = -1;
+          for (int oe : {o.a, o.b})
+            if (oe >= 0 && same(sk_.points[oe], p)) sharedEnd = oe;
+          bool on = false;
+          if (o.type == EntityType::Line) {
+            const sketch::Point &u = sk_.points[o.a], &v = sk_.points[o.b];
+            const double ddx = v.x - u.x, ddy = v.y - u.y, len2 = ddx * ddx + ddy * ddy;
+            if (len2 > 0) {
+              const double t = ((p.x - u.x) * ddx + (p.y - u.y) * ddy) / len2;
+              on = t > -1e-9 && t < 1 + 1e-9 && std::hypot(u.x + t * ddx - p.x, u.y + t * ddy - p.y) < tol;
+            }
+          } else if (o.type == EntityType::Circle || o.type == EntityType::Arc) {
+            const sketch::Point& oc = sk_.points[o.center];
+            on = std::abs(std::hypot(p.x - oc.x, p.y - oc.y) - o.radius) < tol;
+          }
+          if (sharedEnd >= 0)
+            sk_.addConstraint({ConstraintType::Coincident, {end, sharedEnd}, {}});
+          else if (on)
+            sk_.addConstraint({ConstraintType::PointOnEntity, {end}, {j}});
         }
       }
     }
