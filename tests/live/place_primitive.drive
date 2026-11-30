@@ -1,0 +1,12 @@
+# Live: a cylinder placed by clicking the cube's top face: it stands there,
+# joined to the cube.
+waitfor tsr.primitive.cylinder
+wait 800
+click tsr.primitive.cylinder
+waitfor panelOk
+wait 400
+wclick 10 10 20
+wait 600
+shot /tmp/live_place_primitive.png
+click panelOk
+wait 800

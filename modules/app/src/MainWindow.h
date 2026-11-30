@@ -165,6 +165,8 @@ public:
   void keepViewState();
   void applyViewState();
   // Copy / paste bodies (Ctrl+C / Ctrl+V); empty on success, else why not.
+  // A primitive being made: placed on a body's face at `at` (and joined to it).
+  void placePrimitive(const QString& body, const gp_Pnt& at);
   QString copyBodies(QStringList names);
   QString pasteBodies();
   // A body's physical properties in a window of their own (Browser: right-click, Properties).

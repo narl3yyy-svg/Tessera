@@ -383,6 +383,23 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   }
   if (w.findInTimeline(QStringLiteral("Body1")) != s.document().features().back().id) return fail("find in timeline");
 
+  // A cylinder placed by clicking a box's top face: there, upright, joined.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("place box");
+  if (auto* cy = w.startCommand(QString::fromLatin1(tsr::doc::kCmdCylinder))) {
+    w.placePrimitive(QStringLiteral("Body1"), gp_Pnt(1, 1, 2));
+    const bool placed = cy->realInput(QStringLiteral("x")).value_or(0) == 1.0 &&
+                        cy->realInput(QStringLiteral("z")).value_or(0) == 2.0 &&
+                        cy->textInput(QStringLiteral("operation")) == QLatin1String("Join");
+    cy->accept();
+    QApplication::processEvents();
+    if (!placed || s.document().bodies().size() != 1) return fail("primitive placed on a face");
+    const auto bb = tsr::kernel::boundingBox(s.document().bodies().front().shape);
+    if (bb.max.z <= 2.0 + 1e-9) return fail("placed cylinder stands on the face");
+  } else {
+    return fail("cylinder dialog");
+  }
+
   // A hidden body stays hidden when the design is saved and opened again.
   {
     QTemporaryDir tmpView;

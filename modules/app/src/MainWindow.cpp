@@ -435,6 +435,19 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       viewport_->clearSelection();
       return;
     }
+    // A primitive: a click on a body's face places it there (X / Y / Z, its
+    // direction along the face's normal) and joins it to that body.
+    if (active_) {
+      const QString cid = active_->commandId();
+      const bool primitive = cid == QLatin1String(doc::kCmdBox) || cid == QLatin1String(doc::kCmdCylinder) ||
+                             cid == QLatin1String(doc::kCmdSphere) || cid == QLatin1String(doc::kCmdTorus) ||
+                             cid == QLatin1String(doc::kCmdCone);
+      if (primitive) {
+        if (const auto p = viewport_->pointAt(viewport_->lastPressPos())) placePrimitive(name, *p);
+        viewport_->clearSelection();
+        return;
+      }
+    }
     // Boundary Fill with Select cells on: the click picks a cell, not a tool.
     if (active_ && active_->cellPicking()) {
       if (const auto ray = viewport_->rayAt(viewport_->lastPressPos()))
@@ -2697,6 +2710,25 @@ int MainWindow::findInTimeline(const QString& body) {
       break;
     }
   return found;
+}
+
+void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
+  if (!active_) return;
+  const Unit u = lengthUnit();
+  active_->setInputForTest(QStringLiteral("x"), fromInternal(at.X(), u));
+  active_->setInputForTest(QStringLiteral("y"), fromInternal(at.Y(), u));
+  active_->setInputForTest(QStringLiteral("z"), fromInternal(at.Z(), u));
+  // Built along the face's normal when that is a main axis.
+  if (const auto b = session_.document().body(body.toStdString()))
+    if (const auto sp = kernel::pointOnBody(b->shape, {at.X(), at.Y(), at.Z()})) {
+      const gp_Dir n(sp->normal.x, sp->normal.y, sp->normal.z);
+      const char* axis = std::abs(n.Z()) > 0.999 ? "Z" : std::abs(n.Y()) > 0.999 ? "Y" : std::abs(n.X()) > 0.999 ? "X" : nullptr;
+      if (axis) active_->setInputForTest(QStringLiteral("axis"), QString::fromLatin1(axis));
+    }
+  if (active_->textInput(QStringLiteral("operation")) == QLatin1String("New Body"))
+    active_->setInputForTest(QStringLiteral("operation"), QStringLiteral("Join"));
+  active_->pickBody(body);
+  statusBar()->showMessage(tr("Placed on %1.").arg(body), 3000);
 }
 
 void MainWindow::keepViewState() {
