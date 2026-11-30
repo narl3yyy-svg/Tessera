@@ -67,6 +67,11 @@ public:
   std::string addNamedView(const NamedView& v);
   std::string renameNamedView(const std::string& name, const std::string& newName);
   std::string deleteNamedView(const std::string& name);
+  // Timeline groups: neighbouring features (in timeline order) under a name
+  // (empty: Group<n>); each is one undo step.
+  std::string groupFeatures(const std::vector<int>& ids, const std::string& name = {});
+  std::string ungroup(const std::string& group);
+  std::string renameGroup(const std::string& group, const std::string& newName);
 
   bool undo();
   bool redo();

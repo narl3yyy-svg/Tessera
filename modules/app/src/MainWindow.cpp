@@ -1,5 +1,6 @@
 #include "ProfileCache.h"
 #include "MainWindow.h"
+#include <set>
 #include "DrawingWindow.h"
 #include <QInputDialog>
 #include <QKeyEvent>
@@ -76,6 +77,8 @@ constexpr int kSketchLockedRole = Qt::UserRole + 9;   // a fully defined sketch
 constexpr int kMarkerRole = Qt::UserRole + 10;        // the timeline's history marker
 constexpr int kViewRole = Qt::UserRole + 11;          // a named view: its name ("TOP" ... or the design's)
 constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
+constexpr int kGroupRole = Qt::UserRole + 13;         // a timeline group's folder: its name
+constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed, its feature ids
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -210,6 +213,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   // Dragging is done here (see timelineDrag): a blue bar shows where the
   // feature or the marker goes, and the drop is applied as one undo step.
   timeline_->setDragDropMode(QAbstractItemView::NoDragDrop);
+  timeline_->setSelectionMode(QAbstractItemView::ExtendedSelection);   // Ctrl / Shift: several, to group
   timeline_->viewport()->installEventFilter(this);
   timelineDropBar_ = new QFrame(timeline_->viewport());
   timelineDropBar_->setStyleSheet(QStringLiteral("background:#2f8fe8;"));
@@ -221,6 +225,11 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   timeline_->setAccessibleName(tr("Timeline"));
   connect(timeline_, &QListWidget::itemDoubleClicked, this,
           [this](QListWidgetItem* it) {
+            if (const QString g = it->data(kGroupRole).toString(); !g.isEmpty()) {   // a group opens or closes
+              if (!expandedGroups_.remove(g)) expandedGroups_.insert(g);
+              refreshTimeline();
+              return;
+            }
             if (!it->data(kMarkerRole).toBool()) editFeature(it->data(kFeatureIdRole).toInt());
           });
   connect(timeline_, &QListWidget::customContextMenuRequested, this, &MainWindow::showTimelineMenu);
@@ -950,7 +959,8 @@ void MainWindow::buildShortcuts() {
   add(QKeySequence(Qt::Key_Delete), [this] {
     if (editor_) {
       editor_->deleteSelection();
-    } else if (!active_ && timeline_->hasFocus() && timeline_->currentItem()) {
+    } else if (!active_ && timeline_->hasFocus() && timeline_->currentItem() &&
+               timeline_->currentItem()->data(kGroupRole).toString().isEmpty()) {
       // A feature selected in the timeline (undo brings it back).
       const int id = timeline_->currentItem()->data(kFeatureIdRole).toInt();
       if (auto err = session_.deleteFeature(id); !err.empty()) statusBar()->showMessage(qs(err), 5000);
@@ -1319,10 +1329,45 @@ void MainWindow::showTimelineMenu(const QPoint& pos) {
     m.exec(timeline_->viewport()->mapToGlobal(pos));
     return;
   }
+  if (const QString g = it->data(kGroupRole).toString(); !g.isEmpty()) {
+    QMenu m(this);
+    const bool open = expandedGroups_.contains(g);
+    m.addAction(open ? tr("Collapse Group") : tr("Expand Group"), this, [this, g, open] {
+      if (open) expandedGroups_.remove(g);
+      else expandedGroups_.insert(g);
+      refreshTimeline();
+    });
+    m.addAction(tr("Rename Group"), this, [this, g] {
+      bool ok = false;
+      const QString name = QInputDialog::getText(this, tr("Rename Group"), tr("Name:"), QLineEdit::Normal, g, &ok).trimmed();
+      if (!ok || name.isEmpty() || name == g) return;
+      if (auto err = session_.renameGroup(g.toStdString(), name.toStdString()); !err.empty())
+        statusBar()->showMessage(qs(err), 5000);
+      else if (expandedGroups_.remove(g))
+        expandedGroups_.insert(name);
+    });
+    m.addAction(tr("Ungroup"), this, [this, g] {
+      if (auto err = session_.ungroup(g.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    });
+    for (QAction* a : m.actions()) a->setEnabled(!active_ || a == m.actions().front());
+    m.exec(timeline_->viewport()->mapToGlobal(pos));
+    return;
+  }
   const int id = it->data(kFeatureIdRole).toInt();
   const auto f = session_.document().feature(id);
   if (!f) return;
   QMenu m(this);
+  // Several features selected: Create Group, as the familiar timeline.
+  std::vector<int> picked;
+  for (QListWidgetItem* s : timeline_->selectedItems())
+    if (!s->data(kMarkerRole).toBool() && s->data(kGroupRole).toString().isEmpty())
+      picked.push_back(s->data(kFeatureIdRole).toInt());
+  if (picked.size() >= 2 && std::find(picked.begin(), picked.end(), id) != picked.end()) {
+    m.addAction(tr("Create Group"), this, [this, picked] {
+      if (auto err = session_.groupFeatures(picked); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    });
+    m.addSeparator();
+  }
   m.addAction(tr("Edit Feature"), this, [this, id] { editFeature(id); });
   m.addAction(tr("Rename"), this, [this, id, f] {
     bool ok = false;
@@ -1806,6 +1851,8 @@ void MainWindow::applyTimelineFromList(int from, int to) {
   int marker = -1;
   for (QListWidgetItem* it : items) {
     if (it->data(kMarkerRole).toBool()) marker = static_cast<int>(order.size());
+    else if (!it->data(kGroupRole).toString().isEmpty())   // a collapsed group moves all its features
+      for (const QVariant& v : it->data(kGroupMembersRole).toList()) order.push_back(v.toInt());
     else order.push_back(it->data(kFeatureIdRole).toInt());
   }
   if (marker < 0) marker = static_cast<int>(order.size());
@@ -1837,10 +1884,49 @@ void MainWindow::refreshTimeline() {
     m->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
     timeline_->addItem(m);
   };
+  // Groups: a folder before their first feature; collapsed, it stands for
+  // them all (unless the history marker is inside the group).
+  const auto groups = session_.document().timelineGroups();
+  std::map<int, size_t> groupOf;
+  for (size_t g = 0; g < groups.size(); ++g)
+    for (int id : groups[g].features) groupOf[id] = g;
+  std::map<int, int> position;
+  for (int i = 0; i < static_cast<int>(features.size()); ++i) position[features[i].id] = i;
+  std::set<int> hidden;
   int index = 0;
   for (const auto& f : features) {
     if (index++ == marker) addMarker();
+    const auto gi = groupOf.find(f.id);
+    if (gi != groupOf.end() && groups[gi->second].features.front() == f.id) {
+      const auto& g = groups[gi->second];
+      const QString name = qs(g.name);
+      const int first = position[g.features.front()], last = position[g.features.back()];
+      const bool markerInside = marker > first && marker <= last;
+      const bool collapsed = !expandedGroups_.contains(name) && !markerInside;
+      auto* gItem = new QListWidgetItem(icon(QStringLiteral("group")), QString());
+      gItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+      gItem->setData(kGroupRole, name);
+      gItem->setData(Qt::AccessibleTextRole, name);
+      QStringList names;
+      QVariantList ids;
+      for (int id : g.features) {
+        ids << id;
+        if (const auto m = session_.document().feature(id)) names << qs(m->name);
+      }
+      if (collapsed) gItem->setData(kGroupMembersRole, ids);
+      gItem->setToolTip(tr("<b>%1</b> (group of %2)<br>%3<br><i>Double-click to %4</i>")
+                            .arg(name)
+                            .arg(g.features.size())
+                            .arg(names.join(QStringLiteral(", ")))
+                            .arg(collapsed ? tr("expand") : tr("collapse")));
+      if (!collapsed) gItem->setBackground([] { QColor c = themeColors().highlight; c.setAlpha(90); return c; }());
+      timeline_->addItem(gItem);
+      if (collapsed)
+        for (int id : g.features) hidden.insert(id);
+    }
+    if (hidden.count(f.id)) continue;
     auto* it = new QListWidgetItem(icon(commandIcon(session_, f.commandId)), QString());
+    if (gi != groupOf.end()) it->setBackground([] { QColor c = themeColors().highlight; c.setAlpha(45); return c; }());
     it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
     it->setData(kFeatureIdRole, f.id);
     it->setData(Qt::AccessibleTextRole, qs(f.name));

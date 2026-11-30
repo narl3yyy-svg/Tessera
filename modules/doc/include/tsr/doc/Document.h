@@ -155,6 +155,13 @@ struct Feature {
   std::map<std::string, std::string> parameterNames;
 };
 
+// Timeline group: features shown together under one folder in the timeline
+// (their order and replay are unchanged).
+struct TimelineGroup {
+  std::string name;          // "Group1"
+  std::vector<int> features; // feature ids, in timeline order
+};
+
 class Document final : public CommandContext {
 public:
   Document();  // new, empty document
@@ -181,6 +188,9 @@ public:
   // Model. Mutators require an open transaction and throw DocumentError
   // otherwise.
   // Named views, in the order made. Names are unique.
+  // Timeline groups; ids of deleted features are left out when read.
+  std::vector<TimelineGroup> timelineGroups() const;
+  void setTimelineGroups(const std::vector<TimelineGroup>& groups);
   std::vector<NamedView> namedViews() const;
   void addNamedView(const NamedView& v);
   void renameNamedView(const std::string& name, const std::string& newName);

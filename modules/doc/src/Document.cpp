@@ -46,6 +46,7 @@ constexpr int kComponentsTag = 8;
 constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
+constexpr int kTimelineGroupsTag = 13;   // name: JSON [{"name", "features": [ids]}]
 constexpr int kBodyLooksTag = 12;   // "color:<body>" = #rrggbb, "material:<body>" = name
 
 // A feature's model parameter names, stored as "distance=d5;taperAngle=d6".
@@ -196,6 +197,37 @@ void Document::initLayout() {
   doc_->Main().FindChild(kNamedViewsTag, true);
   doc_->Main().FindChild(kFavoritesTag, true);
   doc_->Main().FindChild(kBodyLooksTag, true);
+}
+
+std::vector<TimelineGroup> Document::timelineGroups() const {
+  std::vector<TimelineGroup> out;
+  const TDF_Label l = doc_->Main().FindChild(kTimelineGroupsTag, false);
+  Handle(TDataStd_Name) js;
+  if (l.IsNull() || !l.FindAttribute(TDataStd_Name::GetID(), js)) return out;
+  std::vector<int> order;
+  for (const auto& f : features()) order.push_back(f.id);
+  try {
+    for (const auto& g : nlohmann::json::parse(utf8(js->Get()))) {
+      TimelineGroup tg;
+      tg.name = g.value("name", std::string());
+      for (int id : g.value("features", std::vector<int>()))
+        if (std::find(order.begin(), order.end(), id) != order.end()) tg.features.push_back(id);
+      std::sort(tg.features.begin(), tg.features.end(), [&](int a, int b) {
+        return std::find(order.begin(), order.end(), a) < std::find(order.begin(), order.end(), b);
+      });
+      if (!tg.name.empty() && !tg.features.empty()) out.push_back(std::move(tg));
+    }
+  } catch (const std::exception&) {
+    return {};
+  }
+  return out;
+}
+
+void Document::setTimelineGroups(const std::vector<TimelineGroup>& groups) {
+  requireTransaction("setTimelineGroups");
+  nlohmann::json js = nlohmann::json::array();
+  for (const auto& g : groups) js.push_back({{"name", g.name}, {"features", g.features}});
+  TDataStd_Name::Set(doc_->Main().FindChild(kTimelineGroupsTag, true), ext(js.dump()));
 }
 
 std::vector<NamedView> Document::namedViews() const {

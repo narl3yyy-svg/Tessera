@@ -55,7 +55,7 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] Hovering a body shows its name tooltip (its Browser name, renames included).
 - [x] Double-click an edge selects the loop round the face the cursor is on (with no command running, or adding to Fillet / Chamfer picks).
 - [x] Tangent chain: a Fillet / Chamfer pick takes the edge's whole tangent chain (shown and listed), clicking any edge of it again drops the chain. Not yet: the Tangent Chain checkbox to turn it off (OCCT's fillet always follows tangent edges).
-- [x] Timeline: drag the rollback marker; drag features to reorder (blue drop bar; refused if it breaks a feature); right-click Edit Feature / Edit Profile Sketch / Suppress / Delete / Roll History Marker Here / Roll to End. Not yet: feature groups, playback buttons.
+- [x] Timeline: drag the rollback marker; drag features to reorder (blue drop bar; refused if it breaks a feature); right-click Edit Feature / Edit Profile Sketch / Suppress / Delete / Roll History Marker Here / Roll to End. Feature groups and playback buttons: done.
 
 ### Sketch
 - [x] Tangent Arc (CREATE > Arc): click a free end of a line or arc, then the arc's end; it carries on, each arc tangent to the last.

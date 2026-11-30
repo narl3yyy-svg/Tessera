@@ -179,6 +179,25 @@ void bindTsr(py::module_& m) {
     if (auto err = activeSession().setParameterFavorite(name, favorite); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), py::arg("favorite") = true, "Star a parameter in Change Parameters.");
   m.def("favorite_parameters", [] { return activeSession().document().favoriteParameters(); });
+  m.def("group_features", [](const std::vector<int>& ids, const std::string& name) {
+    if (auto err = activeSession().groupFeatures(ids, name); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("ids"), py::arg("name") = "", "Group neighbouring timeline features (by id) under a name.");
+  m.def("ungroup", [](const std::string& name) {
+    if (auto err = activeSession().ungroup(name); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"), "Remove a timeline group (its features stay).");
+  m.def("rename_group", [](const std::string& name, const std::string& newName) {
+    if (auto err = activeSession().renameGroup(name, newName); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"), py::arg("new_name"));
+  m.def("timeline_groups", [] {
+    py::list out;
+    for (const auto& g : activeSession().document().timelineGroups()) {
+      py::dict d;
+      d["name"] = g.name;
+      d["features"] = g.features;
+      out.append(d);
+    }
+    return out;
+  }, "Timeline groups: name and feature ids.");
   m.def("named_views", [] {
     py::list out;
     for (const auto& v : activeSession().document().namedViews()) {

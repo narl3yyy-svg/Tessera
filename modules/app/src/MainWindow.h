@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QMainWindow>
+#include <QSet>
 #include <QPointer>
 
 #include <TopAbs_ShapeEnum.hxx>
@@ -214,6 +215,7 @@ private:
   QTabWidget* ribbon_ = nullptr;
   QTreeWidget* browser_ = nullptr;
   QListWidget* timeline_ = nullptr;
+  QSet<QString> expandedGroups_;   // timeline groups shown open (view state only)
   QFrame* timelineDropBar_ = nullptr;   // where a dragged timeline item goes
   int timelineDragRow_ = -1;
   QPoint timelineDragStart_;

@@ -1,6 +1,7 @@
 #include "tsr/doc/Session.h"
 #include "tsr/doc/DocCommands.h"
 
+#include <algorithm>
 #include <map>
 
 namespace tsr::doc {
@@ -187,6 +188,64 @@ static std::string plainEdit(Document& doc, const char* name, F&& change) {
   }
   doc.commitTransaction();
   return {};
+}
+
+std::string Session::groupFeatures(const std::vector<int>& ids, const std::string& name) {
+  auto groups = doc_->timelineGroups();
+  std::vector<int> order;
+  for (const auto& f : doc_->features()) order.push_back(f.id);
+  std::vector<size_t> at;
+  for (int id : ids) {
+    const auto it = std::find(order.begin(), order.end(), id);
+    if (it == order.end()) return "there is no feature " + std::to_string(id);
+    at.push_back(static_cast<size_t>(it - order.begin()));
+    for (const auto& g : groups)
+      if (std::find(g.features.begin(), g.features.end(), id) != g.features.end())
+        return "a feature is already in " + g.name;
+  }
+  std::sort(at.begin(), at.end());
+  at.erase(std::unique(at.begin(), at.end()), at.end());
+  if (at.size() < 2) return "select two or more features to group";
+  if (at.back() - at.front() + 1 != at.size()) return "only features next to each other in the timeline can be grouped";
+  std::string n = name;
+  if (n.empty())
+    for (int k = 1;; ++k) {
+      n = "Group" + std::to_string(k);
+      if (std::none_of(groups.begin(), groups.end(), [&](const TimelineGroup& g) { return g.name == n; })) break;
+    }
+  for (const auto& g : groups)
+    if (g.name == n) return "there is already a group named '" + n + "'";
+  TimelineGroup g{n, {}};
+  for (size_t i : at) g.features.push_back(order[i]);
+  groups.push_back(g);
+  auto err = plainEdit(*doc_, "Create Group", [&] { doc_->setTimelineGroups(groups); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::ungroup(const std::string& group) {
+  auto groups = doc_->timelineGroups();
+  const auto it = std::find_if(groups.begin(), groups.end(), [&](const TimelineGroup& g) { return g.name == group; });
+  if (it == groups.end()) return "there is no group named '" + group + "'";
+  groups.erase(it);
+  auto err = plainEdit(*doc_, "Ungroup", [&] { doc_->setTimelineGroups(groups); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::renameGroup(const std::string& group, const std::string& newName) {
+  if (newName.empty()) return "a group needs a name";
+  auto groups = doc_->timelineGroups();
+  TimelineGroup* found = nullptr;
+  for (auto& g : groups) {
+    if (g.name == newName && g.name != group) return "there is already a group named '" + newName + "'";
+    if (g.name == group) found = &g;
+  }
+  if (!found) return "there is no group named '" + group + "'";
+  found->name = newName;
+  auto err = plainEdit(*doc_, "Rename Group", [&] { doc_->setTimelineGroups(groups); });
+  if (err.empty()) notifyChanged();
+  return err;
 }
 
 std::string Session::addNamedView(const NamedView& v) {
