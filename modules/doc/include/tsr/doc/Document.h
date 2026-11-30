@@ -238,6 +238,9 @@ public:
   // when joints are driven: {"enabled": bool, "components": [names]}.
   std::string contactSet() const;
   void setContactSet(const std::string& json);
+  // Section Analysis (INSPECT) kept with the design, as JSON; empty: none.
+  std::string sectionAnalysis() const;
+  void setSectionAnalysis(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);

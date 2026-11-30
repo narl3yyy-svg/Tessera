@@ -351,6 +351,13 @@ std::string Session::historyScript() const {
   return o.str();
 }
 
+std::string Session::setSectionAnalysis(const std::string& json) {
+  if (doc_->sectionAnalysis() == json) return {};
+  auto err = plainEdit(*doc_, "Section Analysis", [&] { doc_->setSectionAnalysis(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::setMotionStudy(const std::string& json) {
   if (!json.empty()) {
     try {

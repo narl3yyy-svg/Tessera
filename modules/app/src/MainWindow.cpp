@@ -169,6 +169,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     if (item->data(0, kAnalysisRole).toBool()) {
       section_.visible = item->checkState(0) == Qt::Checked;
+      keepSection();
       QTimer::singleShot(0, this, [this] { applySection(); });
     }
     const QString plane = item->data(0, kPlaneRole).toString();
@@ -1514,6 +1515,7 @@ void MainWindow::showTimelineMenu(const QPoint& pos) {
 // ---------------------------------------------------------------------------
 void MainWindow::refresh() {
   doc::Document& d = session_.document();
+  followKeptSection();   // opened, undone: the design's own section analysis
   const QString name = session_.path() ? QFileInfo(qs(session_.path()->string())).completeBaseName() : tr("Untitled");
   setWindowTitle(name + (d.isModified() ? QStringLiteral("*") : QString()) + QStringLiteral(" — Tessera"));
   const bool idle = !active_ && !d.hasOpenTransaction();

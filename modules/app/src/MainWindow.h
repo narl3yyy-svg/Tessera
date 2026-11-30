@@ -311,6 +311,9 @@ private:
     bool flip = false;
   } section_;
   QPointer<QDialog> sectionPanel_;         // open Section Analysis panel
+  std::string sectionKept_;                // the section as the design keeps it (JSON), last seen
+  void keepSection();                      // the section state into the design
+  void followKeptSection();                // the design's section into the view (undo, open)
   bool sectionPicking_ = false;            // waiting for a plane or face click
   void updateSectionArrow();
   gp_Ax3 sectionFrame() const;

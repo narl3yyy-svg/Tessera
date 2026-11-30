@@ -50,6 +50,7 @@ constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
 constexpr int kDrawingTag = 17;   // name: JSON of the drawing
 constexpr int kMotionStudyTag = 18;   // name: JSON of the motion study
 constexpr int kContactSetTag = 19;   // name: JSON of the contact set
+constexpr int kSectionTag = 20;   // name: JSON of the section analysis
 constexpr int kCanvasesTag = 16;   // one child per canvas: Name + NamedData
 constexpr int kConfigurationsTag = 15;   // name: JSON of the ConfigTable
 constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
@@ -278,6 +279,20 @@ std::string Document::motionStudy() const {
 void Document::setMotionStudy(const std::string& json) {
   requireTransaction("setMotionStudy");
   const TDF_Label l = doc_->Main().FindChild(kMotionStudyTag, true);
+  if (json.empty()) l.ForgetAllAttributes(true);
+  else TDataStd_Name::Set(l, ext(json));
+}
+
+std::string Document::sectionAnalysis() const {
+  const TDF_Label l = doc_->Main().FindChild(kSectionTag, false);
+  Handle(TDataStd_Name) js;
+  if (l.IsNull() || !l.FindAttribute(TDataStd_Name::GetID(), js)) return {};
+  return utf8(js->Get());
+}
+
+void Document::setSectionAnalysis(const std::string& json) {
+  requireTransaction("setSectionAnalysis");
+  const TDF_Label l = doc_->Main().FindChild(kSectionTag, true);
   if (json.empty()) l.ForgetAllAttributes(true);
   else TDataStd_Name::Set(l, ext(json));
 }

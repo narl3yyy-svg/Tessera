@@ -53,6 +53,8 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QStatusBar>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTableWidget>
 #include <QElapsedTimer>
 #include <QHeaderView>
@@ -2237,6 +2239,37 @@ void MainWindow::updateSectionArrow() {
   viewport_->setDragArrow(base, n, section_.offset, formatLength(section_.offset));
 }
 
+// Section Analysis is kept with the design: its plane, offset, angle, flip,
+// and whether it is on and shown.
+void MainWindow::keepSection() {
+  QJsonObject o{{QStringLiteral("active"), section_.active}, {QStringLiteral("visible"), section_.visible},
+                {QStringLiteral("plane"), section_.plane},   {QStringLiteral("offset"), section_.offset},
+                {QStringLiteral("angle"), section_.angle},   {QStringLiteral("flip"), section_.flip}};
+  const std::string json =
+      section_.active ? QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString() : std::string();
+  sectionKept_ = json;
+  if (auto err = session_.setSectionAnalysis(json); !err.empty()) statusBar()->showMessage(qs(err), 4000);
+}
+
+void MainWindow::followKeptSection() {
+  if (sectionPanel_) return;   // being edited: the panel's state wins
+  const std::string json = session_.document().sectionAnalysis();
+  if (json == sectionKept_) return;
+  sectionKept_ = json;
+  SectionState s;
+  if (!json.empty()) {
+    const QJsonObject o = QJsonDocument::fromJson(QByteArray::fromStdString(json)).object();
+    s.active = o.value(QStringLiteral("active")).toBool();
+    s.visible = o.value(QStringLiteral("visible")).toBool(true);
+    s.plane = o.value(QStringLiteral("plane")).toString(QStringLiteral("XZ"));
+    s.offset = o.value(QStringLiteral("offset")).toDouble();
+    s.angle = o.value(QStringLiteral("angle")).toDouble();
+    s.flip = o.value(QStringLiteral("flip")).toBool();
+  }
+  section_ = s;
+  viewport_->setSection(section_.active && section_.visible, sectionPlane());
+}
+
 void MainWindow::applySection() {
   viewport_->setSection(section_.active && section_.visible, sectionPlane());
   refresh();
@@ -2353,6 +2386,7 @@ void MainWindow::openSection() {
     offset->setValue(fromInternal(slider->value() / 100.0, u));
   });
   connect(buttons, &QDialogButtonBox::accepted, d, &QDialog::accept);
+  connect(d, &QDialog::accepted, this, [this] { keepSection(); });
   connect(buttons, &QDialogButtonBox::rejected, d, [this, d, saved] {
     section_ = saved;
     applySection();
@@ -2362,6 +2396,7 @@ void MainWindow::openSection() {
     section_.active = false;
     applySection();
     d->reject();
+    keepSection();
   });
   connect(d, &QDialog::finished, this, [this, d] {
     sectionPanel_ = nullptr;   // closed now, deleted later

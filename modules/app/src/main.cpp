@@ -767,6 +767,10 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   w.sectionPanel()->accept();
   QApplication::processEvents();
   if (w.sectionPanel() || w.viewport()->dragArrowActive()) return fail("section panel close");
+  // Kept with the design: Undo takes the section away again, Redo brings it back.
+  if (s.document().sectionAnalysis().empty()) return fail("section not kept with the design");
+  if (!s.undo() || w.sectionActive()) return fail("undo section");
+  if (!s.redo() || !w.sectionActive() || std::abs(w.sectionOffset() - 0.5) > 1e-9) return fail("redo section");
   // Timeline playback: to the start rolls everything back, to the end replays.
   if (!s.document().features().empty()) {
     auto* start = w.findChild<QToolButton*>(QStringLiteral("timeline.start"));
