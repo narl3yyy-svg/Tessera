@@ -107,6 +107,10 @@ struct PhysicalMaterial {
   std::string name;
   double density = 1.0;
   std::string color;   // the appearance it suggests ("#rrggbb")
+  // Mechanical and thermal properties (0: not given): Young's modulus (GPa),
+  // Poisson's ratio, yield and ultimate tensile strength (MPa), thermal
+  // conductivity (W/(m K)).
+  double youngs = 0, poisson = 0, yield = 0, tensile = 0, conductivity = 0;
 };
 const std::vector<PhysicalMaterial>& physicalMaterials();
 const PhysicalMaterial* findMaterial(const std::string& name);   // built-in only

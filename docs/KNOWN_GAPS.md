@@ -175,7 +175,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Physical Material
 
-- A material has a name, density and a plain colour; no other physical properties (Young's modulus, yield strength ...), no categories or favourites, no drag and drop onto bodies. The library is one JSON file on this machine; nothing is shared online.
+- A material has a name, density, a plain colour, Young's modulus, Poisson's ratio, yield and ultimate tensile strength and thermal conductivity (shown, kept and scripted; nothing computes with them yet, as there is no simulation); no categories or favourites, no drag and drop onto bodies. The library is one JSON file on this machine; nothing is shared online.
 
 ## Construct
 

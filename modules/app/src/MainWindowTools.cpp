@@ -455,10 +455,30 @@ std::optional<doc::PhysicalMaterial> editMaterialDialog(QWidget* parent, const d
     if (c.isValid()) colour = c.name(QColor::HexRgb);
     showLook();
   });
+  auto spin = [](const char* id, double v, double hi, const QString& suffix, int decimals) {
+    auto* s = new QDoubleSpinBox;
+    s->setObjectName(QString::fromLatin1(id));
+    s->setRange(0, hi);
+    s->setDecimals(decimals);
+    s->setSuffix(suffix);
+    s->setSpecialValueText(QObject::tr("not given"));
+    s->setValue(v);
+    return s;
+  };
+  auto* youngs = spin("materialYoungs", start.youngs, 2000, QStringLiteral(" GPa"), 2);
+  auto* poisson = spin("materialPoisson", start.poisson, 0.499, QString(), 3);
+  auto* yield = spin("materialYield", start.yield, 10000, QStringLiteral(" MPa"), 1);
+  auto* tensile = spin("materialTensile", start.tensile, 10000, QStringLiteral(" MPa"), 1);
+  auto* conductivity = spin("materialConductivity", start.conductivity, 5000, QStringLiteral(" W/(m·K)"), 3);
   auto* form = new QFormLayout;
   form->addRow(QObject::tr("Name"), name);
   form->addRow(QObject::tr("Density"), density);
   form->addRow(QObject::tr("Appearance"), look);
+  form->addRow(QObject::tr("Young's modulus"), youngs);
+  form->addRow(QObject::tr("Poisson's ratio"), poisson);
+  form->addRow(QObject::tr("Yield strength"), yield);
+  form->addRow(QObject::tr("Ultimate tensile strength"), tensile);
+  form->addRow(QObject::tr("Thermal conductivity"), conductivity);
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
   buttons->button(QDialogButtonBox::Save)->setObjectName(QStringLiteral("materialSave"));
   QObject::connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -467,7 +487,9 @@ std::optional<doc::PhysicalMaterial> editMaterialDialog(QWidget* parent, const d
   lay->addLayout(form);
   lay->addWidget(buttons);
   if (d.exec() != QDialog::Accepted) return std::nullopt;
-  return doc::PhysicalMaterial{name->text().trimmed().toStdString(), density->value(), colour.toStdString()};
+  return doc::PhysicalMaterial{name->text().trimmed().toStdString(), density->value(), colour.toStdString(),
+                               youngs->value(), poisson->value(), yield->value(), tensile->value(),
+                               conductivity->value()};
 }
 } // namespace
 
@@ -504,6 +526,17 @@ void MainWindow::editMaterial() {
       auto* it = new QListWidgetItem(materialIcon(qs(m.color)), QStringLiteral("%1   (%2 g/cm³)").arg(qs(m.name)).arg(m.density, 0, 'g', 4));
       it->setData(Qt::UserRole, qs(m.name));
       it->setData(Qt::UserRole + 1, kind);
+      // Its other properties, where given.
+      QStringList props;
+      auto prop = [&](double v, const QString& label, const QString& unit) {
+        if (v > 0) props << QStringLiteral("%1: %2%3").arg(label).arg(v, 0, 'g', 4).arg(unit);
+      };
+      prop(m.youngs, tr("Young's modulus"), QStringLiteral(" GPa"));
+      prop(m.poisson, tr("Poisson's ratio"), QString());
+      prop(m.yield, tr("Yield strength"), QStringLiteral(" MPa"));
+      prop(m.tensile, tr("Ultimate tensile strength"), QStringLiteral(" MPa"));
+      prop(m.conductivity, tr("Thermal conductivity"), QStringLiteral(" W/(m·K)"));
+      if (!props.isEmpty()) it->setToolTip(props.join(QLatin1Char('\n')));
       list->addItem(it);
       if (m.name == (select.empty() ? current : select)) list->setCurrentItem(it);
     };

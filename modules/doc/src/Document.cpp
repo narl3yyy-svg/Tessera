@@ -984,13 +984,26 @@ std::vector<Body> Document::bodies() const {
 }
 
 const std::vector<PhysicalMaterial>& physicalMaterials() {
+  // Typical values (handbook figures for common grades).
+  //  name               density  look       E (GPa) nu    yield  UTS (MPa) k (W/m K)
   static const std::vector<PhysicalMaterial> list = {
-      {"Steel", 7.85, "#8c9198"},          {"Stainless Steel", 8.00, "#b8bcc2"}, {"Aluminum", 2.70, "#c9ced4"},
-      {"Brass", 8.50, "#c8a648"},          {"Copper", 8.96, "#c27a4e"},          {"Titanium", 4.43, "#8f8a85"},
-      {"Cast Iron", 7.20, "#5d6066"},      {"ABS Plastic", 1.04, "#e6e6e0"},     {"PLA", 1.24, "#f2f2ee"},
-      {"PETG", 1.27, "#d8e8ef"},           {"Nylon", 1.14, "#efe9dc"},           {"Polycarbonate", 1.20, "#dfe8f0"},
-      {"Rubber", 1.10, "#2e2e30"},         {"Glass", 2.50, "#cfe3ea"},           {"Oak", 0.75, "#a8763e"},
-      {"Pine", 0.50, "#d9b27a"},           {"Concrete", 2.40, "#a3a29c"},
+      {"Steel", 7.85, "#8c9198", 200, 0.29, 250, 400, 50},
+      {"Stainless Steel", 8.00, "#b8bcc2", 193, 0.29, 215, 505, 16},
+      {"Aluminum", 2.70, "#c9ced4", 69, 0.33, 276, 310, 167},
+      {"Brass", 8.50, "#c8a648", 100, 0.34, 200, 350, 120},
+      {"Copper", 8.96, "#c27a4e", 117, 0.34, 70, 220, 390},
+      {"Titanium", 4.43, "#8f8a85", 114, 0.34, 880, 950, 7},
+      {"Cast Iron", 7.20, "#5d6066", 110, 0.26, 0, 200, 52},
+      {"ABS Plastic", 1.04, "#e6e6e0", 2.2, 0.35, 40, 44, 0.17},
+      {"PLA", 1.24, "#f2f2ee", 3.5, 0.36, 60, 65, 0.13},
+      {"PETG", 1.27, "#d8e8ef", 2.1, 0.38, 50, 53, 0.2},
+      {"Nylon", 1.14, "#efe9dc", 2.7, 0.39, 45, 75, 0.25},
+      {"Polycarbonate", 1.20, "#dfe8f0", 2.4, 0.37, 62, 70, 0.2},
+      {"Rubber", 1.10, "#2e2e30", 0.05, 0.49, 0, 15, 0.16},
+      {"Glass", 2.50, "#cfe3ea", 70, 0.22, 0, 45, 1.0},
+      {"Oak", 0.75, "#a8763e", 11, 0.35, 0, 90, 0.17},
+      {"Pine", 0.50, "#d9b27a", 9, 0.35, 0, 70, 0.12},
+      {"Concrete", 2.40, "#a3a29c", 30, 0.2, 0, 3, 1.7},
   };
   return list;
 }
@@ -1015,11 +1028,16 @@ void checkMaterial(const PhysicalMaterial& m) {
   const bool ok = m.color.size() == 7 && m.color[0] == '#' &&
                   std::all_of(m.color.begin() + 1, m.color.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
   if (!ok) throw DocumentError("Material: a colour is written #rrggbb");
+  for (double v : {m.youngs, m.yield, m.tensile, m.conductivity})
+    if (v < 0) throw DocumentError("Material: a property cannot be negative");
+  if (m.poisson < 0 || m.poisson >= 0.5) throw DocumentError("Material: Poisson's ratio is from 0 to under 0.5");
 }
 
 void writeLibrary(const std::vector<PhysicalMaterial>& list) {
   nlohmann::json j = nlohmann::json::array();
-  for (const auto& m : list) j.push_back({{"name", m.name}, {"density", m.density}, {"color", m.color}});
+  for (const auto& m : list)
+    j.push_back({{"name", m.name}, {"density", m.density}, {"color", m.color}, {"youngs", m.youngs},
+                 {"poisson", m.poisson}, {"yield", m.yield}, {"tensile", m.tensile}, {"conductivity", m.conductivity}});
   const std::filesystem::path p(libraryPath());
   std::error_code ec;
   if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
@@ -1036,7 +1054,9 @@ std::vector<PhysicalMaterial> libraryMaterials() {
   try {
     const auto j = nlohmann::json::parse(in);
     for (const auto& e : j)
-      out.push_back({e.value("name", std::string()), e.value("density", 1.0), e.value("color", std::string("#b0b4ba"))});
+      out.push_back({e.value("name", std::string()), e.value("density", 1.0), e.value("color", std::string("#b0b4ba")),
+                     e.value("youngs", 0.0), e.value("poisson", 0.0), e.value("yield", 0.0), e.value("tensile", 0.0),
+                     e.value("conductivity", 0.0)});
   } catch (const std::exception&) {   // an unreadable library: as if empty
   }
   return out;
@@ -1128,9 +1148,15 @@ void Document::setBodyMaterial(const std::string& name, const std::string& mater
   nd->SetString(ext("material:" + internal), ext(material));
   // A material of your own travels with the design.
   if (m && !findMaterial(m->name)) {
+    // "density|colour|E|nu|yield|UTS|k" (older designs: the first two only).
     char text[64];
     std::snprintf(text, sizeof text, "%.17g|", m->density);
-    nd->SetString(ext("mat:" + m->name), ext(std::string(text) + m->color));
+    std::string value = std::string(text) + m->color;
+    for (double v : {m->youngs, m->poisson, m->yield, m->tensile, m->conductivity}) {
+      std::snprintf(text, sizeof text, "|%.17g", v);
+      value += text;
+    }
+    nd->SetString(ext("mat:" + m->name), ext(value));
   }
 }
 
@@ -1143,9 +1169,12 @@ std::vector<PhysicalMaterial> Document::designMaterials() const {
     const std::string key = TCollection_AsciiString(it.Key()).ToCString();
     if (key.rfind("mat:", 0) != 0) continue;
     const std::string value = TCollection_AsciiString(it.Value()).ToCString();
-    const auto bar = value.find('|');
-    if (bar == std::string::npos) continue;
-    out.push_back({key.substr(4), std::atof(value.substr(0, bar).c_str()), value.substr(bar + 1)});
+    std::vector<std::string> f;
+    std::stringstream ss(value);
+    for (std::string part; std::getline(ss, part, '|');) f.push_back(part);
+    if (f.size() < 2) continue;
+    auto num = [&](size_t i) { return i < f.size() ? std::atof(f[i].c_str()) : 0.0; };
+    out.push_back({key.substr(4), num(0), f[1], num(2), num(3), num(4), num(5), num(6)});
   }
   std::sort(out.begin(), out.end(), [](const PhysicalMaterial& a, const PhysicalMaterial& b) { return a.name < b.name; });
   return out;

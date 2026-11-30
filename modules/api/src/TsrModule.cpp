@@ -689,13 +689,31 @@ void bindTsr(py::module_& m) {
     for (const auto& m : doc::libraryMaterials()) add(m);
     return out;
   }, "The physical materials: built-in, those this design carries, then your library: (name, density in g/cm^3).");
-  m.def("add_material", [](const std::string& name, double density, const std::string& color, const std::string& rename) {
+  m.def("material_properties", [](const std::string& name) {
+    const auto m = activeSession().document().material(name);
+    if (!m) throw std::runtime_error("no material named '" + name + "'");
+    py::dict d;
+    d["density"] = m->density;
+    d["color"] = m->color;
+    d["youngs"] = m->youngs;
+    d["poisson"] = m->poisson;
+    d["yield"] = m->yield;
+    d["tensile"] = m->tensile;
+    d["conductivity"] = m->conductivity;
+    return d;
+  }, py::arg("name"),
+     "A material's properties: density (g/cm^3), color, youngs (GPa), poisson, yield and tensile (MPa), "
+     "conductivity (W/(m K)); 0: not given.");
+  m.def("add_material", [](const std::string& name, double density, const std::string& color, const std::string& rename,
+                           double youngs, double poisson, double yield, double tensile, double conductivity) {
     try {
-      doc::saveLibraryMaterial({name, density, color}, rename);
+      doc::saveLibraryMaterial({name, density, color, youngs, poisson, yield, tensile, conductivity}, rename);
     } catch (const std::exception& e) {
       throw std::runtime_error(e.what());
     }
   }, py::arg("name"), py::arg("density"), py::arg("color") = "#b0b4ba", py::arg("rename") = "",
+     py::arg("youngs") = 0.0, py::arg("poisson") = 0.0, py::arg("yield_strength") = 0.0, py::arg("tensile") = 0.0,
+     py::arg("conductivity") = 0.0,
      "Adds a material to your library on this machine (density in g/cm^3), or changes the one of that name "
      "(rename: the name it had).");
   m.def("remove_material", [](const std::string& name) {
