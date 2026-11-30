@@ -114,7 +114,6 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | Area | Planned |
 |---|---|
 | **Sketch** | 3D sketch: a move triad for points, constraints in space; Project to Surface along a picked edge |
-| **Create** | Emboss: drag the profiles on the face in the canvas |
 | **Modify** | Setback fillet corners; Silhouette Split on free-form faces |
 | **Select** | Selection sets of sketch geometry |
 | **Surface** | Extend of trimmed faces keeping their trim, Fill / Boundary surface |

@@ -292,6 +292,41 @@ void MainWindow::updateDragArrow() {
       viewport_->clearSecondArrow();
     }
     return;
+  } else if (id == QLatin1String(doc::kCmdEmboss)) {
+    // Emboss: arrows along the sketch's X and Y from the profiles' middle for
+    // the Horizontal and Vertical Distance.
+    QString sketchName = active_->currentSketch();
+    if (sketchName.isEmpty() && !doc.sketches().empty()) sketchName = QString::fromStdString(doc.sketches().back().name);
+    const auto rec = doc.sketch(sketchName.toStdString());
+    if (!rec) return off();
+    try {
+      const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
+      const auto profiles = cachedProfiles(sketch::Sketch::fromJson(rec->data), frame);
+      std::vector<int> picked;
+      for (const QString& item : active_->currentProfiles().split(QLatin1Char(';'), Qt::SkipEmptyParts)) {
+        const auto xy = item.split(QLatin1Char(','));
+        if (xy.size() == 2) picked.push_back(sketch::profileAt(profiles, frame, xy[0].toDouble(), xy[1].toDouble()));
+      }
+      Bnd_Box box;
+      for (int i = 0; i < static_cast<int>(profiles.size()); ++i)
+        if (picked.empty() || std::find(picked.begin(), picked.end(), i) != picked.end())
+          BRepBndLib::Add(profiles[i].face, box);
+      if (box.IsVoid()) return off();
+      double x0, y0, z0, x1, y1, z1;
+      box.Get(x0, y0, z0, x1, y1, z1);
+      const gp_Pnt mid((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+      const auto h = active_->realInput(QStringLiteral("horizontal"));
+      const auto v = active_->realInput(QStringLiteral("vertical"));
+      if (!h || !v) return off();
+      arrowInput_ = QStringLiteral("horizontal");
+      viewport_->setDragArrow(mid, frame.XDirection(), *h, active_->displayText(arrowInput_));
+      arrowInput2_ = QStringLiteral("vertical");
+      viewport_->setDragArrow(mid, frame.YDirection(), *v, active_->displayText(arrowInput2_), 1);
+      attachArrowCompleters();
+    } catch (const std::exception&) {
+      return off();
+    }
+    return;
   } else if (id == QLatin1String(doc::kCmdThread)) {
     // Full Length off: an arrow for the offset from the face's end and one for
     // the threaded length from there, both along the cylinder.

@@ -315,6 +315,31 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("selection set of a component");
   (void)s.setSelectionSets({});
 
+  // Emboss: arrows in the canvas for the Horizontal and Vertical Distance;
+  // dragging one sets its distance.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 4.0}, {"width", 4.0}, {"height", 1.0}}).empty() ||
+      !s.run("tsr.sketch.create",
+             {{"plane", std::string("XY")},
+              {"data", std::string(R"({"points":[[1,1],[2,1],[2,2],[1,2]],"entities":[{"type":"line","p":[0,1]},)"
+                                   R"({"type":"line","p":[1,2]},{"type":"line","p":[2,3]},{"type":"line","p":[3,0]}]})")}})
+           .empty())
+    return fail("emboss setup");
+  if (auto* em = w.startCommand(QString::fromLatin1(tsr::doc::kCmdEmboss))) {
+    em->setInputForTest(QStringLiteral("target"), QStringLiteral("Body1"));
+    em->setInputForTest(QStringLiteral("faces"), QStringLiteral("2,2,1"));
+    QApplication::processEvents();
+    const bool arrows = w.viewport()->dragArrowActive(0) && w.viewport()->dragArrowActive(1);
+    w.viewport()->dragArrowForTest(0.5, 0);
+    QApplication::processEvents();
+    const auto h = em->realInput(QStringLiteral("horizontal"));
+    em->reject();
+    QApplication::processEvents();
+    if (!arrows || !h || std::abs(*h - 0.5) > 1e-9) return fail("emboss drag arrows");
+  } else {
+    return fail("emboss dialog");
+  }
+
   // Boundary Fill: with Select cells on, a click picks the cell of space under
   // the cursor (Shift: the first cell, the tool's own material too).
   s.newDocument();

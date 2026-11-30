@@ -110,7 +110,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Emboss
 
 - Wrap to Face wraps onto cylinders only, and the sketch plane must be parallel to the cylinder's axis; on other curved faces (spheres, cones, free-form) the profiles are projected straight along the sketch normal, so they stretch where the face slopes away.
-- Horizontal / Vertical Distance and Rotation Angle move and turn the profiles in their sketch's plane (typed; there is no in-canvas manipulator for them).
+- Horizontal / Vertical Distance and Rotation Angle move and turn the profiles in their sketch's plane: the distances typed or dragged with two arrows in the canvas, the angle typed (no rotation handle).
 - One face per emboss.
 
 ## Face patterns
