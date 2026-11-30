@@ -230,6 +230,10 @@ public:
   // empty: none.
   std::string motionStudy() const;
   void setMotionStudy(const std::string& json);
+  // Contact Sets (ASSEMBLE): components that may not pass through each other
+  // when joints are driven: {"enabled": bool, "components": [names]}.
+  std::string contactSet() const;
+  void setContactSet(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);

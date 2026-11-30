@@ -152,6 +152,7 @@ public:
   QDialog* openConfigurations();   // CONFIGURE > Configurations
   QDialog* openMotionLink();       // ASSEMBLE > Motion Link
   QDialog* openMotionStudy();      // ASSEMBLE > Motion Study
+  QDialog* openContactSets();      // ASSEMBLE > Contact Sets
   void insertCanvas();             // INSERT > Canvas
   void insertDecal();              // INSERT > Decal (a flat face selected first)
   // A decal (image) on a flat face; empty on success, else why not.

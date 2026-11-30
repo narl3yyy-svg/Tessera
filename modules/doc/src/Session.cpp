@@ -1,5 +1,6 @@
 #include "tsr/doc/Session.h"
 #include "tsr/doc/DocCommands.h"
+#include "tsr/kernel/Kernel.h"
 
 #include <nlohmann/json.hpp>
 
@@ -265,6 +266,43 @@ std::string Session::setDrawing(const std::string& json) {
   auto err = plainEdit(*doc_, "Drawing", [&] { doc_->setDrawing(json); });
   if (err.empty()) notifyChanged();
   return err;
+}
+
+std::string Session::setContactSet(bool enabled, const std::vector<std::string>& components) {
+  for (const auto& c : components)
+    if (!doc_->component(c)) return "there is no component named '" + c + "'";
+  const std::string json = nlohmann::json{{"enabled", enabled}, {"components", components}}.dump();
+  if (doc_->contactSet() == json) return {};
+  auto err = plainEdit(*doc_, "Contact Sets", [&] { doc_->setContactSet(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::contactCollision() const {
+  const std::string text = doc_->contactSet();
+  if (text.empty()) return {};
+  nlohmann::json j;
+  try {
+    j = nlohmann::json::parse(text);
+  } catch (const std::exception&) {
+    return {};
+  }
+  if (!j.value("enabled", false)) return {};
+  std::vector<std::pair<std::string, std::vector<TopoDS_Shape>>> comps;
+  for (const auto& n : j.value("components", nlohmann::json::array())) {
+    const auto c = doc_->component(n.get<std::string>());
+    if (!c) continue;
+    std::vector<TopoDS_Shape> shapes;
+    for (const auto& b : c->bodies)
+      if (const auto body = doc_->body(b)) shapes.push_back(body->shape);
+    comps.emplace_back(c->name, shapes);
+  }
+  for (size_t a = 0; a < comps.size(); ++a)
+    for (size_t b = a + 1; b < comps.size(); ++b)
+      for (const auto& sa : comps[a].second)
+        for (const auto& sb : comps[b].second)
+          if (kernel::overlaps(sa, sb)) return comps[a].first + " meets " + comps[b].first;
+  return {};
 }
 
 std::string Session::setMotionStudy(const std::string& json) {

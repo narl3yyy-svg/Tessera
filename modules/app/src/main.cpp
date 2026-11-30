@@ -351,6 +351,20 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     // Playing it did not move the design: the block still stands on the plate.
     if (std::abs(tsr::kernel::boundingBox(s.document().bodies()[1].shape).min.z - 1.0) > 1e-9)
       return fail("motion study moved the design");
+    // Contact Sets on: Drive Joints cannot push the block down into the plate, but can lift it.
+    if (!s.setContactSet(true, {"Plate", "Block"}).empty()) return fail("contact set");
+    auto* drive = w.ribbon()->findChild<QAction*>(QStringLiteral("ui.driveJoints"));
+    if (!drive) return fail("drive joints entry");
+    drive->trigger();
+    QApplication::processEvents();
+    auto* slider = w.viewport()->findChild<QSlider*>(QStringLiteral("driveSlider"));
+    if (!slider) return fail("drive slider");
+    slider->setValue(-50);   // 5 mm down
+    if (slider->value() != 0) return fail("contact did not stop the drive");
+    slider->setValue(50);
+    if (slider->value() != 50) return fail("contact stopped a free move");
+    if (auto* panel = w.viewport()->findChild<QDialog*>(QStringLiteral("drivePanel"))) panel->reject();
+    QApplication::processEvents();
   }
 
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.

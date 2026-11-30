@@ -86,6 +86,11 @@ public:
   // The motion study kept with the design (checked: joints exist, steps in
   // time order); one undo step.
   std::string setMotionStudy(const std::string& json);
+  // Contact Sets: which components, and whether they are on (one undo step).
+  std::string setContactSet(bool enabled, const std::vector<std::string>& components);
+  // With contact sets on: the first two of their components whose bodies
+  // overlap as the design stands now ("Block meets Plate"), else empty.
+  std::string contactCollision() const;
   // The bodies as they stand `t` (0..1) of the way through the motion study:
   // each joint's value interpolated between the steps either side. The design
   // itself is not changed. Throws DocumentError.

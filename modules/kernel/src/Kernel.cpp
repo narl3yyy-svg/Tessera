@@ -2814,6 +2814,23 @@ TopoDS_Shape pressPull(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>
   return result;
 }
 
+bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+  if (a.IsNull() || b.IsNull()) return false;
+  Bnd_Box ba, bb;
+  BRepBndLib::Add(a, ba);
+  BRepBndLib::Add(b, bb);
+  if (ba.IsOut(bb)) return false;
+  try {
+    BRepAlgoAPI_Common common(a, b);
+    if (!common.IsDone()) return false;
+    GProp_GProps g;
+    BRepGProp::VolumeProperties(common.Shape(), g);
+    return g.Mass() > 1e-6;
+  } catch (const Standard_Failure&) {
+    return false;
+  }
+}
+
 TopoDS_Shape boolean(BooleanOp op, const TopoDS_Shape& target, const TopoDS_Shape& tool) {
   if (target.IsNull() || tool.IsNull()) throw KernelError("boolean needs two bodies");
   const char* what = op == BooleanOp::Join ? "Join" : op == BooleanOp::Cut ? "Cut" : "Intersect";

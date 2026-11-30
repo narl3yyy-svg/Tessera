@@ -313,6 +313,8 @@ enum class BooleanOp { Join, Cut, Intersect };
 // Boolean of `target` with `tool`, faces merged afterwards. Throws KernelError
 // if OCCT fails or the result is empty (e.g. a cut that removes everything).
 TopoDS_Shape boolean(BooleanOp op, const TopoDS_Shape& target, const TopoDS_Shape& tool);
+// Whether two solids share some volume (touching faces do not count).
+bool overlaps(const TopoDS_Shape& a, const TopoDS_Shape& b);
 
 bool isValid(const TopoDS_Shape& s);   // BRepCheck_Analyzer
 MassProperties massProperties(const TopoDS_Shape& s);

@@ -208,6 +208,11 @@ void bindTsr(py::module_& m) {
   }, py::arg("component"), py::arg("grounded") = true, "Ground or unground a component (joints then move the other part).");
   m.def("is_grounded", [](const std::string& component) { return activeSession().document().isGrounded(component); },
         py::arg("component"));
+  m.def("set_contact_set", [](bool enabled, const std::vector<std::string>& components) {
+    if (auto err = activeSession().setContactSet(enabled, components); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("enabled"), py::arg("components"));
+  m.def("contact_collision", [] { return activeSession().contactCollision(); },
+        "With contact sets on: which two of their components overlap now, else ''.");
   m.def("motion_study", [] { return activeSession().document().motionStudy(); },
         "The motion study kept with the design, as JSON (empty: none).");
   m.def("set_motion_study", [](const std::string& json) {

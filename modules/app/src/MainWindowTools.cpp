@@ -109,6 +109,9 @@ void MainWindow::buildUiCommands() {
       [this] { showParameters(); });
   add("Assemble", "ui.driveJoints", "Drive Joints", "motion", "Moves a joint through its range; Play animates it.", "",
       [this] { driveJoints(); });
+  add("Assemble", "ui.contactSets", "Contact Sets", "rigid",
+      "Components that stop each other instead of passing through when joints are driven.", "",
+      [this] { openContactSets(); });
   add("Assemble", "ui.motionStudy", "Motion Study", "motion",
       "Joint values at steps in time, played as an animation (kept with the design).", "",
       [this] { openMotionStudy(); });
@@ -746,6 +749,57 @@ void MainWindow::editCanvas(const QString& name) {
 }
 
 // ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
+// Contact Sets: tick the components that collide, and turn contact on.
+QDialog* MainWindow::openContactSets() {
+  const auto comps = session_.document().components();
+  std::vector<std::string> names;
+  for (const auto& c : comps)
+    if (!c.rigid) names.push_back(c.name);
+  if (names.size() < 2) {
+    statusBar()->showMessage(tr("Contact Sets need two components (Assemble > New Component)."), 4000);
+    return nullptr;
+  }
+  bool enabled = true;
+  std::vector<std::string> chosen = names;
+  try {
+    const auto j = nlohmann::json::parse(session_.document().contactSet());
+    enabled = j.value("enabled", true);
+    chosen = j.value("components", names);
+  } catch (const std::exception&) {
+  }
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("contactSetsDialog"));
+  d->setWindowTitle(tr("Contact Sets"));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  auto* lay = new QVBoxLayout(d);
+  auto* on = new QCheckBox(tr("Enable Contact Sets"));
+  on->setObjectName(QStringLiteral("contactEnable"));
+  on->setChecked(enabled);
+  lay->addWidget(on);
+  lay->addWidget(new QLabel(tr("Components that may not pass through each other:")));
+  std::vector<QCheckBox*> boxes;
+  for (const auto& n : names) {
+    auto* b = new QCheckBox(qs(n));
+    b->setChecked(std::find(chosen.begin(), chosen.end(), n) != chosen.end());
+    lay->addWidget(b);
+    boxes.push_back(b);
+  }
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("contactOk"));
+  lay->addWidget(buttons);
+  connect(buttons, &QDialogButtonBox::accepted, d, [this, d, on, boxes, names] {
+    std::vector<std::string> picked;
+    for (size_t i = 0; i < boxes.size(); ++i)
+      if (boxes[i]->isChecked()) picked.push_back(names[i]);
+    if (auto err = session_.setContactSet(on->isChecked(), picked); !err.empty())
+      statusBar()->showMessage(qs(err), 5000);
+    d->accept();
+  });
+  connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+  d->show();
+  return d;
+}
+
 // Motion Study: a table of steps (time, then each joint's value), a scrub
 // slider and Play; OK keeps the study with the design. Playing shows frames
 // worked out from the design without changing it.
@@ -1274,6 +1328,7 @@ void MainWindow::driveJoints() {
     std::unique_ptr<CommandSession> edit;
     std::string input;   // "rotation" or "slide"
     double start = 0;
+    int lastGood = 0;    // the slider's last value with no contact (Contact Sets)
   };
   auto st = std::make_shared<State>();
   auto* timer = new QTimer(d);
@@ -1305,6 +1360,7 @@ void MainWindow::driveJoints() {
     else slider->setRange(-3600, 3600);
     slider->setValue(static_cast<int>(std::lround(
         st->input == "slide" ? fromInternal(st->start, u) * 10 : st->start * 1800.0 / 3.14159265358979323846)));
+    st->lastGood = slider->value();
   };
   auto apply = [this, st, slider, value, u] {
     if (!st->edit) return;
@@ -1314,6 +1370,19 @@ void MainWindow::driveJoints() {
     if (!st->edit->setInput(st->input, v).empty()) return;
     const std::string err = st->edit->preview();
     if (!err.empty()) statusBar()->showMessage(qs(err), 3000);
+    // Contact Sets: parts that would pass through each other stop where they were.
+    if (err.empty()) {
+      if (const std::string hit = session_.contactCollision(); !hit.empty()) {
+        statusBar()->showMessage(tr("Contact: %1").arg(qs(hit)), 3000);
+        const QSignalBlocker b(slider);
+        slider->setValue(st->lastGood);
+        const double back = st->input == "slide" ? toInternal(st->lastGood / 10.0, u)
+                                                 : st->lastGood / 10.0 * 3.14159265358979323846 / 180.0;
+        if (st->edit->setInput(st->input, back).empty()) (void)st->edit->preview();
+      } else {
+        st->lastGood = slider->value();
+      }
+    }
     session_.notifyChanged();
   };
   connect(jointBox, &QComboBox::currentIndexChanged, d, [begin, apply] {
@@ -1330,6 +1399,7 @@ void MainWindow::driveJoints() {
       v = slider->value() + *step;
     }
     slider->setValue(v);
+    if (slider->value() != v) *step = -*step;   // stopped by a contact: turn back
   });
   connect(play, &QPushButton::toggled, d, [timer, play](bool on) {
     play->setText(on ? QObject::tr("Stop") : QObject::tr("Play"));
