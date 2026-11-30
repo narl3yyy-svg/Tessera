@@ -14,6 +14,9 @@
 //                  (a cutter of that radius cannot reach in), green elsewhere.
 //   Isocurve       the faces' surface lines (U and V), over the shaded bodies.
 #include "Viewport.h"
+#include <memory>
+#include <gp_Lin.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 
 #include <AIS_Shape.hxx>
 #include <AIS_Triangulation.hxx>
@@ -104,6 +107,29 @@ void Viewport::buildAnalysis() {
   // A fixed light from the viewer's upper left, for some shading.
   const gp_Dir light(0.35, -0.45, 0.82);
 
+  // Accessibility: a point a tool coming from the pull direction cannot
+  // reach (another part of a body in the way) is shaded too.
+  std::vector<std::unique_ptr<IntCurvesFace_ShapeIntersector>> blockers;
+  double reachMargin = 1e-5;
+  if (analysis_.kind == AnalysisKind::Accessibility)
+    for (const auto& body : bodies_) {
+      if (hidden_[body.name]) continue;
+      auto hit = std::make_unique<IntCurvesFace_ShapeIntersector>();
+      hit->Load(body.shape, 1e-7);
+      blockers.push_back(std::move(hit));
+      Bnd_Box bb;
+      BRepBndLib::Add(body.shape, bb);
+      if (!bb.IsVoid()) reachMargin = std::max(reachMargin, 1e-4 * std::sqrt(bb.SquareExtent()));
+    }
+  auto blocked = [&](const gp_Pnt& p) {
+    const gp_Lin ray(p, pull);
+    for (auto& b : blockers) {
+      b->Perform(ray, reachMargin, 1e100);
+      if (b->IsDone() && b->NbPnt() > 0) return true;
+    }
+    return false;
+  };
+
   for (const auto& body : bodies_) {
     if (hidden_[body.name]) continue;
     Bnd_Box box;
@@ -124,6 +150,39 @@ void Viewport::buildAnalysis() {
       BRepAdaptor_Surface surf(face, false);
       BRepLProp_SLProps props(surf, 2, 1e-7);
       const int base = static_cast<int>(nodes.size());
+      // Accessibility on a flat face: its triangles cut finer, so where the
+      // shadow of other geometry begins shows as a crisp line.
+      if (analysis_.kind == AnalysisKind::Accessibility && surf.GetType() == GeomAbs_Plane) {
+        gp_Dir n = surf.Plane().Axis().Direction();
+        if (reversed) n.Reverse();
+        const double lit = 0.55 + 0.45 * std::max(0.0, gp_Vec(n).Dot(gp_Vec(light)));
+        const bool facing = gp_Vec(n).Dot(gp_Vec(pull)) > 1e-9;
+        const double cell = std::max(size / 80, 1e-4);
+        for (int t = 1; t <= tri->NbTriangles(); ++t) {
+          int ia, ib, id;
+          tri->Triangle(t).Get(ia, ib, id);
+          if (reversed) std::swap(ib, id);
+          const gp_Pnt A = tri->Node(ia).Transformed(loc), B = tri->Node(ib).Transformed(loc),
+                       C = tri->Node(id).Transformed(loc);
+          const int k = std::clamp(static_cast<int>(std::ceil(std::max({A.Distance(B), B.Distance(C), C.Distance(A)}) / cell)), 1, 60);
+          // Barycentric grid: row i, column j (i + j <= k).
+          const int first = static_cast<int>(nodes.size());
+          auto index = [&](int i, int j) { return first + i * (k + 1) - i * (i - 1) / 2 + j; };
+          for (int i = 0; i <= k; ++i)
+            for (int j = 0; j <= k - i; ++j) {
+              const double u = static_cast<double>(i) / k, v = static_cast<double>(j) / k;
+              const gp_Pnt q(A.XYZ() * (1 - u - v) + B.XYZ() * u + C.XYZ() * v);
+              nodes.push_back(q);
+              colours.push_back(facing && !blocked(q) ? shade(60, 190, 80, lit) : shade(210, 60, 50, lit));
+            }
+          for (int i = 0; i < k; ++i)
+            for (int j = 0; j < k - i; ++j) {
+              tris.push_back({index(i, j) + 1, index(i + 1, j) + 1, index(i, j + 1) + 1});
+              if (j + 1 < k - i) tris.push_back({index(i + 1, j) + 1, index(i + 1, j + 1) + 1, index(i, j + 1) + 1});
+            }
+        }
+        continue;
+      }
       for (int i = 1; i <= tri->NbNodes(); ++i) {
         const gp_Pnt p = tri->Node(i).Transformed(loc);
         nodes.push_back(p);
@@ -168,7 +227,7 @@ void Viewport::buildAnalysis() {
             c = ramp(mean * analysis_.curvatureScale);
             break;
           case AnalysisKind::Accessibility:
-            c = gp_Vec(n).Dot(gp_Vec(pull)) > 1e-9 ? shade(60, 190, 80, lit) : shade(210, 60, 50, lit);
+            c = gp_Vec(n).Dot(gp_Vec(pull)) > 1e-9 && !blocked(p) ? shade(60, 190, 80, lit) : shade(210, 60, 50, lit);
             break;
           case AnalysisKind::MinimumRadius:
             c = tightest * analysis_.minRadius > 1 + 1e-9 ? shade(210, 60, 50, lit) : shade(60, 190, 80, lit);
