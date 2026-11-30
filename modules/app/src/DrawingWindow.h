@@ -114,7 +114,11 @@ private:
     QString parent;
     QPointF a, b;
   };
-  std::optional<Aux> aux_;
+  std::vector<Aux> auxes_;   // up to two: views "aux" and "aux2"
+  const Aux* auxOf(const QString& key) const {
+    const size_t i = key == QLatin1String("aux") ? 0 : key == QLatin1String("aux2") ? 1 : 99;
+    return i < auxes_.size() ? &auxes_[i] : nullptr;
+  }
   std::optional<std::pair<int, QPointF>> auxFirst_;   // the tool's first click
   struct ViewInfo {
     QString key;                 // "front", "top", "right", "iso"

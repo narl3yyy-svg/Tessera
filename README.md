@@ -117,7 +117,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | **Modify** | Setback fillet corners |
 | **Select** | Selection sets of sketch geometry |
 | **Sheet Metal** | Corner close / miter; cuts across bends carried through Refold |
-| **Drawings** | Breaks placed by hand; several auxiliary views per sheet |
+| **Drawings** | Breaks placed by hand |
 
 **Not planned:** cloud storage or collaboration, user accounts and logins, telemetry, electronics / PCB design, CAM, simulation, rendering, mesh and plastic workspaces.
 

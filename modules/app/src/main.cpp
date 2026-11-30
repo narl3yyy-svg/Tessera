@@ -1482,6 +1482,16 @@ int main(int argc, char** argv) {
       if (!auxOk)
         std::fprintf(stderr, "aux: %d %g x %g vs top %g x %g\n", auxAdded, auxSize.width(), auxSize.height(),
                      topSize.width(), topSize.height());
+      // A second one square to a plumb line of the Front view: the Right view
+      // turned a quarter (the line runs left to right in it).
+      const bool aux2 = d->addAuxiliary(QStringLiteral("front"), QPointF(0, -10), QPointF(0, 10)) &&
+                        d->viewCount() == viewsPlain + 2 &&
+                        std::abs(d->viewSize(QStringLiteral("aux2")).width() - d->viewSize(QStringLiteral("right")).height()) < 1e-6 &&
+                        std::abs(d->viewSize(QStringLiteral("aux2")).height() - d->viewSize(QStringLiteral("right")).width()) < 1e-6;
+      if (!aux2)
+        std::fprintf(stderr, "aux2: %g x %g vs right %g x %g\n", d->viewSize(QStringLiteral("aux2")).width(),
+                     d->viewSize(QStringLiteral("aux2")).height(), d->viewSize(QStringLiteral("right")).width(),
+                     d->viewSize(QStringLiteral("right")).height());
       d->removeSheet(1);
       const QSizeF rightBefore = d->viewSize(QStringLiteral("right"));
       d->addSheet();
@@ -1525,7 +1535,7 @@ int main(int argc, char** argv) {
                   detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk && aux2 ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

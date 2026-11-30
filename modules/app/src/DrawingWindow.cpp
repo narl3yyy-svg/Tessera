@@ -405,8 +405,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   connect(angleTool, &QAction::triggered, this, [this] { setTool(Tool::Angle); });
   connect(noteTool, &QAction::triggered, this, [this] { setTool(Tool::Note); });
   bar->addAction(tr("Remove Auxiliary"), this, [this] {
-    aux_.reset();
-    std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("aux"); });
+    auxes_.clear();
+    std::erase_if(userDims_, [](const UserDim& d) { return d.view.startsWith(QLatin1String("aux")); });
+    projections_.erase(QStringLiteral("aux"));
+    projections_.erase(QStringLiteral("aux2"));
     rebuild();
   });
   bar->addAction(tr("Remove Detail"), this, [this] {
@@ -512,12 +514,12 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     sectionPoint_ = at;
     return projections_.emplace(key, std::move(p)).first->second;
   }
-  if (key == QLatin1String("aux") && aux_) {
+  if (const Aux* aux = auxOf(key)) {
     // Square to the picked line, in the parent view's plane: the view looks
     // along the line's normal there, the line running left to right.
-    if (const Dir* pd = dirOf(aux_->parent)) {
+    if (const Dir* pd = dirOf(aux->parent)) {
       const kernel::Vec3 up = cross(pd->toward, pd->right);
-      const double ex = aux_->b.x() - aux_->a.x(), ey = aux_->b.y() - aux_->a.y(), len = std::hypot(ex, ey);
+      const double ex = aux->b.x() - aux->a.x(), ey = aux->b.y() - aux->a.y(), len = std::hypot(ex, ey);
       if (len > 1e-9) {
         const double ux = ex / len, uy = ey / len;
         const kernel::Vec3 along{pd->right.x * ux + up.x * uy, pd->right.y * ux + up.y * uy, pd->right.z * ux + up.z * uy};
@@ -654,9 +656,17 @@ bool DrawingWindow::addAuxiliary(const QString& view, QPointF a, QPointF b) {
   for (const auto& v : views_)
     if (v.key == view && dirOf(view) && view != QLatin1String("iso")) {
       if (std::hypot(b.x() - a.x(), b.y() - a.y()) < 1e-6) return false;
-      aux_ = Aux{view, QPointF(a.x() / v.k + v.cx, -a.y() / v.k + v.cy), QPointF(b.x() / v.k + v.cx, -b.y() / v.k + v.cy)};
+      // A third one takes the place of the oldest.
+      const Aux made{view, QPointF(a.x() / v.k + v.cx, -a.y() / v.k + v.cy), QPointF(b.x() / v.k + v.cx, -b.y() / v.k + v.cy)};
+      if (auxes_.size() >= 2) {
+        auxes_.erase(auxes_.begin());
+        std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("aux"); });
+        for (auto& d : userDims_)
+          if (d.view == QLatin1String("aux2")) d.view = QStringLiteral("aux");
+      }
+      auxes_.push_back(made);
       projections_.erase(QStringLiteral("aux"));
-      std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("aux"); });
+      projections_.erase(QStringLiteral("aux2"));
       rebuild();
       return true;
     }
@@ -889,10 +899,11 @@ QString DrawingWindow::sheetState() const {
                                               {QStringLiteral("y"), detail_->c.y()},
                                               {QStringLiteral("r"), detail_->r},
                                               {QStringLiteral("factor"), detail_->factor}};
-  if (aux_)
-    o[QStringLiteral("aux")] = QJsonObject{{QStringLiteral("parent"), aux_->parent},
-                                           {QStringLiteral("a"), QJsonArray{aux_->a.x(), aux_->a.y()}},
-                                           {QStringLiteral("b"), QJsonArray{aux_->b.x(), aux_->b.y()}}};
+  for (size_t i = 0; i < auxes_.size(); ++i)
+    o[i == 0 ? QStringLiteral("aux") : QStringLiteral("aux2")] =
+        QJsonObject{{QStringLiteral("parent"), auxes_[i].parent},
+                    {QStringLiteral("a"), QJsonArray{auxes_[i].a.x(), auxes_[i].a.y()}},
+                    {QStringLiteral("b"), QJsonArray{auxes_[i].b.x(), auxes_[i].b.y()}}};
   o[QStringLiteral("title")] = title_->text();
   o[QStringLiteral("number")] = number_->text();
   o[QStringLiteral("author")] = author_->text();
@@ -955,12 +966,14 @@ void DrawingWindow::restoreSheet(const QString& json) {
     const QJsonArray a = v.toArray();
     return QPointF(a.size() > 0 ? a[0].toDouble() : 0, a.size() > 1 ? a[1].toDouble() : 0);
   };
-  aux_.reset();
+  auxes_.clear();
   projections_.erase(QStringLiteral("aux"));
-  if (o.contains(QLatin1String("aux"))) {
-    const QJsonObject x = o[QLatin1String("aux")].toObject();
-    aux_ = Aux{x[QLatin1String("parent")].toString(), pt(x[QLatin1String("a")]), pt(x[QLatin1String("b")])};
-  }
+  projections_.erase(QStringLiteral("aux2"));
+  for (const char* k : {"aux", "aux2"})
+    if (o.contains(QLatin1String(k))) {
+      const QJsonObject x = o[QLatin1String(k)].toObject();
+      auxes_.push_back(Aux{x[QLatin1String("parent")].toString(), pt(x[QLatin1String("a")]), pt(x[QLatin1String("b")])});
+    }
   for (const auto& v : o[QLatin1String("dimensions")].toArray()) {
     const QJsonObject d = v.toObject();
     UserDim u{d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
@@ -1150,6 +1163,7 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
   else if (key == QLatin1String("iso")) name = QStringLiteral("ISOMETRIC");
   else if (key == QLatin1String("section")) name = QStringLiteral("SECTION A-A");
   else if (key == QLatin1String("aux")) name = QStringLiteral("AUXILIARY VIEW");
+  else if (key == QLatin1String("aux2")) name = QStringLiteral("AUXILIARY VIEW 2");
   else {
     const double sc = scale_ * factor;
     name = QStringLiteral("DETAIL B (%1)")
@@ -1240,6 +1254,7 @@ void DrawingWindow::rebuild() {
   grid[0][2] = QStringLiteral("detail");
   grid[1][2] = QStringLiteral("section");
   grid[0][3] = QStringLiteral("aux");
+  grid[1][3] = QStringLiteral("aux2");
   auto shownPlain = [&](const QString& k) {
     return (k == QLatin1String("front") && front_->isChecked()) || (k == QLatin1String("top") && top_->isChecked()) ||
            (k == QLatin1String("right") && right_->isChecked()) || (k == QLatin1String("iso") && iso_->isChecked());
@@ -1247,7 +1262,8 @@ void DrawingWindow::rebuild() {
   auto shown = [&](const QString& k) {
     if (k.isEmpty()) return false;
     if (k == QLatin1String("section")) return section_->currentIndex() > 0;
-    if (k == QLatin1String("aux")) return aux_.has_value() && shownPlain(aux_->parent);
+    if (const Aux* aux = auxOf(k)) return shownPlain(aux->parent);
+    if (k.startsWith(QLatin1String("aux"))) return false;
     if (k == QLatin1String("detail")) return detail_.has_value() && shownPlain(detail_->parent);
     return shownPlain(k);
   };
