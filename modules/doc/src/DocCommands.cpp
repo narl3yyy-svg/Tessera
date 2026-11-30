@@ -5676,11 +5676,14 @@ private:
 class SurfaceExtend final : public Command {
 public:
   SurfaceExtend() {
-    surfaceDef(def_, kCmdSurfExtend, "Extend", "Carries open edges of a surface on along its shape (Natural).",
-               "surf-extend", "Modify");
+    surfaceDef(def_, kCmdSurfExtend, "Extend", "Carries open edges of a surface on along its shape (Natural) or "
+               "straight on from them (Tangent).", "surf-extend", "Modify");
     def_.inputs = {bodyInput(),
                    {.id = "edges", .label = "Edges", .tooltip = "Click the open edges to extend.", .type = InputType::Edges,
                     .defaultValue = std::string{}},
+                   choice("extendType", "Extend Type", {"Natural", "Tangent"},
+                          "Natural: the face's own surface grows (its trims on that side come back). Tangent: a "
+                          "strip carries on straight from each edge, joined on; the face keeps its trims."),
                    {.id = "distance", .label = "Distance", .tooltip = {}, .type = InputType::Real,
                     .defaultValue = 0.5, .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true}};
   }
@@ -5706,8 +5709,14 @@ public:
     const std::string name = bodyName(in, doc);
     try {
       const TopoDS_Shape s = doc.body(name)->shape;
-      doc.replaceBody(name, kernel::extendSurface(s, kernel::resolveEdges(s, getString(in, "edges")),
-                                                  getReal(in, "distance")));
+      const auto edges = kernel::resolveEdges(s, getString(in, "edges"));
+      if (in.count("extendType") && getString(in, "extendType") == "Tangent") {
+        // A tangent strip from each edge, stitched onto the surface.
+        const TopoDS_Shape strips = kernel::ruledSurface(s, edges, getReal(in, "distance"), 0.0, false, false);
+        doc.replaceBody(name, kernel::stitch({s, strips}, 1e-6));
+        return;
+      }
+      doc.replaceBody(name, kernel::extendSurface(s, edges, getReal(in, "distance")));
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     }

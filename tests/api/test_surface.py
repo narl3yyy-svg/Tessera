@@ -87,6 +87,28 @@ near(mp("Body1")["area"], 8.0)
 lo, hi = tsr.bounding_box("Body1")
 near(hi[0], 5.0)
 
+# Tangent extend keeps the face's trims: a 40 x 20 patch with a 10 mm hole,
+# its right edge carried on 10 mm; the hole stays.
+import math as _m
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=2.0, height=1.0)
+cmd("tsr.primitive.cylinder", diameter=1.0, height=3.0, x=2.0, y=1.0, z=-1.0, operation="Cut")
+cmd("tsr.surface.unstitch", body="Body1")
+top = None
+for i in range(1, 12):
+    try:
+        lo, hi = tsr.bounding_box("Body%d" % i)
+    except RuntimeError:
+        continue
+    if abs(lo[2] - 1.0) < 1e-6 and abs(hi[2] - 1.0) < 1e-6:
+        top = "Body%d" % i
+near(mp(top)["area"], 8.0 - _m.pi * 0.25)
+cmd("tsr.surface.extend", body=top, edges="4,1,1", distance=1.0, extendType="Tangent")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+near(mp(top)["area"], 10.0 - _m.pi * 0.25)
+lo, hi = tsr.bounding_box(top)
+near(hi[0], 5.0)
+
 # Offset: the top of a box, 5 mm up, as a surface.
 tsr.new_document()
 cmd("tsr.primitive.box", length=4.0, width=3.0, height=2.0)
