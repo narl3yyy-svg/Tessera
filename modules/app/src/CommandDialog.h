@@ -1,6 +1,8 @@
 #pragma once
 #include "tsr/core/Command.h"
 #include "tsr/doc/Session.h"
+#include "tsr/doc/DocCommands.h"
+#include <gp_Lin.hxx>
 
 #include <QDialog>
 
@@ -54,6 +56,11 @@ public:
   // Joint origins: the next empty one is filled by a click (then the last one is replaced).
   bool hasJointOriginInput() const { return !jointIds_.empty(); }
   void pickJointOrigin(const QString& spec);
+  // Boundary Fill: canvas clicks pick cells while "Select cells" is on; a
+  // click toggles the first cell of empty space along the line of sight
+  // (`anyCell`: the first cell, the tools' own material too).
+  bool cellPicking() const;
+  bool toggleCellOnRay(const gp_Lin& ray, bool anyCell);
   QString currentVertices() const { return stringInput(verticesId()); }
   // The vertex input clicks go to: the first one shown (Move/Copy has Points
   // for Point to Point and Pivot for Free Move).
@@ -141,6 +148,8 @@ private:
   std::string pointsId_;
   // Boundary Fill: the cells the tools enclose, ticked to fill.
   QListWidget* cellsList_ = nullptr;
+  QToolButton* cellsSelect_ = nullptr;
+  std::vector<doc::BoundaryCell> cells_;
   std::string cellsId_;
   bool fillingCells_ = false;
   void refreshCells();

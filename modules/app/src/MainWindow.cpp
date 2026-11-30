@@ -430,6 +430,14 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       viewport_->clearSelection();
       return;
     }
+    // Boundary Fill with Select cells on: the click picks a cell, not a tool.
+    if (active_ && active_->cellPicking()) {
+      if (const auto ray = viewport_->rayAt(viewport_->lastPressPos()))
+        if (!active_->toggleCellOnRay(*ray, QGuiApplication::keyboardModifiers() & Qt::ShiftModifier))
+          statusBar()->showMessage(tr("No cell of space there; Shift+click takes the tools' own cells too."), 4000);
+      viewport_->clearSelection();
+      return;
+    }
     if (active_ && active_->hasBodiesInput() &&
         (!active_->hasBodyInput() || (!active_->currentBody().isEmpty() && active_->currentBody() != name))) {
       // Combine: further bodies toggle in the tool list.

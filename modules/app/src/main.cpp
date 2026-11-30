@@ -315,6 +315,29 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("selection set of a component");
   (void)s.setSelectionSets({});
 
+  // Boundary Fill: with Select cells on, a click picks the cell of space under
+  // the cursor (Shift: the first cell, the tool's own material too).
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 4.0}, {"width", 4.0}, {"height", 4.0}}).empty() ||
+      !s.run("tsr.feature.shell", {{"body", std::string("Body1")}, {"thickness", 0.5}}).empty())
+    return fail("hollow box");
+  if (auto* bf = w.startCommand(QString::fromLatin1(tsr::doc::kCmdBoundaryFill))) {
+    bf->setInputForTest(QStringLiteral("tools"), QStringLiteral("Body1"));
+    auto* pick = bf->findChild<QToolButton*>(QStringLiteral("cellsSelect"));
+    if (!pick) return fail("cells select button");
+    pick->setChecked(true);
+    const gp_Lin down(gp_Pnt(2, 2, 10), gp_Dir(0, 0, -1));
+    const bool space = bf->cellPicking() && bf->toggleCellOnRay(down, false) &&
+                       bf->textInput(QStringLiteral("cells")) == QLatin1String("2,2,2");
+    const bool both = bf->toggleCellOnRay(down, true) &&
+                      bf->textInput(QStringLiteral("cells")).split(QLatin1Char(';')).size() == 2;
+    bf->reject();
+    QApplication::processEvents();
+    if (!space || !both) return fail("boundary fill cell picking");
+  } else {
+    return fail("boundary fill dialog");
+  }
+
   // A design saved with one drawing (before named drawings) shows it as Drawing1.
   if (!s.setDrawing(R"({"sheet":1,"dimensions":[]})").empty() || w.drawings().size() != 1 ||
       w.drawings()[0].first != QLatin1String("Drawing1") || !w.drawings()[0].second.contains(QLatin1String("sheet")))

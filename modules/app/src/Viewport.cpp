@@ -917,6 +917,15 @@ bool Viewport::visibleOnScreen(const TopoDS_Shape& s) {
   return true;
 }
 
+std::optional<gp_Lin> Viewport::rayAt(QPointF widgetPos) const {
+  if (view_.IsNull()) return std::nullopt;
+  const Graphic3d_Vec2i px = toPixels(widgetPos);
+  Standard_Real x, y, z, vx, vy, vz;
+  view_->ConvertWithProj(px.x(), px.y(), x, y, z, vx, vy, vz);
+  if (std::abs(vx) + std::abs(vy) + std::abs(vz) < 1e-12) return std::nullopt;
+  return gp_Lin(gp_Pnt(x, y, z), gp_Dir(vx, vy, vz));
+}
+
 void Viewport::polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods) {
   if (!glReady_ || context_.IsNull() || poly.size() < 3) return;
   const AIS_SelectionScheme scheme = (mods & Qt::ShiftModifier)     ? AIS_SelectionScheme_Add

@@ -19,6 +19,7 @@
 
 #include "tsr/core/Expression.h"
 #include "tsr/doc/DocCommands.h"
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include "tsr/kernel/Kernel.h"
 
 #include <algorithm>
@@ -207,7 +208,20 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
               if (cellsList_->item(i)->checkState() == Qt::Checked) refs << cellsList_->item(i)->data(Qt::UserRole).toString();
             onInputChanged(cellsId_, refs.join(QLatin1Char(';')).toStdString());
           });
-          w = cellsList_;
+          // Cells can also be clicked in the canvas while this is on.
+          cellsSelect_ = new QToolButton;
+          cellsSelect_->setObjectName(QStringLiteral("cellsSelect"));
+          cellsSelect_->setCheckable(true);
+          cellsSelect_->setText(tr("Select cells in the canvas"));
+          cellsSelect_->setToolButtonStyle(Qt::ToolButtonTextOnly);
+          cellsSelect_->setToolTip(tr("On: a click toggles the cell of space under the cursor (Shift: the first cell, "
+                                      "the tools' own material too). Off: clicks pick the tools."));
+          auto* box = new QWidget;
+          auto* col = new QVBoxLayout(box);
+          col->setContentsMargins(0, 0, 0, 0);
+          col->addWidget(cellsList_);
+          col->addWidget(cellsSelect_);
+          w = box;
           break;
         }
         if (id == "points") {
@@ -539,6 +553,7 @@ void CommandDialog::refreshCells() {
     const QStringList xyz = r.split(QLatin1Char(','));
     if (xyz.size() == 3) ticked.push_back({xyz[0].toDouble(), xyz[1].toDouble(), xyz[2].toDouble()});
   }
+  cells_ = cells;
   fillingCells_ = true;
   cellsList_->clear();
   QStringList kept;
@@ -560,6 +575,39 @@ void CommandDialog::refreshCells() {
   fillingCells_ = false;
   const std::string now = kept.join(QLatin1Char(';')).toStdString();
   if (now != stringInput(cellsId_).toStdString()) cmd_->setInput(cellsId_, now);
+}
+
+bool CommandDialog::cellPicking() const { return cellsSelect_ && cellsSelect_->isChecked() && !cells_.empty(); }
+
+bool CommandDialog::toggleCellOnRay(const gp_Lin& ray, bool anyCell) {
+  if (!cellsList_ || cells_.empty()) return false;
+  // The tools' own material: a cell whose inside lies in a tool body.
+  std::vector<TopoDS_Shape> tools;
+  for (const QString& t : stringInput("tools").split(QLatin1Char(';'), Qt::SkipEmptyParts))
+    if (const auto b = session_.document().body(t.toStdString())) tools.push_back(b->shape);
+  int best = -1;
+  double bestW = 1e300;
+  for (size_t i = 0; i < cells_.size(); ++i) {
+    IntCurvesFace_ShapeIntersector hit;
+    hit.Load(cells_[i].shape, 1e-7);
+    hit.Perform(ray, -1e100, 1e100);
+    if (!hit.IsDone() || hit.NbPnt() == 0) continue;
+    double w = 1e300;
+    for (int k = 1; k <= hit.NbPnt(); ++k) w = std::min(w, hit.WParameter(k));
+    if (w >= bestW) continue;
+    if (!anyCell) {
+      tsr::kernel::Vec3 ref{};
+      if (std::sscanf(cells_[i].ref.c_str(), "%lf,%lf,%lf", &ref.x, &ref.y, &ref.z) == 3 &&
+          std::any_of(tools.begin(), tools.end(), [&](const TopoDS_Shape& t) { return tsr::kernel::containsPoint(t, ref); }))
+        continue;
+    }
+    bestW = w;
+    best = static_cast<int>(i);
+  }
+  if (best < 0 || best >= cellsList_->count()) return false;
+  QListWidgetItem* item = cellsList_->item(best);
+  item->setCheckState(item->checkState() == Qt::Checked ? Qt::Unchecked : Qt::Checked);   // itemChanged stores it
+  return true;
 }
 
 CommandDialog::~CommandDialog() {

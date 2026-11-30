@@ -25,6 +25,7 @@
 #include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Lin.hxx>
 
 #include <QOpenGLWidget>
 #include <QImage>
@@ -328,6 +329,8 @@ public:
   // The point of a shown body under a widget position (ray cast), if any.
   std::optional<gp_Pnt> pointAt(const QPointF& pos) const;
   QPointF lastPressPos() const { return pressPos_; }
+  // The line of sight through a point of the canvas (widget coordinates).
+  std::optional<gp_Lin> rayAt(QPointF widgetPos) const;
   static QString faceSketchSpec(const TopoDS_Face& face);
 
 signals:

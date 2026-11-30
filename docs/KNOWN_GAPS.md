@@ -121,7 +121,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Boundary Fill
 
-- Cells are ticked in the panel's list only; they are not shown or clickable in the canvas.
+- Cells are ticked in the panel's list or clicked in the canvas (with Select cells on: a click takes the first cell of space along the line of sight, Shift+click the first cell of any kind); the cells are not drawn in the canvas before they are ticked (the preview shows the result).
 - Tools are bodies (solids or surfaces) and at most one plane. Operations: New Body, Join, Cut and Intersect (Join, Cut and Intersect act on the first tool picked); no New Component.
 
 ## Move/Copy
