@@ -24,6 +24,7 @@
 #include <sstream>
 #include <array>
 #include <pybind11/stl.h>
+#include <optional>
 
 namespace py = pybind11;
 
@@ -544,7 +545,8 @@ void bindTsr(py::module_& m) {
      "Include 3D Geometry: a body's edges (all, or by index) in the sketch, as they are in space.");
 
   m.def("sketch_project_to_surface", [](const std::string& data, const std::string& plane, const std::string& body,
-                                        std::array<double, 3> facePoint, const std::vector<int>& entities, double offset, bool closest) {
+                                        std::array<double, 3> facePoint, const std::vector<int>& entities, double offset, bool closest,
+                                        std::optional<std::array<double, 3>> direction) {
     const auto b = activeSession().document().body(body);
     if (!b) throw std::runtime_error("no body named '" + body + "'");
     // The face nearest the given point.
@@ -560,12 +562,19 @@ void bindTsr(py::module_& m) {
     }
     if (face.IsNull()) throw std::runtime_error("the body has no faces");
     sketch::Sketch s = sketch::Sketch::fromJson(data);
-    if (sketch::projectToSurface(s, sketch::planeFrame(plane, offset), face, entities, closest) == 0)
+    std::optional<gp_Dir> dir;
+    if (direction) {
+      const gp_Vec v((*direction)[0], (*direction)[1], (*direction)[2]);
+      if (v.Magnitude() < 1e-12) throw std::runtime_error("Project to Surface: the direction has no length");
+      dir = gp_Dir(v);
+    }
+    if (sketch::projectToSurface(s, sketch::planeFrame(plane, offset), face, entities, closest, dir ? &*dir : nullptr) == 0)
       throw std::runtime_error("Project to Surface: nothing landed on that face");
     return s.toJson();
   }, py::arg("data"), py::arg("plane"), py::arg("body"), py::arg("face_point"), py::arg("entities"),
-     py::arg("offset") = 0.0, py::arg("closest") = false,
-     "Project to Surface: sketch curves projected along the sketch normal onto the body face nearest face_point (cm).");
+     py::arg("offset") = 0.0, py::arg("closest") = false, py::arg("direction") = py::none(),
+     "Project to Surface: sketch curves projected along the sketch normal (or `direction`, x y z) onto the body face "
+     "nearest face_point (cm).");
   m.def("bounding_box", [](const std::string& name) {
     const auto b = activeSession().document().body(name);
     if (!b) throw std::runtime_error("no body named '" + name + "'");

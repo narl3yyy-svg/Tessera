@@ -347,7 +347,7 @@ std::string setSplineHandle(Sketch& s, int spline, int index, double tx, double 
 }
 
 int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, const std::vector<int>& entities,
-                     bool closest) {
+                     bool closest, const gp_Dir* direction) {
   if (faces.IsNull()) return 0;
   std::vector<TopoDS_Edge> made;
   for (int id : entities) {
@@ -386,8 +386,8 @@ int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, 
       continue;
     }
     try {
-      // Straight along the sketch normal (both ways), onto the faces.
-      BRepProj_Projection proj(c, faces, frame.Direction());
+      // Straight along the sketch normal or the direction (both ways), onto the faces.
+      BRepProj_Projection proj(c, faces, direction ? *direction : frame.Direction());
       for (; proj.More(); proj.Next())
         for (TopExp_Explorer x(proj.Current(), TopAbs_EDGE); x.More(); x.Next()) made.push_back(TopoDS::Edge(x.Current()));
     } catch (const Standard_Failure&) {

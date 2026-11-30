@@ -55,4 +55,20 @@ for k in made[0].get("fit") or []:
     x, y, z = p[0], p[1], (p[2] if len(p) > 2 else 0.0)
     assert abs(math.sqrt(x * x + y * y + z * z) - 2) < 1e-3, (x, y, z)
     assert x > 1.5, (x, y, z)   # on the side facing the line
+# Along a direction: the same side line, dropped along X (both ways) onto
+# the sphere's equator; along the sketch normal it misses.
+try:
+    tsr.sketch_project_to_surface(json.dumps(side), "XY", "Body1", (2, 0, 0), [0])
+    raise AssertionError("a line beside the sphere landed along the normal")
+except RuntimeError:
+    pass
+out = json.loads(tsr.sketch_project_to_surface(json.dumps(side), "XY", "Body1", (2, 0, 0), [0], direction=(1, 0, 0)))
+made = [e for e in out["entities"] if e.get("included")]
+assert made, out["entities"]
+P = out["points"]
+for e in made:
+    for k in (e.get("fit") or e.get("p") or []):
+        x, y = P[k][0], P[k][1]
+        z = P[k][2] if len(P[k]) > 2 else 0.0
+        assert abs(math.sqrt(x * x + y * y + z * z) - 2) < 1e-3 and abs(z) < 1e-6, (x, y, z)
 print("project to surface: OK")

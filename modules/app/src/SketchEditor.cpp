@@ -51,6 +51,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <gp.hxx>
 #include <tuple>
 #include <cmath>
 #include <numbers>
@@ -232,7 +233,11 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Perpendicular: emit message(tr("Perpendicular: click two lines.")); break;
     case Tool::Equal: emit message(tr("Equal: click two lines, or two circles/arcs.")); break;
     case Tool::Tangent: emit message(tr("Tangent: click a line and a circle/arc, or two circles/arcs.")); break;
-    case Tool::ProjectSurface: emit message(tr("Project to Surface: click the body faces, then the sketch curves to project onto them; Enter projects.")); break;
+    case Tool::ProjectSurface:
+      projectMode_ = 0;
+      emit message(tr("Project to Surface: click the body faces, then the sketch curves to project onto them; Enter "
+                      "projects (Tab: along X, Y, Z or to the closest point)."));
+      break;
     case Tool::Curvature: emit message(tr("Curvature: click a spline and the curve joined to its end: smooth there, equally bent (G2).")); break;
     case Tool::Fix: emit message(tr("Fix: click a point or curve to lock it in place.")); break;
     case Tool::Midpoint: emit message(tr("Midpoint: click a point, then a line.")); break;
@@ -717,12 +722,22 @@ void SketchEditor::projectSurfacePick(double x, double y, const QPointF& widgetP
   emit message(tr("Face picked. Click more faces, or the sketch curves to project."));
 }
 
+void SketchEditor::cycleProjectDirection() {
+  projectMode_ = (projectMode_ + 1) % 5;
+  static const char* names[] = {"along the sketch normal", "along X", "along Y", "along Z", "to the closest point"};
+  emit message(tr("Project to Surface: %1 (Tab: next direction; Enter projects).").arg(tr(names[projectMode_])));
+}
+
 bool SketchEditor::projectToSurfaceNow(bool closest) {
   if (tool_ != Tool::ProjectSurface || surfaceFaces_.IsNull() || picks_.empty()) return false;
   std::vector<int> ids;
   for (const auto& p : picks_) ids.push_back(p.hit.index);
   checkpoint();
-  const int n = sketch::projectToSurface(sk_, frame_, surfaceFaces_, ids, closest);
+  closest = closest || projectMode_ == 4;
+  std::optional<gp_Dir> dir;
+  if (projectMode_ >= 1 && projectMode_ <= 3)
+    dir = projectMode_ == 1 ? gp::DX() : projectMode_ == 2 ? gp::DY() : gp::DZ();
+  const int n = sketch::projectToSurface(sk_, frame_, surfaceFaces_, ids, closest, dir ? &*dir : nullptr);
   picks_.clear();
   surfaceFaces_.Nullify();
   if (n == 0) {
@@ -3632,6 +3647,10 @@ bool SketchEditor::keyPress(QKeyEvent* e) {
   if (tool_ == Tool::ProjectSurface && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) &&
       projectToSurfaceNow(e->modifiers() & Qt::ShiftModifier))
     return true;
+  if (tool_ == Tool::ProjectSurface && e->key() == Qt::Key_Tab) {
+    cycleProjectDirection();
+    return true;
+  }
   if ((tool_ == Tool::Spline || tool_ == Tool::ControlSpline) && steps_.size() >= 2 &&
       (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) {
     finishSpline(false);

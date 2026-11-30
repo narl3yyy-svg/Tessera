@@ -67,8 +67,9 @@ int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>&
 // Geometry adds them). Returns how many were made.
 // `closest`: each point of a curve goes to the nearest point of the faces
 // instead (the familiar Closest Point option).
+// `direction`: along it instead of the sketch normal (both ways).
 int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, const std::vector<int>& entities,
-                     bool closest = false);
+                     bool closest = false, const gp_Dir* direction = nullptr);
 
 // The sketch as a DXF drawing (AutoCAD R12 text, which every CAD and laser /
 // CNC program reads), in millimetres, in the sketch's own coordinates:
