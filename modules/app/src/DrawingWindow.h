@@ -31,6 +31,8 @@ public:
   struct Source {
     QString name;
     TopoDS_Shape shape;
+    QString component;   // the component it belongs to (empty: none)
+    QString material;    // its physical material (empty: none)
   };
   // `unit`: the design's length unit ("mm", "cm", "in", "m").
   DrawingWindow(std::vector<Source> bodies, const QString& title, const QString& unit, QWidget* parent = nullptr);
@@ -59,6 +61,8 @@ public:
   void restore(const QString& json);
   // A note: text on the sheet at `at` (sheet mm), kept with the drawing.
   void addNote(QPointF at, const QString& text);
+  // Parts list rows drawn (one per component).
+  int partsListRows() const { return partRows_; }
   // Hatch lines drawn in the section view.
   int hatchCount() const;
   // Centre marks drawn (one per whole circle seen square on).
@@ -136,7 +140,9 @@ private:
   QComboBox* scaleBox_ = nullptr;
   QComboBox* angle_ = nullptr;
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
-  QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr;
+  QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
+  int partRows_ = 0;
+  void drawPartsList();
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;
   QComboBox* detailScale_ = nullptr;

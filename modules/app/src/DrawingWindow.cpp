@@ -1,5 +1,7 @@
 #include "DrawingWindow.h"
 
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -269,6 +271,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   tangent_ = check(tr("Tangent edges"), true);
   dims_ = check(tr("Overall dimensions"), true);
   centres_ = check(tr("Centre marks"), true);
+  parts_ = check(tr("Parts list and balloons"), true);
   section_ = new QComboBox;
   section_->setObjectName(QStringLiteral("section"));
   section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
@@ -316,7 +319,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     if (detail_) detail_->factor = f[std::clamp(detailScale_->currentIndex(), 0, 4)];
     rebuild();
   });
-  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_})
+  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
 
@@ -467,6 +470,92 @@ bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge,
   return false;
 }
 
+// Parts list (one row per component: item, name, quantity, material) above
+// the title block, and a numbered balloon on each component in the front
+// view (or the first view shown), with a leader to its middle.
+void DrawingWindow::drawPartsList() {
+  partRows_ = 0;
+  if (!parts_->isChecked()) return;
+  std::vector<QString> comps;
+  for (const auto& b : bodies_)
+    if (!b.component.isEmpty() && std::find(comps.begin(), comps.end(), b.component) == comps.end())
+      comps.push_back(b.component);
+  if (comps.empty()) return;
+  const QSizeF s = sheetSize();
+  const double rowH = 6, w0 = 12, w1 = 90, w2 = 20, w3 = kTitleW - w0 - w1 - w2;
+  const double x0 = s.width() - kBorder - kTitleW;
+  const double bottom = s.height() - kBorder - kTitleH;
+  const double top = bottom - rowH * (comps.size() + 1);
+  QPainterPath grid;
+  grid.addRect(QRectF(x0, top, kTitleW, bottom - top));
+  for (size_t r = 1; r <= comps.size(); ++r) {
+    grid.moveTo(x0, top + rowH * r);
+    grid.lineTo(x0 + kTitleW, top + rowH * r);
+  }
+  for (double x : {x0 + w0, x0 + w0 + w1, x0 + w0 + w1 + w2}) {
+    grid.moveTo(x, top);
+    grid.lineTo(x, bottom);
+  }
+  pathItem(nullptr, scene_, grid, pen(0.35), "FRAME");
+  auto cell = [&](double cx, int row, const QString& t, double h = 2.8) {
+    text(nullptr, scene_, t, QPointF(cx, top + rowH * row + rowH / 2), h);
+  };
+  cell(x0 + w0 / 2, 0, tr("ITEM"), 2.2);
+  cell(x0 + w0 + w1 / 2, 0, tr("PART"), 2.2);
+  cell(x0 + w0 + w1 + w2 / 2, 0, tr("QTY"), 2.2);
+  cell(x0 + w0 + w1 + w2 + w3 / 2, 0, tr("MATERIAL"), 2.2);
+  for (size_t i = 0; i < comps.size(); ++i) {
+    QString material;
+    for (const auto& b : bodies_)
+      if (b.component == comps[i] && !b.material.isEmpty()) material = b.material;
+    cell(x0 + w0 / 2, static_cast<int>(i) + 1, QString::number(i + 1));
+    cell(x0 + w0 + w1 / 2, static_cast<int>(i) + 1, comps[i]);
+    cell(x0 + w0 + w1 + w2 / 2, static_cast<int>(i) + 1, QStringLiteral("1"));
+    cell(x0 + w0 + w1 + w2 + w3 / 2, static_cast<int>(i) + 1, material.isEmpty() ? QStringLiteral("-") : material);
+  }
+  partRows_ = static_cast<int>(comps.size());
+  // Balloons in the front view, or else the first standard view shown.
+  const ViewInfo* view = nullptr;
+  for (const auto& v : views_)
+    if (v.key == QLatin1String("front")) view = &v;
+  for (const auto& v : views_)
+    if (!view && dirOf(v.key) && v.key != QLatin1String("iso")) view = &v;
+  if (!view) return;
+  const Dir* d = dirOf(view->key);
+  const kernel::Vec3 up = cross(d->toward, d->right);
+  // Where each part's leader ends (its middle in the view).
+  std::vector<std::pair<size_t, QPointF>> targets;
+  for (size_t i = 0; i < comps.size(); ++i) {
+    Bnd_Box box;
+    for (const auto& b : bodies_)
+      if (b.component == comps[i]) BRepBndLib::Add(b.shape, box);
+    if (box.IsVoid()) continue;
+    double a0, b0, c0, a1, b1, c1;
+    box.Get(a0, b0, c0, a1, b1, c1);
+    const kernel::Vec3 mid{(a0 + a1) / 2, (b0 + b1) / 2, (c0 + c1) / 2};
+    targets.emplace_back(i, QPointF((dot(mid, d->right) - view->cx) * view->k, -(dot(mid, up) - view->cy) * view->k));
+  }
+  // Balloons stand in a column left of the view (the overall sizes are below
+  // and to the right), in the order of their targets' height so the leaders
+  // do not cross.
+  std::stable_sort(targets.begin(), targets.end(), [](const auto& a, const auto& b) { return a.second.y() < b.second.y(); });
+  for (size_t slot = 0; slot < targets.size(); ++slot) {
+    const auto& [i, at] = targets[slot];
+    const QPointF ball(view->box.left() - 14, view->box.top() + (view->box.height() * (slot + 0.5)) / targets.size());
+    QPainterPath leader, dot;
+    const QPointF dir = (at - ball) / std::max(1e-9, std::hypot(at.x() - ball.x(), at.y() - ball.y()));
+    leader.moveTo(ball + dir * 4);
+    leader.lineTo(at);
+    dot.addEllipse(at, 0.6, 0.6);
+    QPainterPath ring;
+    ring.addEllipse(ball, 4, 4);
+    attach(view->group, pathItem(nullptr, scene_, leader, pen(0.25), "DIM"));
+    attach(view->group, pathItem(nullptr, scene_, dot, pen(0.1), "DIM", true));
+    attach(view->group, pathItem(nullptr, scene_, ring, pen(0.35), "DIM"));
+    attach(view->group, text(nullptr, scene_, QString::number(i + 1), ball, 3.5, 0, "DIMTEXT"));
+  }
+}
+
 void DrawingWindow::addNote(QPointF at, const QString& text) {
   notes_.push_back({at, text});
   rebuild();
@@ -495,7 +584,7 @@ QString DrawingWindow::state() const {
   o[QStringLiteral("scale")] = scaleBox_->currentIndex();
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
-                                                       {"dims", dims_},   {"centres", centres_}};
+                                                       {"dims", dims_},   {"centres", centres_}, {"parts", parts_}};
   for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
   o[QStringLiteral("section")] = section_->currentIndex();
   o[QStringLiteral("sectionAt")] = sectionAt_->value();
@@ -532,7 +621,7 @@ void DrawingWindow::restore(const QString& json) {
   if (o.isEmpty()) return;
   std::vector<std::unique_ptr<QSignalBlocker>> quiet;
   for (QObject* w : std::initializer_list<QObject*>{sheet_, angle_, scaleBox_, front_, top_, right_, iso_, hidden_,
-                                                    tangent_, dims_, centres_, section_, sectionAt_, detailScale_,
+                                                    tangent_, dims_, centres_, parts_, section_, sectionAt_, detailScale_,
                                                     title_, number_, author_})
     quiet.push_back(std::make_unique<QSignalBlocker>(w));
   auto index = [&](QComboBox* c, const char* k) {
@@ -545,7 +634,7 @@ void DrawingWindow::restore(const QString& json) {
   index(detailScale_, "detailScale");
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
-                                                       {"dims", dims_},   {"centres", centres_}};
+                                                       {"dims", dims_},   {"centres", centres_}, {"parts", parts_}};
   for (const auto& [k, c] : checks)
     if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
   if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
@@ -847,7 +936,15 @@ void DrawingWindow::rebuild() {
       rowH[r] = std::max(rowH[r], z.height());
     }
   const double availW = s.width() - 2 * kBorder - 2 * kGap;
-  const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap;
+  // Room above the title block for the parts list (a row per component).
+  int partCount = 0;
+  if (parts_->isChecked()) {
+    std::vector<QString> seen;
+    for (const auto& b : bodies_)
+      if (!b.component.isEmpty() && std::find(seen.begin(), seen.end(), b.component) == seen.end()) seen.push_back(b.component);
+    partCount = static_cast<int>(seen.size());
+  }
+  const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap - (partCount > 0 ? 6.0 * (partCount + 1) : 0.0);
   const int cols = (colW[0] > 0) + (colW[1] > 0) + (colW[2] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
   const double needW = colW[0] + colW[1] + colW[2], needH = rowH[0] + rowH[1];
   // Room for dimensions and labels round each view.
@@ -953,6 +1050,7 @@ void DrawingWindow::rebuild() {
         addLinear(v, local(d.a), local(d.b), local(d.at), d.aligned);
       }
     }
+  drawPartsList();
   // Notes, on the sheet itself (left-aligned at their point).
   for (const auto& n : notes_) {
     auto* t = text(nullptr, scene_, n.text, n.at, 3.5, 0, "TEXT");

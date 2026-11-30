@@ -2361,7 +2361,10 @@ namespace tsr::app {
 DrawingWindow* MainWindow::openDrawing() {
   std::vector<DrawingWindow::Source> bodies;
   for (const auto& b : session_.document().bodies())
-    if (viewport_->isBodyVisible(QString::fromStdString(b.name))) bodies.push_back({QString::fromStdString(b.display), b.shape});
+    if (viewport_->isBodyVisible(QString::fromStdString(b.name))) {
+      const auto comp = session_.document().componentOfBody(b.name);
+      bodies.push_back({QString::fromStdString(b.display), b.shape, comp ? qs(*comp) : QString(), qs(b.material)});
+    }
   const QString name =
       session_.path() ? QFileInfo(QString::fromStdString(session_.path()->string())).completeBaseName() : tr("Untitled");
   auto* w = new DrawingWindow(std::move(bodies), name, QString::fromStdString(session_.document().lengthUnit()), this);

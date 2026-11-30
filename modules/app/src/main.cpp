@@ -1121,6 +1121,7 @@ int main(int argc, char** argv) {
       const bool detail = d->addDetail(QStringLiteral("front"), QPointF(0, 0), QPointF(8, 0), 2);
       const int hatches = d->hatchCount();
       const int centres = d->centreMarkCount();
+      const int parts = d->partsListRows();
       const int dimsBefore = d->dimensionCount();
       // A hand-placed dimension too: across the front view's bottom corners.
       const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30)) &&
@@ -1138,9 +1139,9 @@ int main(int argc, char** argv) {
       tsr::app::DrawingWindow* again = window.openDrawing();
       const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches;
       again->close();
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d\n",
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d\n",
                   views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
-                  detail, centres, kept);
+                  detail, centres, kept, parts);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
       QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept ? 0 : 1);
