@@ -728,6 +728,17 @@ void MainWindow::editCanvas(const QString& name) {
   form->addRow(tr("Rotation"), a);
   form->addRow(tr("Opacity"), o);
   form->addRow(QString(), flip);
+  auto* calibrate = new QPushButton(tr("Calibrate…"));
+  calibrate->setObjectName(QStringLiteral("canvasCalibrate"));
+  calibrate->setToolTip(tr("Click two points on the image whose real distance you know, then type it: the image is "
+                           "scaled to match."));
+  form->addRow(QString(), calibrate);
+  connect(calibrate, &QPushButton::clicked, d, [this, d, name] {
+    d->accept();
+    calibratingCanvas_ = name;
+    calibrationClicks_.clear();
+    statusBar()->showMessage(tr("Calibrate: click the first point on the image."), 0);
+  });
   auto* box = new QDialogButtonBox(QDialogButtonBox::Ok);
   form->addRow(box);
   connect(box, &QDialogButtonBox::accepted, d, &QDialog::accept);
@@ -748,7 +759,69 @@ void MainWindow::editCanvas(const QString& name) {
   d->show();
 }
 
-// ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
+// Canvas calibration: the canvas scaled about the first point so the two
+// points (canvas plane coordinates, cm) end up `realCm` apart.
+QString MainWindow::calibrateCanvas(const QString& name, QPointF a, QPointF b, double realCm) {
+  const auto all = session_.document().canvases();
+  const auto it = std::find_if(all.begin(), all.end(), [&](const doc::Canvas& c) { return qs(c.name) == name; });
+  if (it == all.end()) return tr("There is no canvas %1").arg(name);
+  const double measured = std::hypot(b.x() - a.x(), b.y() - a.y());
+  if (measured < 1e-9) return tr("Calibrate: the two points are the same");
+  if (realCm <= 0) return tr("Calibrate: the distance must be more than zero");
+  const double f = realCm / measured;
+  doc::Canvas c = *it;
+  c.image.clear();   // kept as it is
+  c.width *= f;
+  c.x = a.x() + (c.x - a.x()) * f;
+  c.y = a.y() + (c.y - a.y()) * f;
+  return qs(session_.updateCanvas(name.toStdString(), c));
+}
+
+// A click while calibrating: two points on the canvas's plane, then the distance.
+bool MainWindow::calibrationClick(const QPointF& widgetPos) {
+  const auto all = session_.document().canvases();
+  const auto it = std::find_if(all.begin(), all.end(), [&](const doc::Canvas& c) { return qs(c.name) == calibratingCanvas_; });
+  if (it == all.end()) {
+    calibratingCanvas_.clear();
+    return false;
+  }
+  gp_Pnt p;
+  gp_Ax3 frame;
+  try {
+    frame = session_.document().planeFrame(it->plane);
+  } catch (const std::exception&) {
+    calibratingCanvas_.clear();
+    return false;
+  }
+  if (!viewport_->planePoint(widgetPos, frame, p)) return true;
+  double x = 0, y = 0;
+  sketch::toSketch(frame, p, x, y);
+  calibrationClicks_.push_back(QPointF(x, y));
+  if (calibrationClicks_.size() == 1) {
+    statusBar()->showMessage(tr("Calibrate: now the second point."), 0);
+    return true;
+  }
+  const QString canvas = calibratingCanvas_;
+  const QPointF a = calibrationClicks_[0], b = calibrationClicks_[1];
+  calibratingCanvas_.clear();
+  calibrationClicks_.clear();
+  statusBar()->clearMessage();
+  bool ok = false;
+  const QString text = QInputDialog::getText(this, tr("Calibrate"), tr("The real distance between the points:"),
+                                             QLineEdit::Normal, QStringLiteral("100 mm"), &ok);
+  if (!ok) return true;
+  double real = 0;
+  try {
+    real = session_.document().evaluate(text.toStdString(), Unit::Millimeter);
+  } catch (const std::exception& e) {
+    statusBar()->showMessage(QString::fromUtf8(e.what()), 5000);
+    return true;
+  }
+  if (auto err = calibrateCanvas(canvas, a, b, real); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+  else statusBar()->showMessage(tr("%1 calibrated.").arg(canvas), 3000);
+  return true;
+}
+
 // Contact Sets: tick the components that collide, and turn contact on.
 QDialog* MainWindow::openContactSets() {
   const auto comps = session_.document().components();
@@ -1014,6 +1087,7 @@ QDialog* MainWindow::openMotionStudy() {
   return d;
 }
 
+// ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
 QDialog* MainWindow::openMotionLink() {
   std::vector<std::pair<int, QString>> joints;
   for (const auto& f : session_.document().features())

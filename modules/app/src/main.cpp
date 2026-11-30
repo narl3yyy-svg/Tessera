@@ -367,6 +367,26 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     QApplication::processEvents();
   }
 
+  // Canvas calibration: two points 20 mm apart on the image are really 40 mm apart.
+  s.newDocument();
+  {
+    QImage img(8, 8, QImage::Format_RGB32);
+    img.fill(Qt::blue);
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    tsr::doc::Canvas c;
+    c.plane = "XY";
+    c.width = 10;
+    c.image = png.toBase64().toStdString();
+    if (!s.addCanvas(c).empty()) return fail("calibration canvas");
+    if (!w.calibrateCanvas(QStringLiteral("Canvas1"), QPointF(1, 0), QPointF(3, 0), 4.0).isEmpty())
+      return fail("calibrate");
+    const auto cv = s.document().canvases().front();
+    if (std::abs(cv.width - 20) > 1e-9 || std::abs(cv.x + 1) > 1e-9) return fail("calibration result");
+  }
+
   // Display > Ground Shadow on and off.
   if (auto* gs = w.findChild<QAction*>(QStringLiteral("groundShadow"))) {
     const bool was = gs->isChecked();

@@ -1092,6 +1092,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
   // whichever widget has the focus, so look at every one.
   if (e->type() == QEvent::KeyPress || e->type() == QEvent::KeyRelease) (void)ctrlFilter(e);
   if (watched == qApp) return false;
+  if (!calibratingCanvas_.isEmpty() && viewport_ && watched == viewport_ && e->type() == QEvent::MouseButtonPress) {
+    auto* me = static_cast<QMouseEvent*>(e);
+    if (me->button() == Qt::LeftButton && calibrationClick(me->position())) return true;
+  }
   if (timeline_ && watched == timeline_->viewport() && timelineDrag(e)) return true;
   if (watched == viewport_ && (e->type() == QEvent::Resize || e->type() == QEvent::Show) && navBar_) {
     navBar_->adjustSize();

@@ -5,6 +5,8 @@
 #include <QDialog>
 #include <QMainWindow>
 #include <QMap>
+#include <QPointF>
+#include <QVector>
 #include <QSet>
 #include <QTimer>
 #include <QPointer>
@@ -119,7 +121,10 @@ private:
   void refreshBrowser(const QString& docName);
   // Browser > Named Views: the standard views and the design's own.
   bool componentColors_ = false;   // Inspect > Display Component Colors
-  QMap<QString, bool> isolated_;   // Isolate: every body's visibility before it (empty: not isolated)
+  QMap<QString, bool> isolated_;
+  QString calibratingCanvas_;          // Calibrate: the canvas waiting for clicks
+  QVector<QPointF> calibrationClicks_;
+  bool calibrationClick(const QPointF& widgetPos);   // Isolate: every body's visibility before it (empty: not isolated)
 public:
   void isolateBody(const QString& body);   // empty: Unisolate
 private:
@@ -163,6 +168,9 @@ public:
   // A decal (image) on a flat face; empty on success, else why not.
   QString addDecal(const TopoDS_Face& face, const QByteArray& image);
   void editCanvas(const QString& name);
+  // Canvas calibration (from Edit Canvas): scales the canvas about `a` so `a`
+  // and `b` (its plane's coordinates, cm) are `realCm` apart; empty or why not.
+  QString calibrateCanvas(const QString& name, QPointF a, QPointF b, double realCm);
   // Autosave every few minutes (Preferences); offerRecovery: ask about copies
   // left by a Tessera that did not close.
   void enableAutosave(bool offer);
