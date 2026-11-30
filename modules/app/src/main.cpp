@@ -315,6 +315,23 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("selection set of a component");
   (void)s.setSelectionSets({});
 
+  // A whole-number field takes an expression too: a circular pattern of 2 * 3.
+  s.newDocument();
+  if (!s.run("tsr.primitive.cylinder", {{"diameter", 0.5}, {"height", 1.0}, {"x", 3.0}}).empty()) return fail("peg");
+  if (auto* cp = w.startCommand(QString::fromLatin1(tsr::doc::kCmdCircPattern))) {
+    cp->setInputForTest(QStringLiteral("patternType"), QStringLiteral("Bodies"));
+    cp->setInputForTest(QStringLiteral("quantity"), QStringLiteral("2 * 3"));
+    cp->accept();
+    QApplication::processEvents();
+    const auto f = s.document().features().back();
+    const auto q = f.inputs.find("quantity"), e = f.inputs.find("=quantity");
+    if (f.commandId != tsr::doc::kCmdCircPattern || q == f.inputs.end() || e == f.inputs.end() ||
+        std::get<std::int64_t>(q->second) != 6 || std::get<std::string>(e->second) != "2 * 3")
+      return fail("integer field expression");
+  } else {
+    return fail("circular pattern dialog");
+  }
+
   // Emboss: arrows in the canvas for the Horizontal and Vertical Distance;
   // dragging one sets its distance.
   s.newDocument();

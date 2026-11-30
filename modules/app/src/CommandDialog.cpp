@@ -178,12 +178,42 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         break;
       }
       case InputType::Integer: {
-        auto* sb = new QSpinBox;
-        sb->setRange(in.min ? static_cast<int>(*in.min) : std::numeric_limits<int>::min(),
-                     in.max ? static_cast<int>(*in.max) : std::numeric_limits<int>::max());
-        if (auto p = std::get_if<std::int64_t>(&cur)) sb->setValue(static_cast<int>(*p));
-        connect(sb, &QSpinBox::valueChanged, this,
-                [this, id](int v) { onInputChanged(id, static_cast<std::int64_t>(v)); });
+        // A whole number, or an expression (count / 2 ...), rounded.
+        auto* sb = new ExpressionSpinBox(Unit::None, [this](const QString& t) -> std::optional<double> {
+          try {
+            return std::round(session_.document().evaluate(t.toStdString(), Unit::None));
+          } catch (const std::exception&) {
+            return std::nullopt;
+          }
+        });
+        sb->setDecimals(0);
+        sb->setSingleStep(1);
+        sb->setRange(in.min ? *in.min : -1e9, in.max ? *in.max : 1e9);
+        if (auto p = std::get_if<std::int64_t>(&cur)) sb->setValue(static_cast<double>(*p));
+        if (const std::string e = inputExpression(cmd_->inputs(), id); !e.empty())
+          sb->setExpression(QString::fromStdString(e));
+        ParameterCompleter::attach(sb->edit(), [this] { return parameterNames(); });
+        auto commit = [this, id, sb] {
+          const QString t = sb->typedText();
+          const std::optional<double> typed = sb->evaluate(t);
+          bool plain = false;
+          t.trimmed().toLongLong(&plain);
+          const bool expression = typed && !plain;
+          const Value v = expression ? Value(t.toStdString())
+                                     : Value(static_cast<std::int64_t>(std::llround(typed ? *typed : sb->value())));
+          if (lastSent_[id] == v) return;
+          lastSent_[id] = v;
+          if (expression) {
+            sb->setExpression(t);
+            const QSignalBlocker block(sb);
+            sb->setValue(*typed);
+          } else if (!sb->expression().isEmpty()) {
+            sb->setExpression(QString());
+          }
+          onInputChanged(id, v);
+        };
+        connect(sb, &QDoubleSpinBox::valueChanged, this, commit);
+        connect(sb, &QDoubleSpinBox::editingFinished, this, commit);
         w = sb;
         break;
       }
