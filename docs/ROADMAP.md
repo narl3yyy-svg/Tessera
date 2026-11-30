@@ -19,7 +19,7 @@ Each phase ends with something usable; nothing below is promised by date.
 | P7 | **Import/export**: STEP, IGES, STL, 3MF, OBJ, DXF; 3D-print export | |
 | P8 | **Drawings**: 2D drawings from the model with views, sections, dimensions, PDF/DXF output | **done** (standard and isometric views from any base side, section A-A, detail view, title block, dimensions, notes and symbols, several sheets, PDF / DXF) |
 | P9 | **Inspect and appearance**: measure, section analysis, materials and appearances, physical properties | |
-| P10 | **Scripting parity**: the `adsk.core` / `adsk.fusion` API surface needed to run typical Fusion add-ins | |
+| P10 | **Scripting parity**: the `adsk.core` / `adsk.fusion` API surface needed to run typical Fusion add-ins | **partly done** (parameters, sketches with lines, rectangles, circles, arcs, splines and points, profiles, extrude, revolve, fillet, chamfer, offset planes, bodies, edges and faces, messageBox; run(context) is called) |
 | P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend, ruled, untrim, reverse normal), SHEET METAL tab (flange with rules, contour flange, edge flange, flat pattern with bend lines) | **done** |
 | later | Drawing annotations (notes, GD&T, parts lists, surface finish and weld symbols) ✅, several sheets ✅ | done |
 
