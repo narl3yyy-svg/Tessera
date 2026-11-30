@@ -355,8 +355,18 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");
   auto* fl = w.startCommand(QStringLiteral("tsr.feature.fillet"));
   if (!fl || !fl->hasEdgesInput()) return fail("fillet dialog");
-  fl->setEdges(QStringLiteral("1,0,2"));
+  {
+    // Clicked as the canvas would: the arrow appears on it, along the bisector.
+    const auto picked = tsr::kernel::resolveEdges(w.viewport()->bodyShape(QStringLiteral("Body1")), "1,0,2");
+    if (picked.empty()) return fail("fillet edge");
+    w.clickSubShapeForTest(QStringLiteral("Body1"), picked.front());
+  }
+  if (fl->currentEdges().isEmpty()) fl->setEdges(QStringLiteral("1,0,2"));
   if (!fl->setInputForTest(QStringLiteral("radius"), 5.0)) return fail("fillet radius");
+  if (!w.viewport()->dragArrowDirection()) return fail("fillet arrow shown");
+  if (const auto d = w.viewport()->dragArrowDirection())   // the top-front corner's bisector: back and down
+    if (std::abs(d->X()) > 1e-6 || std::abs(d->Y() - std::sqrt(0.5)) > 1e-6 || std::abs(d->Z() + std::sqrt(0.5)) > 1e-6)
+      return fail("fillet arrow along the corner's bisector");
   fl->accept();
   QApplication::processEvents();
   if (std::abs(volume() - (8 - (0.25 - pi * 0.25 / 4) * 2)) > 1e-6) return fail("fillet volume");

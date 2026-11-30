@@ -306,6 +306,9 @@ public:
   void clearSecondArrow();   // arrow 1 only
   bool dragArrowActive(int which = 0) const { return which >= 0 && which < 2 && arrows_[which].has_value(); }
   double dragArrowValue(int which = 0) const { return dragArrowActive(which) ? arrows_[which]->value : 0.0; }
+  std::optional<gp_Dir> dragArrowDirection(int which = 0) const {
+    return dragArrowActive(which) ? std::optional<gp_Dir>(arrows_[which]->dir) : std::nullopt;
+  }
   QLineEdit* dragArrowBox(int which = 0) const { return which >= 0 && which < 2 ? arrowBoxes_[which] : nullptr; }
   // Tests: as if the arrow were dragged to `value` and released.
   void dragArrowForTest(double value, int which = 0);

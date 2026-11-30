@@ -88,6 +88,8 @@ public:
   // Modify > Change Parameters (non-modal; reuses an open one).
   ParametersDialog* showParameters();
   SketchEditor* sketchEditor() const { return editor_; }
+  // A face / edge clicked in the canvas, as the viewport reports it (tests).
+  void clickSubShapeForTest(const QString& body, const TopoDS_Shape& s) { onEdgeClicked(body, s); }
   SketchPalette* sketchPalette() const;
   // The right-click marking menu (also for tests).
   MarkingMenu* openMarkingMenu(const QPoint& globalPos);

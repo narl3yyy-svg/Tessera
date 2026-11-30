@@ -23,6 +23,11 @@
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
 #include <TopoDS.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopExp.hxx>
 #include <QLineEdit>
 
 #include <algorithm>
@@ -76,6 +81,34 @@ std::optional<ArrowPlacement> edgePlacement(const TopoDS_Shape& edge, const Topo
     in -= u * in.Dot(u);
   }
   if (in.Magnitude() < 1e-9) return std::nullopt;
+  // Better: along the corner's bisector, between the two faces' normals
+  // there (where the fillet's middle is), when the edge is a sharp one.
+  TopTools_IndexedDataMapOfShapeListOfShape owners;
+  TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, owners);
+  if (const int i = owners.FindIndex(edge); i > 0 && owners(i).Extent() == 2) {
+    gp_Vec sum;
+    bool ok = true;
+    for (const TopoDS_Shape& fs : owners(i)) {
+      const TopoDS_Face f = TopoDS::Face(fs);
+      GeomAPI_ProjectPointOnSurf proj(mid, BRep_Tool::Surface(f));
+      if (proj.NbPoints() == 0) {
+        ok = false;
+        break;
+      }
+      double u = 0, v = 0;
+      proj.LowerDistanceParameters(u, v);
+      BRepAdaptor_Surface s(f);
+      BRepLProp_SLProps props(s, u, v, 1, 1e-7);
+      if (!props.IsNormalDefined()) {
+        ok = false;
+        break;
+      }
+      gp_Vec n(props.Normal());
+      if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      sum += n;
+    }
+    if (ok && sum.Magnitude() > 1e-6 && gp_Vec(gp_Dir(-sum)).Dot(in) > 0) return ArrowPlacement{mid, gp_Dir(-sum)};
+  }
   return ArrowPlacement{mid, gp_Dir(in)};
 }
 
