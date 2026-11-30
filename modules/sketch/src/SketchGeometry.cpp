@@ -436,6 +436,12 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
         adv[i] = font.AdvanceX(chars[i], i + 1 < chars.size() ? chars[i + 1] : 0) + t.spacing;
         width += adv[i];
       }
+      // Longer than the path: the letters drawn closer together so they fit on it.
+      if (width > L && width > 1e-12) {
+        const double k = L / width;
+        for (double& a : adv) a *= k;
+        width = L;
+      }
       double at = t.hAlign == "center" ? (L - width) / 2 : t.hAlign == "right" ? L - width : 0;
       TopoDS_Compound out;
       BRep_Builder bb;

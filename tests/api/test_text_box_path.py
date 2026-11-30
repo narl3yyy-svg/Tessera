@@ -50,6 +50,11 @@ assert 9.5 < x1 <= 10.05, (x0, y0, x1, y1)
 (x0, y0, x1, y1), _ = letters([{"p": 1, "path": 0, "text": "HI", "h": 1.0, "flip": True}], line,
                               [{"type": "line", "p": [1, 2]}])
 assert y1 < 0.05 and y0 < -0.6 and x1 > 9.5, (x0, y0, x1, y1)
+# Longer than its path: the letters close up so the text ends at the path's end.
+short = [[0, 0], [0, 0], [3, 0]]
+(x0, y0, x1, y1), n = letters([{"p": 1, "path": 0, "text": "HELLO WORLD", "h": 1.0}], short,
+                              [{"type": "line", "p": [1, 2]}])
+assert 2.5 < x1 < 3.0 + 1.0, (x0, y0, x1, y1)    # the last letter starts on the path (uncompressed: about 9 cm)
 # Round a (construction) circle of radius 3, anticlockwise from its right: the letters
 # stay close to the circle, on its inside (left of the way round).
 circ = [[0, 0], [0, 0]]
