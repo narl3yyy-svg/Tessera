@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QMainWindow>
+#include <QMap>
 #include <QSet>
 #include <QTimer>
 #include <QPointer>
@@ -118,6 +119,10 @@ private:
   void refreshBrowser(const QString& docName);
   // Browser > Named Views: the standard views and the design's own.
   bool componentColors_ = false;   // Inspect > Display Component Colors
+  QMap<QString, bool> isolated_;   // Isolate: every body's visibility before it (empty: not isolated)
+public:
+  void isolateBody(const QString& body);   // empty: Unisolate
+private:
   bool namedViewsOpen_ = false;
   void goToNamedView(const QString& name);
   void newNamedView();

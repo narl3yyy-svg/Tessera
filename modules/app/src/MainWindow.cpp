@@ -1666,6 +1666,16 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
         m.addAction(icon(QStringLiteral("export")), tr("Save As DXF…"), this, [this, sketch] { saveSketchDxf(sketch); });
         break;
       }
+  // Isolate: only this body shown; Unisolate brings the others back as they were.
+  if (const QString body = it->data(0, kBodyRole).toString(); !body.isEmpty()) {
+    if (isolated_.isEmpty()) {
+      QAction* iso = m.addAction(tr("Isolate"), this, [this, body] { isolateBody(body); });
+      iso->setObjectName(QStringLiteral("browserIsolate"));
+    } else {
+      QAction* un = m.addAction(tr("Unisolate"), this, [this] { isolateBody({}); });
+      un->setObjectName(QStringLiteral("browserUnisolate"));
+    }
+  }
   if (it->flags() & Qt::ItemIsUserCheckable) {
     const bool shown = it->checkState(0) == Qt::Checked;
     QAction* a = m.addAction(shown ? tr("Hide\tV") : tr("Show\tV"));
@@ -1673,6 +1683,23 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
   }
   if (m.isEmpty()) return;
   m.exec(browser_->viewport()->mapToGlobal(pos));
+}
+
+// Shows only `body` (the others hidden, their visibility remembered); an
+// empty name puts every body back as it was.
+void MainWindow::isolateBody(const QString& body) {
+  if (body.isEmpty()) {
+    for (auto it = isolated_.begin(); it != isolated_.end(); ++it) viewport_->setBodyVisible(it.key(), it.value());
+    isolated_.clear();
+  } else {
+    if (isolated_.isEmpty())
+      for (const auto& b : session_.document().bodies()) {
+        const QString n = qs(b.name);
+        isolated_[n] = viewport_->isBodyVisible(n);
+      }
+    for (const auto& b : session_.document().bodies()) viewport_->setBodyVisible(qs(b.name), qs(b.name) == body);
+  }
+  refresh();   // the Browser's boxes follow
 }
 
 void MainWindow::goToNamedView(const QString& name) {

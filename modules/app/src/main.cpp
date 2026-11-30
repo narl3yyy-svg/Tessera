@@ -367,6 +367,17 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     QApplication::processEvents();
   }
 
+  // Browser > Isolate: only that body shows; Unisolate puts the others back.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||
+      !s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 3.0}}).empty())
+    return fail("isolate boxes");
+  w.isolateBody(QStringLiteral("Body2"));
+  if (w.viewport()->isBodyVisible(QStringLiteral("Body1")) || !w.viewport()->isBodyVisible(QStringLiteral("Body2")))
+    return fail("isolate");
+  w.isolateBody({});
+  if (!w.viewport()->isBodyVisible(QStringLiteral("Body1"))) return fail("unisolate");
+
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.
   {
     QTemporaryDir tmp;
