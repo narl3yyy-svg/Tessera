@@ -18,6 +18,11 @@
 #include "tsr/sketch/SketchGeometry.h"
 
 #include <cmath>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 #include <stdexcept>
 
 namespace py = pybind11;
@@ -109,6 +114,86 @@ struct ExtrudeFeature {
 struct RevolveFeature {
   std::string name;
 };
+// Topology of a body, by position in its explorer order (as the body is now).
+struct BRepEdge {
+  std::size_t body;
+  int index;
+};
+struct BRepFace {
+  std::size_t body;
+  int index;
+};
+struct BRepEdges {
+  std::size_t body;
+};
+struct BRepFaces {
+  std::size_t body;
+};
+struct ObjectCollection {
+  std::vector<py::object> items;
+};
+struct FilletFeatures {};
+struct ChamferFeatures {};
+struct FilletFeatureInput {
+  std::vector<std::pair<std::vector<BRepEdge>, ValueInput>> sets;
+};
+struct ChamferFeatureInput {
+  std::vector<BRepEdge> edges;
+  ValueInput distance;
+  bool set = false;
+};
+struct FilletFeature {
+  std::string name;
+};
+struct ChamferFeature {
+  std::string name;
+};
+TopoDS_Shape subShape(std::size_t body, TopAbs_ShapeEnum type, int index) {
+  const auto bodies = activeSession().document().bodies();
+  if (body >= bodies.size()) throw std::runtime_error("body no longer exists");
+  TopTools_IndexedMapOfShape map;
+  TopExp::MapShapes(bodies[body].shape, type, map);
+  if (index < 0 || index >= map.Extent()) throw std::runtime_error("that edge or face no longer exists");
+  return map(index + 1);
+}
+int subCount(std::size_t body, TopAbs_ShapeEnum type) {
+  const auto bodies = activeSession().document().bodies();
+  if (body >= bodies.size()) return 0;
+  TopTools_IndexedMapOfShape map;
+  TopExp::MapShapes(bodies[body].shape, type, map);
+  return map.Extent();
+}
+// Edges as Tessera's commands take them: points on them, and their body's name.
+std::pair<std::string, std::string> edgeRefs(const std::vector<BRepEdge>& edges) {
+  if (edges.empty()) throw std::runtime_error("no edges given");
+  const auto bodies = activeSession().document().bodies();
+  std::string refs;
+  for (const auto& e : edges) {
+    if (e.body != edges.front().body) throw std::runtime_error("the edges must all be on one body");
+    const auto m = kernel::edgeMidpoint(subShape(e.body, TopAbs_EDGE, e.index));
+    char t[96];
+    std::snprintf(t, sizeof t, "%.12g,%.12g,%.12g", m.x, m.y, m.z);
+    refs += (refs.empty() ? "" : ";") + std::string(t);
+  }
+  return {bodies[edges.front().body].name, refs};
+}
+// Edges from an ObjectCollection (or a list, or one edge).
+std::vector<BRepEdge> edgesOf(const py::object& o) {
+  std::vector<BRepEdge> out;
+  auto take = [&](const py::handle& h) {
+    if (!py::isinstance<BRepEdge>(h)) throw std::runtime_error("only edges (BRepEdge) can be filleted or chamfered");
+    out.push_back(h.cast<BRepEdge>());
+  };
+  if (py::isinstance<ObjectCollection>(o)) {
+    for (const auto& h : o.cast<const ObjectCollection&>().items) take(h);
+  } else if (py::isinstance<BRepEdge>(o)) {
+    take(o);
+  } else {
+    for (const auto& h : o) take(h);
+  }
+  return out;
+}
+
 struct ConstructionAxis {
   std::string spec;   // "X", "Y", "Z"
 };
@@ -259,7 +344,124 @@ void bindAdsk(py::module_& adsk) {
         return py::iter(out);
       });
 
+  py::class_<ObjectCollection>(core, "ObjectCollection")
+      .def_static("create", [] { return ObjectCollection{}; })
+      .def("add", [](ObjectCollection& c, py::object o) {
+        c.items.push_back(std::move(o));
+        return true;
+      }, py::arg("item"))
+      .def_property_readonly("count", [](const ObjectCollection& c) { return c.items.size(); })
+      .def("item", [](const ObjectCollection& c, std::size_t i) -> py::object {
+        return i < c.items.size() ? c.items[i] : py::none();
+      }, py::arg("index"))
+      .def("__len__", [](const ObjectCollection& c) { return c.items.size(); });
+
+  py::class_<BRepEdge>(fusion, "BRepEdge")
+      .def_property_readonly("pointOnEdge", [](const BRepEdge& e) {
+        const auto m = kernel::edgeMidpoint(subShape(e.body, TopAbs_EDGE, e.index));
+        return Point3D{m.x, m.y, m.z};
+      })
+      .def_property_readonly("length", [](const BRepEdge& e) {
+        GProp_GProps g;
+        BRepGProp::LinearProperties(subShape(e.body, TopAbs_EDGE, e.index), g);
+        return g.Mass();
+      });
+  py::class_<BRepFace>(fusion, "BRepFace")
+      .def_property_readonly("area", [](const BRepFace& f) {
+        return kernel::massProperties(subShape(f.body, TopAbs_FACE, f.index)).area;
+      })
+      .def_property_readonly("edges", [](const BRepFace& f) {
+        // This face's edges, as the body's edges.
+        const auto bodies = activeSession().document().bodies();
+        TopTools_IndexedMapOfShape all;
+        TopExp::MapShapes(bodies.at(f.body).shape, TopAbs_EDGE, all);
+        py::list out;
+        for (TopExp_Explorer x(subShape(f.body, TopAbs_FACE, f.index), TopAbs_EDGE); x.More(); x.Next())
+          if (const int i = all.FindIndex(x.Current()); i > 0) out.append(BRepEdge{f.body, i - 1});
+        return out;
+      });
+  py::class_<BRepEdges>(fusion, "BRepEdges")
+      .def_property_readonly("count", [](const BRepEdges& e) { return subCount(e.body, TopAbs_EDGE); })
+      .def("item", [](const BRepEdges& e, int i) -> py::object {
+        return i >= 0 && i < subCount(e.body, TopAbs_EDGE) ? py::cast(BRepEdge{e.body, i}) : py::none();
+      }, py::arg("index"))
+      .def("__len__", [](const BRepEdges& e) { return subCount(e.body, TopAbs_EDGE); })
+      .def("__iter__", [](const BRepEdges& e) {
+        py::list out;
+        for (int i = 0; i < subCount(e.body, TopAbs_EDGE); ++i) out.append(BRepEdge{e.body, i});
+        return py::iter(out);
+      });
+  py::class_<BRepFaces>(fusion, "BRepFaces")
+      .def_property_readonly("count", [](const BRepFaces& f) { return subCount(f.body, TopAbs_FACE); })
+      .def("item", [](const BRepFaces& f, int i) -> py::object {
+        return i >= 0 && i < subCount(f.body, TopAbs_FACE) ? py::cast(BRepFace{f.body, i}) : py::none();
+      }, py::arg("index"))
+      .def("__len__", [](const BRepFaces& f) { return subCount(f.body, TopAbs_FACE); });
+
+  py::class_<FilletFeatureInput>(fusion, "FilletFeatureInput")
+      .def("addConstantRadiusEdgeSet",
+           [](FilletFeatureInput& in, py::object edges, const ValueInput& radius, bool /*isTangentChain*/) {
+             in.sets.push_back({edgesOf(edges), radius});
+             return true;
+           },
+           py::arg("edges"), py::arg("radius"), py::arg("isTangentChain") = true);
+  py::class_<FilletFeature>(fusion, "FilletFeature")
+      .def_property_readonly("name", [](const FilletFeature& f) { return f.name; });
+  py::class_<FilletFeatures>(fusion, "FilletFeatures")
+      .def("createInput", [](const FilletFeatures&) { return FilletFeatureInput{}; })
+      .def("add",
+           [](const FilletFeatures&, const FilletFeatureInput& in) {
+             if (in.sets.empty()) throw std::runtime_error("add an edge set first (addConstantRadiusEdgeSet)");
+             if (in.sets.size() > 3) throw std::runtime_error("at most three edge sets");
+             tsr::Inputs cmd;
+             for (size_t k = 0; k < in.sets.size(); ++k) {
+               const auto [body, refs] = edgeRefs(in.sets[k].first);
+               const auto& r = in.sets[k].second;
+               const Value radius = r.isReal ? Value(r.real) : Value(r.text);
+               if (k == 0) {
+                 cmd["body"] = body;
+                 cmd["edges"] = refs;
+                 cmd["radius"] = radius;
+               } else {
+                 cmd["edges" + std::to_string(k + 1)] = refs;
+                 cmd["radius" + std::to_string(k + 1)] = radius;
+               }
+             }
+             cmd["sets"] = std::to_string(in.sets.size());
+             raiseIfError(activeSession().run(doc::kCmdFillet, cmd));
+             return FilletFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
+  py::class_<ChamferFeatureInput>(fusion, "ChamferFeatureInput")
+      .def("setToEqualDistance", [](ChamferFeatureInput& in, const ValueInput& d) {
+        in.distance = d;
+        in.set = true;
+        return true;
+      }, py::arg("distance"));
+  py::class_<ChamferFeature>(fusion, "ChamferFeature")
+      .def_property_readonly("name", [](const ChamferFeature& f) { return f.name; });
+  py::class_<ChamferFeatures>(fusion, "ChamferFeatures")
+      .def("createInput",
+           [](const ChamferFeatures&, py::object edges, bool /*isTangentChain*/) {
+             return ChamferFeatureInput{edgesOf(edges), {}, false};
+           },
+           py::arg("edges"), py::arg("isTangentChain") = true)
+      .def("add",
+           [](const ChamferFeatures&, const ChamferFeatureInput& in) {
+             if (!in.set) throw std::runtime_error("set the distance first (setToEqualDistance)");
+             const auto [body, refs] = edgeRefs(in.edges);
+             tsr::Inputs cmd;
+             cmd["body"] = body;
+             cmd["edges"] = refs;
+             cmd["distance"] = in.distance.isReal ? Value(in.distance.real) : Value(in.distance.text);
+             raiseIfError(activeSession().run(doc::kCmdChamfer, cmd));
+             return ChamferFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
+
   py::class_<BRepBody>(fusion, "BRepBody")
+      .def_property_readonly("edges", [](const BRepBody& b) { return BRepEdges{b.index}; })
+      .def_property_readonly("faces", [](const BRepBody& b) { return BRepFaces{b.index}; })
       .def_property_readonly("name", [](const BRepBody& b) { return b.get().display; })
       .def_property_readonly("volume", [](const BRepBody& b) { return kernel::massProperties(b.get().shape).volume; })
       .def_property_readonly("area", [](const BRepBody& b) { return kernel::massProperties(b.get().shape).area; });
@@ -506,7 +708,9 @@ void bindAdsk(py::module_& adsk) {
 
   py::class_<Features>(fusion, "Features")
       .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; })
-      .def_property_readonly("revolveFeatures", [](const Features&) { return RevolveFeatures{}; });
+      .def_property_readonly("revolveFeatures", [](const Features&) { return RevolveFeatures{}; })
+      .def_property_readonly("filletFeatures", [](const Features&) { return FilletFeatures{}; })
+      .def_property_readonly("chamferFeatures", [](const Features&) { return ChamferFeatures{}; });
 
   py::class_<Component>(fusion, "Component")
       .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; })

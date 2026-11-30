@@ -61,4 +61,30 @@ s5 = root.sketches.add(root.xYConstructionPlane)
 s5.sketchCurves.sketchArcs.addByCenterStartSweep(adsk.core.Point3D.create(10, 0, 0), adsk.core.Point3D.create(11, 0, 0), math.pi)
 s5.sketchCurves.sketchLines.addByTwoPoints(adsk.core.Point3D.create(9, 0, 0), adsk.core.Point3D.create(11, 0, 0))
 assert s5.profiles.count == 1
+# Fillets and chamfers through the shim: a 20 mm cube's top edges rounded 2 mm,
+# a bottom edge chamfered 1 mm.
+tsr.new_document()
+root = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).rootComponent
+s6 = root.sketches.add(root.xYConstructionPlane)
+s6.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(0, 0, 0), adsk.core.Point3D.create(2, 2, 0))
+root.features.extrudeFeatures.addSimple(s6.profiles.item(0), adsk.core.ValueInput.createByReal(2.0),
+                                        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+body = root.bRepBodies.item(0)
+assert body.edges.count == 12 and body.faces.count == 6 and abs(body.faces.item(0).area - 4) < 1e-9
+top = adsk.core.ObjectCollection.create()
+for e in body.edges:
+    if abs(e.pointOnEdge.z - 2) < 1e-9:
+        top.add(e)
+assert top.count == 4
+fi = root.features.filletFeatures.createInput()
+fi.addConstantRadiusEdgeSet(top, adsk.core.ValueInput.createByReal(0.2), True)
+root.features.filletFeatures.add(fi)
+v = root.bRepBodies.item(0).volume
+assert 7.9 < v < 8.0, v
+bottom = [e for e in root.bRepBodies.item(0).edges if abs(e.pointOnEdge.z) < 1e-9 and abs(e.pointOnEdge.y) < 1e-9]
+assert len(bottom) == 1 and abs(bottom[0].length - 2) < 1e-9
+ci = root.features.chamferFeatures.createInput(bottom[0], True)
+ci.setToEqualDistance(adsk.core.ValueInput.createByString("1 mm"))
+root.features.chamferFeatures.add(ci)
+assert abs(root.bRepBodies.item(0).volume - (v - 0.5 * 0.1 * 0.1 * 2)) < 1e-6, root.bRepBodies.item(0).volume
 print("adsk sketch and extrude: OK")
