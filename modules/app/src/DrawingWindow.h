@@ -43,6 +43,9 @@ public:
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
   bool addDimension(const QString& view, QPointF a, QPointF b, QPointF at);
+  // An angle dimension: the corner and a point on each arm (sheet mm, view
+  // group coordinates), its arc through `at`.
+  bool addAngleDimension(const QString& view, QPointF corner, QPointF a, QPointF b, QPointF at);
   // Section A-A: 0 none, 1 vertical cut on Front (seen from the right),
   // 2 horizontal cut on Front (seen from above), 3 horizontal cut on Top
   // (seen from the front); `offset` (cm) from the model's middle.
@@ -68,7 +71,7 @@ protected:
   void keyPressEvent(QKeyEvent* e) override;
 
 private:
-  enum class Tool { Select, Dimension, Detail };
+  enum class Tool { Select, Dimension, Detail, Angle };
   struct ViewInfo {
     QString key;                 // "front", "top", "right", "iso"
     QGraphicsItemGroup* group = nullptr;
@@ -99,6 +102,8 @@ private:
     QPointF a, b, at;
     bool aligned = false;
     bool diameter = false;   // a: the circle's centre
+    bool angle = false;      // c: the corner; a, b: a point on each arm
+    QPointF c;
   };
 
   void rebuild();
@@ -110,6 +115,7 @@ private:
   void drawDetailCircle(const ViewInfo& parent);
   void addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, bool aligned);
   void addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF at);
+  void addAngle(ViewInfo& v, QPointF corner, QPointF a, QPointF b, QPointF at);
   QString formatLength(double paperMm, double k = 0) const;
   double unitCm() const;   // one design unit in cm
   const kernel::Projection2D& projection(const QString& key);

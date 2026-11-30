@@ -1051,7 +1051,9 @@ int main(int argc, char** argv) {
       const int centres = d->centreMarkCount();
       const int dimsBefore = d->dimensionCount();
       // A hand-placed dimension too: across the front view's bottom corners.
-      const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30));
+      const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30)) &&
+                         d->addAngleDimension(QStringLiteral("front"), QPointF(0, 0), QPointF(10, 0), QPointF(0, -10),
+                                              QPointF(7, -7));
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
       const bool png = d->grab().save(prefix + QStringLiteral(".png"));

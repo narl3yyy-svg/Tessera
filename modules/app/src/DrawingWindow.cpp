@@ -324,9 +324,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   auto* tools = new QActionGroup(this);
   QAction* sel = bar->addAction(tr("Select"));
   QAction* dim = bar->addAction(tr("Dimension (D)"));
+  QAction* angleTool = bar->addAction(tr("Angle"));
+  angleTool->setToolTip(tr("Angle dimension: click the corner, a point on each arm, then where the arc goes."));
   QAction* det = bar->addAction(tr("Detail View"));
   det->setToolTip(tr("Click the middle of the detail on a view, then how far it reaches."));
-  for (QAction* a : {sel, dim, det}) {
+  for (QAction* a : {sel, dim, angleTool, det}) {
     a->setCheckable(true);
     tools->addAction(a);
   }
@@ -335,6 +337,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   connect(sel, &QAction::triggered, this, [this] { setTool(Tool::Select); });
   connect(dim, &QAction::triggered, this, [this] { setTool(Tool::Dimension); });
   connect(det, &QAction::triggered, this, [this] { setTool(Tool::Detail); });
+  connect(angleTool, &QAction::triggered, this, [this] { setTool(Tool::Angle); });
   bar->addAction(tr("Remove Detail"), this, [this] {
     detail_.reset();
     std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
@@ -419,6 +422,8 @@ void DrawingWindow::setTool(Tool t) {
   view_->setDragMode(t == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
   view_->viewport()->setCursor(t == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
   hint_->setText(t == Tool::Select ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
+                 : t == Tool::Angle
+                     ? tr("Angle: click the corner, then a point on each arm (ends, corners), then where the arc goes.")
                  : t == Tool::Detail
                      ? tr("Click the middle of the detail on a front, top or right view, then how far it reaches.")
                      : tr("Click two points of a view (corners, ends, circle centres), then where the dimension goes; "
@@ -497,7 +502,9 @@ QString DrawingWindow::state() const {
                             {QStringLiteral("b"), QJsonArray{d.b.x(), d.b.y()}},
                             {QStringLiteral("at"), QJsonArray{d.at.x(), d.at.y()}},
                             {QStringLiteral("aligned"), d.aligned},
-                            {QStringLiteral("diameter"), d.diameter}});
+                            {QStringLiteral("diameter"), d.diameter},
+                            {QStringLiteral("angle"), d.angle},
+                            {QStringLiteral("c"), QJsonArray{d.c.x(), d.c.y()}}});
   o[QStringLiteral("dimensions")] = dims;
   return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
@@ -540,9 +547,11 @@ void DrawingWindow::restore(const QString& json) {
   };
   for (const auto& v : o[QLatin1String("dimensions")].toArray()) {
     const QJsonObject d = v.toObject();
-    userDims_.push_back({d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
-                         pt(d[QLatin1String("at")]), d[QLatin1String("aligned")].toBool(),
-                         d[QLatin1String("diameter")].toBool()});
+    UserDim u{d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
+              pt(d[QLatin1String("at")]), d[QLatin1String("aligned")].toBool(), d[QLatin1String("diameter")].toBool()};
+    u.angle = d[QLatin1String("angle")].toBool();
+    u.c = pt(d[QLatin1String("c")]);
+    userDims_.push_back(u);
   }
   quiet.clear();
   projections_.erase(QStringLiteral("section"));
@@ -912,7 +921,9 @@ void DrawingWindow::rebuild() {
       if (v.key != d.view) continue;
       const double k = v.k;
       auto local = [&](QPointF m) { return QPointF((m.x() - v.cx) * k, -(m.y() - v.cy) * k); };
-      if (d.diameter) {
+      if (d.angle) {
+        addAngle(v, local(d.c), local(d.a), local(d.b), local(d.at));
+      } else if (d.diameter) {
         for (const auto& c : v.circles)
           if (std::hypot(c.c.x() - local(d.a).x(), c.c.y() - local(d.a).y()) < 1e-6) addDiameter(v, c, local(d.at));
       } else {
@@ -977,6 +988,69 @@ void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, boo
   attach(v.group, l);
   attach(v.group, h);
   attach(v.group, t);
+}
+
+// An angle between two arms meeting at a corner: an arc through `at` from
+// one arm to the other (the angle the arc spans, under 180 deg on the side
+// `at` lies), with arrowheads and the value in degrees.
+void DrawingWindow::addAngle(ViewInfo& v, QPointF corner, QPointF a, QPointF b, QPointF at) {
+  auto ang = [&](QPointF p) { return std::atan2(-(p.y() - corner.y()), p.x() - corner.x()); };   // y up
+  const double r = std::hypot(at.x() - corner.x(), at.y() - corner.y());
+  if (r < 1e-6) return;
+  double a0 = ang(a), a1 = ang(b), am = ang(at);
+  auto norm = [](double x) {
+    while (x < 0) x += 2 * std::numbers::pi;
+    while (x >= 2 * std::numbers::pi) x -= 2 * std::numbers::pi;
+    return x;
+  };
+  // Sweep from a0 to a1 anticlockwise; if `at` is not on it, the arms swap
+  // to the other side (the arc through `at`).
+  double sweep = norm(a1 - a0);
+  if (norm(am - a0) > sweep) {
+    // `at` lies in the other part: measure the supplement on the side it marks.
+    std::swap(a0, a1);
+    sweep = norm(a1 - a0);
+  }
+  QPainterPath lines, heads;
+  const QRectF box(corner.x() - r, corner.y() - r, 2 * r, 2 * r);
+  lines.arcMoveTo(box, a0 * 180 / std::numbers::pi);
+  lines.arcTo(box, a0 * 180 / std::numbers::pi, sweep * 180 / std::numbers::pi);
+  auto on = [&](double t) { return corner + QPointF(std::cos(t), -std::sin(t)) * r; };
+  auto tangent = [&](double t, double dir) { return QPointF(-std::sin(t), -std::cos(t)) * dir; };
+  arrow(heads, on(a0), tangent(a0, -1));
+  arrow(heads, on(a0 + sweep), tangent(a0 + sweep, 1));
+  // Extension lines along the arms when the arc lies past their ends.
+  for (const auto& [arm, t] : {std::pair{a, a0}, std::pair{b, a1}}) {
+    const double len = std::hypot(arm.x() - corner.x(), arm.y() - corner.y());
+    if (len + 1 < r) {
+      lines.moveTo(corner + (arm - corner) / len * (len + 1.5));
+      lines.lineTo(on(t) + (on(t) - corner) / r * 2.0);
+    }
+  }
+  const double deg = sweep * 180 / std::numbers::pi;
+  QString label = QString::number(deg, 'f', 1);
+  if (label.endsWith(QLatin1String(".0"))) label.chop(2);
+  auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
+  auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
+  auto* t = text(nullptr, scene_, label + QStringLiteral("°"), on(a0 + sweep / 2) + (on(a0 + sweep / 2) - corner) / r * 3.5,
+                 3.5, 0, "DIMTEXT");
+  attach(v.group, l);
+  attach(v.group, h);
+  attach(v.group, t);
+}
+
+bool DrawingWindow::addAngleDimension(const QString& view, QPointF corner, QPointF a, QPointF b, QPointF at) {
+  for (auto& v : views_)
+    if (v.key == view) {
+      auto model = [&](QPointF l) { return QPointF(l.x() / v.k + v.cx, -l.y() / v.k + v.cy); };
+      UserDim d{view, model(a), model(b), model(at), false, false};
+      d.angle = true;
+      d.c = model(corner);
+      userDims_.push_back(d);
+      addAngle(v, corner, a, b, at);
+      return true;
+    }
+  return false;
 }
 
 void DrawingWindow::addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF at) {
@@ -1090,7 +1164,14 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       setTool(Tool::Dimension);
       return true;
     }
-    if (picks_.size() == 2) {
+    if (tool_ == Tool::Angle && picks_.size() == 3) {
+      auto& v = views_[picks_[0].first];
+      const QPointF at = v.group->mapFromScene(sp);
+      addAngleDimension(v.key, picks_[0].second, picks_[1].second, picks_[2].second, at);
+      setTool(Tool::Angle);
+      return true;
+    }
+    if (tool_ == Tool::Dimension && picks_.size() == 2) {
       auto& v = views_[picks_[0].first];
       const QPointF at = v.group->mapFromScene(sp);
       const bool aligned = m->modifiers() & Qt::ShiftModifier;
@@ -1107,11 +1188,17 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
         return true;
       }
       picks_.push_back(*snap);
-      statusBar()->showMessage(picks_.size() == 1 ? tr("Now the second point.") : tr("Click where the dimension goes."),
-                               4000);
+      if (tool_ == Tool::Angle)
+        statusBar()->showMessage(picks_.size() == 1   ? tr("Now a point on the first arm.")
+                                 : picks_.size() == 2 ? tr("Now a point on the second arm.")
+                                                      : tr("Click where the arc goes."),
+                                 4000);
+      else
+        statusBar()->showMessage(picks_.size() == 1 ? tr("Now the second point.") : tr("Click where the dimension goes."),
+                                 4000);
       return true;
     }
-    if (picks_.empty())
+    if (picks_.empty() && tool_ == Tool::Dimension)
       for (int i = 0; i < static_cast<int>(views_.size()); ++i) {
         const QPointF l = views_[i].group->mapFromScene(sp);
         for (int c = 0; c < static_cast<int>(views_[i].circles.size()); ++c) {
