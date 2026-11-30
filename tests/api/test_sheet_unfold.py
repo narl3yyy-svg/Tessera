@@ -92,3 +92,24 @@ for x, empty in ((1.2, True), (2.5, False)):
     assert (took < 1e-5) == empty, (x, took)   # slabs: a sliver at most
     tsr.undo()
 print("refold across a bend: OK")
+
+# The other way: a slot cut across the bend of the folded sheet shows in the
+# flat pattern (and on Unfold), the bend's share unrolled with it.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}],
+    "constraints": []}))
+cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1", height=1.0)
+folded = vol()
+cmd("tsr.primitive.box", length=0.4, width=0.6, height=0.6, x=1.0, y=-0.3, z=-0.3, operation="Cut")
+took = folded - vol()
+assert took > 0.02, took
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+near(vol("Body2"), folded - took, 2e-4)
+tsr.undo()
+cmd("tsr.sheet.unfold", body="Body1")
+near(vol(), folded - took, 2e-4)
+print("flat across a bend: OK")
