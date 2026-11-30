@@ -1,0 +1,71 @@
+# SHEET METAL tab: Flange makes a sheet from a profile (thickness, bend
+# radius, K-factor), Edge Flange bends walls up from its edges (also from a
+# flange's own edges), Flat Pattern lays it flat.
+import json
+import math
+import tsr
+
+cmd = tsr.run_command
+
+
+def near(a, b, tol=1e-4):
+    assert abs(a - b) < tol, (a, b)
+
+
+def vol(n):
+    return tsr.mass_properties(n)["volume"]
+
+
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}],
+    "constraints": []}))
+# 1 mm sheet, 1 mm bends, neutral layer in the middle (K = 0.5).
+cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+assert tsr.mass_properties("Body1")["sheet"]
+near(vol("Body1"), 1.2)
+
+# A 10 mm wall bent down from the front top edge.
+cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1", height=1.0)
+bend = math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) * 4
+near(vol("Body1"), 1.2 + bend + 0.4)
+lo, hi = tsr.bounding_box("Body1")
+near(lo[1], -0.2)
+near(lo[2], -1.1)
+
+# A 5 mm return flange from the wall's bottom edge (outer face): bends under the sheet.
+cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,-0.2,-1.1", height=0.5)
+folded = 1.2 + 2 * bend + 0.4 + 0.2
+near(vol("Body1"), folded)
+
+# Flat: each bend becomes its neutral length (quarter turn of 1.5 mm radius).
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+ba = math.pi / 2 * 0.15
+near(vol("Body2"), 1.2 + 0.4 * (ba + 1.0) + 0.4 * (ba + 0.5))
+near(vol("Body2"), folded)   # K = 0.5: no material is gained or lost
+lo, hi = tsr.bounding_box("Body2")
+near(lo[1], -(2 * ba + 1.5))
+near(lo[2], 0.0)
+near(hi[2], 0.1)
+
+# Beside: clear of the folded body along X.
+f = tsr.features()[-1]
+tsr.edit_feature(f["id"], placement="Beside")
+lo2, hi2 = tsr.bounding_box("Body2")
+near(lo2[0], tsr.bounding_box("Body1")[1][0] + 1.0)
+
+# A taller first flange: everything after follows.
+first = [x for x in tsr.features() if x["command"] == "tsr.sheet.edgeFlange"][0]
+tsr.edit_feature(first["id"], height=2.0)
+assert all(x["error"] == "" for x in tsr.features()), tsr.features()
+near(vol("Body1"), folded + 0.4)
+
+# Edge Flange refuses an ordinary body.
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=20.0)
+try:
+    cmd("tsr.sheet.edgeFlange", body="Body3", edges="20.5,0,1", height=1.0)
+    raise AssertionError("flange on a plain box accepted")
+except RuntimeError as e:
+    assert "sheet metal" in str(e), e
+print("sheet metal: OK")

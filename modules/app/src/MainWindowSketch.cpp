@@ -592,6 +592,8 @@ void MainWindow::updateEdgePicking() {
   if (active_ && active_->commandId() == QLatin1String(doc::kCmdHole) &&
       active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face"))
     types = {TopAbs_FACE};   // a click on the body places a hole
+  if (active_ && active_->commandId() == QLatin1String(doc::kCmdSurfTrim))
+    types = {TopAbs_FACE};   // a click on the surface marks a piece to remove
   viewport_->setSubShapePicking(types);
   if (!types.empty()) viewport_->setPickedShapes(pickedEdges_);
 }
@@ -627,6 +629,20 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
     QStringList pts = active_->textInput(QStringLiteral("points")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
     pts << QStringLiteral("%1,%2,%3").arg(p->X(), 0, 'g', 12).arg(p->Y(), 0, 'g', 12).arg(p->Z(), 0, 'g', 12);
     active_->pickBody(body);
+    active_->setInputForTest(QStringLiteral("points"), pts.join(QLatin1Char(';')));
+    return;
+  }
+  // Surface Trim: the first click picks the surface; every click marks the
+  // piece under it to remove (pieces are told apart once it is cut).
+  if (active_->commandId() == QLatin1String(doc::kCmdSurfTrim) && edge.ShapeType() == TopAbs_FACE) {
+    const auto p = viewport_->pointAt(viewport_->lastPressPos());
+    if (!p) return;
+    QStringList pts = active_->textInput(QStringLiteral("points")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (active_->currentBody() != body) {
+      pts.clear();
+      active_->pickBody(body);
+    }
+    pts << QStringLiteral("%1,%2,%3").arg(p->X(), 0, 'g', 12).arg(p->Y(), 0, 'g', 12).arg(p->Z(), 0, 'g', 12);
     active_->setInputForTest(QStringLiteral("points"), pts.join(QLatin1Char(';')));
     return;
   }

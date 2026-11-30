@@ -40,6 +40,10 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_modify.py)
   add_test(NAME api_io_units
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_io_units.py)
+  add_test(NAME api_surface
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface.py)
+  add_test(NAME api_sheet_metal
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sheet_metal.py)
   add_test(NAME api_hole_pattern
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_hole_pattern.py)
   # Reference parts (tests/oracle): every case that passes today must keep passing.

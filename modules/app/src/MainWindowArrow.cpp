@@ -185,20 +185,33 @@ void MainWindow::updateDragArrow() {
   const QString id = active_->commandId();
   const auto& doc = session_.document();
   if (id == QLatin1String(doc::kCmdMove)) {
-    // Move/Copy: the triad at the body's centre, carried along by the move.
+    // Move/Copy: the triad at the bodies' centre, carried along by the move
+    // (Free Move and Translate; the other move types have no triad).
     viewport_->clearDragArrow();
     arrowInput_.clear();
     arrowInput2_.clear();
-    QString body = active_->currentBody();
-    if (body.isEmpty() && !doc.bodies().empty()) body = QString::fromStdString(doc.bodies().back().name);
-    TopoDS_Shape shape;
-    if (auto it = shapesBeforeCommand_.find(body.toStdString()); it != shapesBeforeCommand_.end()) shape = it->second;
-    else shape = viewport_->bodyShape(body);
-    if (shape.IsNull()) {
+    const QString type = active_->textInput(QStringLiteral("moveType"));
+    if (!type.isEmpty() && type != QLatin1String("Free Move") && type != QLatin1String("Translate")) {
       viewport_->clearTriad();
       return;
     }
-    const auto bb = kernel::boundingBox(shape);
+    QStringList bodies = active_->currentTools().split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (bodies.isEmpty() && !active_->currentBody().isEmpty()) bodies << active_->currentBody();
+    if (bodies.isEmpty() && !doc.bodies().empty()) bodies << QString::fromStdString(doc.bodies().back().name);
+    Bnd_Box box;
+    for (const QString& body : bodies) {
+      TopoDS_Shape shape;
+      if (auto it = shapesBeforeCommand_.find(body.toStdString()); it != shapesBeforeCommand_.end()) shape = it->second;
+      else shape = viewport_->bodyShape(body);
+      if (!shape.IsNull()) BRepBndLib::Add(shape, box);
+    }
+    if (box.IsVoid()) {
+      viewport_->clearTriad();
+      return;
+    }
+    double x0, y0, z0, x1, y1, z1;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    const kernel::BoundingBox bb{{x0, y0, z0}, {x1, y1, z1}};
     std::array<double, 6> v{};
     QStringList texts;
     for (int i = 0; i < 6; ++i) {

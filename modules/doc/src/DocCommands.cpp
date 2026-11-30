@@ -52,6 +52,9 @@
 
 #include <cctype>
 #include <functional>
+#include <nlohmann/json.hpp>
+#include <gp_Trsf.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
 #include <memory>
 
 namespace tsr::doc {
@@ -1347,58 +1350,175 @@ private:
 class MoveCopy final : public Command {
 public:
   MoveCopy() {
-    commonDef(def_, kCmdMove, "Move/Copy", "Moves or copies a body: drag the triad's arrows, rings and squares, or "
-              "type the distances and angles.", "move");
+    commonDef(def_, kCmdMove, "Move/Copy", "Moves or copies bodies: Free Move with the triad, Translate, Rotate about "
+              "an axis, or Point to Point.", "move");
     def_.shortcut = "M";
     auto len = [](const char* id, const char* label) {
       return InputDef{.id = id, .label = label, .tooltip = {}, .type = InputType::Real, .defaultValue = 0.0,
-                      .unit = Unit::Millimeter};
+                      .unit = Unit::Millimeter, .visibleWhen = "moveType=Free Move|Translate"};
     };
     auto ang = [](const char* id, const char* label) {
-      return InputDef{.id = id, .label = label, .tooltip = "About the body's centre.", .type = InputType::Real,
-                      .defaultValue = 0.0, .unit = Unit::Degree};
+      return InputDef{.id = id, .label = label, .tooltip = "About the bodies' centre.", .type = InputType::Real,
+                      .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "moveType=Free Move"};
     };
-    // As the familiar Free Move: X / Y / Z distance, then X / Y / Z angle
-    // (turned about X, then Y, then Z through the body's centre, before the
-    // move). Rotate about / Angle are kept, hidden, for designs made before.
+    // As the familiar panel: the objects, the Move Type, then that type's
+    // values. Free Move turns about X, then Y, then Z through the centre of
+    // the bodies, then moves. "body" and Rotate about / Angle are kept,
+    // never shown, for designs and scripts made before.
+    InputDef body = bodyInput();
+    body.visibleWhen = "body=-";
     InputDef axis = choice("axis", "Rotate about", {"Z", "Y", "X"}, "Axis through the body centre.");
     axis.visibleWhen = "axis=-";
-    InputDef angle = ang("angle", "Angle");
-    angle.visibleWhen = "axis=-";
-    def_.inputs = {bodyInput(),
-                   len("x", "X Distance"), len("y", "Y Distance"), len("z", "Z Distance"),
-                   ang("xAngle", "X Angle"), ang("yAngle", "Y Angle"), ang("zAngle", "Z Angle"),
-                   axis, angle,
-                   {.id = "copy", .label = "Create Copy", .tooltip = "Keep the original and add a moved copy.",
-                    .type = InputType::Bool, .defaultValue = false}};
+    InputDef oldAngle = ang("angle", "Angle");
+    oldAngle.visibleWhen = "angle=-";
+    def_.inputs = {
+        {.id = "bodies", .label = "Objects", .tooltip = "Click the bodies to move. Empty: the most recent body.",
+         .type = InputType::Bodies, .defaultValue = std::string{}, .optional = true},
+        choice("moveType", "Move Type", {"Free Move", "Translate", "Rotate", "Point to Point"},
+               "Free Move: the triad's arrows, rings and squares. Translate: distances only. Rotate: about an axis. "
+               "Point to Point: click a point to move from, then where it goes."),
+        len("x", "X Distance"), len("y", "Y Distance"), len("z", "Z Distance"),
+        ang("xAngle", "X Angle"), ang("yAngle", "Y Angle"), ang("zAngle", "Z Angle"),
+        {.id = "rotAxis", .label = "Axis", .tooltip = "A world axis through the origin, or a construction axis (click it).",
+         .type = InputType::Axis, .defaultValue = std::string("Z"), .visibleWhen = "moveType=Rotate"},
+        {.id = "rotAngle", .label = "Angle", .tooltip = "Turned about the axis (right hand rule).",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "moveType=Rotate"},
+        {.id = "points", .label = "Points", .tooltip = "Click the point that moves, then the point it moves to.",
+         .type = InputType::Vertices, .defaultValue = std::string{}, .optional = true,
+         .visibleWhen = "moveType=Point to Point"},
+        body, axis, oldAngle,
+        {.id = "copy", .label = "Create Copy", .tooltip = "Keep the originals and add moved copies.",
+         .type = InputType::Bool, .defaultValue = false}};
   }
   const CommandDef& def() const override { return def_; }
-  std::string validate(const Inputs& in, CommandContext& ctx) const override { return checkBody(in, docOf(ctx)); }
-  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+
+  static std::vector<std::string> targets(const Inputs& in, const Document& doc) {
+    std::vector<std::string> names = splitNames(in.count("bodies") ? getString(in, "bodies") : std::string());
+    if (names.empty() && in.count("body") && !getString(in, "body").empty()) names.push_back(getString(in, "body"));
+    if (names.empty() && !doc.bodies().empty()) names.push_back(doc.bodies().back().name);
+    return names;
+  }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const auto names = targets(in, doc);
+    if (names.empty()) return "Objects: there is no body yet";
+    for (const auto& n : names)
+      if (!doc.body(n)) return "Objects: '" + n + "' does not exist";
+    const std::string type = in.count("moveType") ? getString(in, "moveType") : "Free Move";
+    if (type == "Point to Point" && splitNames(getString(in, "points")).size() < 2)
+      return "Points: click the point to move from, then the point to move to";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (getString(in, "bodies").empty()) {
+      const auto names = targets(in, doc);
+      std::string joined;
+      for (const auto& n : names) joined += (joined.empty() ? "" : ";") + n;
+      in["bodies"] = joined;
+    }
+  }
+
+  // A picked point: a construction point, or "x,y,z" snapped to the nearest
+  // vertex of any body (where the click was when none is near).
+  static gp_Pnt pointOfPick(const Document& doc, const std::string& item) {
+    if (item.rfind("point:", 0) == 0) {
+      const auto p = doc.point(item.substr(6));
+      if (!p) throw CommandError("Points: no construction point named '" + item.substr(6) + "'");
+      return p->point;
+    }
+    std::vector<double> v;
+    std::stringstream ss(item);
+    std::string tok;
+    while (std::getline(ss, tok, ',')) {
+      try {
+        v.push_back(std::stod(tok));
+      } catch (...) {
+        throw CommandError("Points: bad point '" + item + "'");
+      }
+    }
+    if (v.size() != 3) throw CommandError("Points: bad point '" + item + "'");
+    const gp_Pnt at(v[0], v[1], v[2]);
+    gp_Pnt best = at;
+    double bestD = 0.05;   // 0.5 mm
+    for (const auto& b : doc.bodies()) {
+      for (TopExp_Explorer ex(b.shape, TopAbs_VERTEX); ex.More(); ex.Next()) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(ex.Current()));
+        if (const double d = p.Distance(at); d < bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+    }
+    return best;
+  }
+
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
-    const std::string name = bodyName(in, doc);
-    const TopoDS_Shape s = doc.body(name)->shape;
-    TopoDS_Shape r = s;
-    try {
-      const kernel::Vec3 c = bodyCentre(s);
-      auto real = [&](const char* id) { return in.count(id) ? getReal(in, id) : 0.0; };
-      // Turned about X, then Y, then Z through the centre; then moved.
-      const kernel::Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-      const char* ids[3] = {"xAngle", "yAngle", "zAngle"};
-      for (int k = 0; k < 3; ++k)
-        if (std::abs(real(ids[k])) > 1e-12) r = kernel::moved(r, {}, c, axes[k], real(ids[k]));
-      // Designs made before: one turn about the chosen axis.
-      if (std::abs(real("angle")) > 1e-12) {
-        const std::string a = in.count("axis") ? getString(in, "axis") : "Z";
-        r = kernel::moved(r, {}, c, a == "X" ? axes[0] : a == "Y" ? axes[1] : axes[2], real("angle"));
-      }
-      r = kernel::moved(r, {real("x"), real("y"), real("z")}, c, axes[2], 0);
-    } catch (const kernel::KernelError& e) {
-      throw CommandError(e.what());
+    const auto names = targets(in, doc);
+    if (names.empty()) throw CommandError("Objects: there is no body yet");
+    std::vector<TopoDS_Shape> shapes;
+    Bnd_Box all;
+    for (const auto& n : names) {
+      const auto b = doc.body(n);
+      if (!b) throw CommandError("Objects: '" + n + "' does not exist");
+      shapes.push_back(b->shape);
+      BRepBndLib::Add(b->shape, all);
     }
-    if (getBool(in, "copy")) doc.addBody(doc.nextBodyName(), r);
-    else doc.replaceBody(name, r);
+    kernel::Vec3 c{};
+    if (!all.IsVoid()) {
+      double x0, y0, z0, x1, y1, z1;
+      all.Get(x0, y0, z0, x1, y1, z1);
+      c = {(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2};
+    }
+    auto real = [&](const char* id) { return in.count(id) ? getReal(in, id) : 0.0; };
+    const std::string type = in.count("moveType") ? getString(in, "moveType") : "Free Move";
+    const kernel::Vec3 axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    std::function<TopoDS_Shape(const TopoDS_Shape&)> move;
+    if (type == "Rotate") {
+      gp_Ax1 ax;
+      try {
+        ax = doc.axisFrame(in.count("rotAxis") ? getString(in, "rotAxis") : std::string("Z"));
+      } catch (const DocumentError& e) {
+        throw CommandError(std::string("Axis: ") + e.what());
+      }
+      const kernel::Vec3 pivot{ax.Location().X(), ax.Location().Y(), ax.Location().Z()};
+      const kernel::Vec3 dir{ax.Direction().X(), ax.Direction().Y(), ax.Direction().Z()};
+      const double a = real("rotAngle");
+      move = [pivot, dir, a](const TopoDS_Shape& s) { return kernel::moved(s, {}, pivot, dir, a); };
+    } else if (type == "Point to Point") {
+      const auto picks = splitNames(getString(in, "points"));
+      if (picks.size() < 2) throw CommandError("Points: click the point to move from, then the point to move to");
+      const gp_Pnt from = pointOfPick(doc, picks[0]);
+      const gp_Pnt to = pointOfPick(doc, picks[1]);
+      const kernel::Vec3 d{to.X() - from.X(), to.Y() - from.Y(), to.Z() - from.Z()};
+      move = [d, axes](const TopoDS_Shape& s) { return kernel::moved(s, d, {}, axes[2], 0); };
+    } else {
+      const bool turn = type == "Free Move";
+      const double ax[3] = {turn ? real("xAngle") : 0.0, turn ? real("yAngle") : 0.0, turn ? real("zAngle") : 0.0};
+      const double old = real("angle");
+      const std::string oldAxis = in.count("axis") ? getString(in, "axis") : "Z";
+      const kernel::Vec3 offset{real("x"), real("y"), real("z")};
+      move = [=](const TopoDS_Shape& s) {
+        TopoDS_Shape r = s;
+        for (int k = 0; k < 3; ++k)
+          if (std::abs(ax[k]) > 1e-12) r = kernel::moved(r, {}, c, axes[k], ax[k]);
+        if (std::abs(old) > 1e-12)   // designs made before: one turn about the chosen axis
+          r = kernel::moved(r, {}, c, oldAxis == "X" ? axes[0] : oldAxis == "Y" ? axes[1] : axes[2], old);
+        return kernel::moved(r, offset, c, axes[2], 0);
+      };
+    }
+    const bool copy = getBool(in, "copy");
+    for (size_t i = 0; i < names.size(); ++i) {
+      TopoDS_Shape r;
+      try {
+        r = move(shapes[i]);
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(e.what());
+      }
+      if (copy) doc.addBody(doc.nextBodyName(), r);
+      else doc.replaceBody(names[i], r);
+    }
   }
 
 private:
@@ -4148,6 +4268,821 @@ public:
 private:
   CommandDef def_;
 };
+
+// ---------------------------------------------------------------------------
+// SURFACE tab: commands that make and edit surface bodies (faces and open
+// shells with no inside). Thicken (Create) turns their faces into solids and
+// Stitch closes a watertight set into one.
+
+void surfaceDef(CommandDef& d, const char* id, const char* name, const char* tip, const char* icon, const char* panel) {
+  commonDef(d, id, name, tip, icon, panel);
+  d.tab = "Surface";
+}
+
+InputDef sketchInput(const char* id = "sketch", const char* label = "Sketch",
+                     const char* tip = "Empty: the most recent sketch.") {
+  return InputDef{.id = id, .label = label, .tooltip = tip, .type = InputType::Sketch, .defaultValue = std::string{},
+                  .optional = true};
+}
+InputDef profilesInput() {
+  return InputDef{.id = "profiles", .label = "Profiles",
+                  .tooltip = "Click regions: their outlines are used. None picked: every curve of the sketch.",
+                  .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true};
+}
+
+// The curves a surface feature sweeps: the outlines of the picked profiles,
+// or else every (non-construction) curve of the sketch chained into wires.
+std::vector<TopoDS_Shape> sketchCurves(const Document& doc, const SketchRecord& rec, const std::string& picked) {
+  std::vector<TopoDS_Shape> out;
+  try {
+    if (!picked.empty()) {
+      const SketchProfiles sp = profilesOf(doc, rec);
+      for (const auto& f : pickedFaces(sp, picked, rec.name))
+        for (TopExp_Explorer w(f, TopAbs_WIRE); w.More(); w.Next()) out.push_back(w.Current());
+      return out;
+    }
+    const gp_Ax3 frame = doc.planeFrame(rec.plane, rec.offset);
+    const TopoDS_Shape all = sketch::curves(sketch::Sketch::fromJson(rec.data), frame, false);
+    Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
+    for (TopExp_Explorer e(all, TopAbs_EDGE); e.More(); e.Next()) edges->Append(e.Current());
+    if (edges->IsEmpty()) throw CommandError(rec.name + " has no curves");
+    Handle(TopTools_HSequenceOfShape) wires;
+    ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-6, false, wires);
+    for (int i = 1; i <= wires->Length(); ++i) out.push_back(wires->Value(i));
+  } catch (const sketch::SketchError& e) {
+    throw CommandError(e.what());
+  } catch (const DocumentError& e) {
+    throw CommandError(e.what());
+  }
+  return out;
+}
+
+// A surface result: one new body (several when the pieces do not touch).
+void storeSurface(Document& doc, const TopoDS_Shape& s, const std::string& what) {
+  if (s.IsNull()) throw CommandError(what + ": nothing was made");
+  doc.noteTool(s, "new", "");
+  doc.addBody(doc.nextBodyName(), s);
+}
+
+std::string sketchError(const Document& doc, const Inputs& in, const char* id = "sketch") {
+  const std::string name = getString(in, id);
+  if (!sketchFor(doc, name))
+    return name.empty() ? "Sketch: there is no sketch yet; create one first" : "Sketch: '" + name + "' does not exist";
+  return {};
+}
+
+class SurfaceExtrude final : public Command {
+public:
+  SurfaceExtrude() {
+    surfaceDef(def_, kCmdSurfExtrude, "Extrude", "Sweeps sketch curves straight out into a surface: open curves "
+               "become walls, closed ones open tubes.", "surf-extrude", "Create");
+    def_.inputs = {sketchInput(), profilesInput(),
+                   choice("direction", "Direction", {"One Side", "Two Sides", "Symmetric"},
+                          "Symmetric: the distance both ways. Two Sides: a distance each way."),
+                   {.id = "distance", .label = "Distance", .tooltip = "Along the sketch normal; negative: the other way.",
+                    .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter},
+                   {.id = "distance2", .label = "Distance (side 2)", .tooltip = {}, .type = InputType::Real,
+                    .defaultValue = 1.0, .unit = Unit::Millimeter, .visibleWhen = "direction=Two Sides"}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto e = sketchError(docOf(ctx), in); !e.empty()) return e;
+    if (std::abs(getReal(in, "distance")) < 1e-9) return "Distance: must not be zero";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    if (getString(in, "sketch").empty())
+      if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
+    const auto curves = sketchCurves(doc, *rec, getString(in, "profiles"));
+    const gp_Dir n = doc.planeFrame(rec->plane, rec->offset).Direction();
+    const std::string dir = getString(in, "direction");
+    const double d = getReal(in, "distance");
+    const double fwd = d, back = dir == "Symmetric" ? d : dir == "Two Sides" ? getReal(in, "distance2") : 0.0;
+    try {
+      storeSurface(doc, kernel::surfaceExtrude(curves, {n.X(), n.Y(), n.Z()}, fwd, back), "Extrude");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+class SurfaceRevolve final : public Command {
+public:
+  SurfaceRevolve() {
+    surfaceDef(def_, kCmdSurfRevolve, "Revolve", "Turns sketch curves about an axis into a surface.", "surf-revolve", "Create");
+    def_.inputs = {
+        sketchInput(), profilesInput(),
+        choice("axis", "Axis", {"Sketch Y axis", "Sketch X axis", "Construction line", "X", "Y", "Z", "Construction axis"},
+               "Axis to turn about. Construction line: the sketch's first construction line."),
+        {.id = "constructionAxis", .label = "Construction axis", .tooltip = "A construction axis (Construct panel).",
+         .type = InputType::Axis, .defaultValue = std::string("Z"), .visibleWhen = "axis=Construction axis"},
+        choice("direction", "Direction", {"One Side", "Symmetric"}, "Symmetric turns half the angle each way."),
+        {.id = "angle", .label = "Angle", .tooltip = "360 deg for a full turn.", .type = InputType::Real,
+         .defaultValue = 2 * 3.14159265358979323846, .unit = Unit::Degree}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto e = sketchError(docOf(ctx), in); !e.empty()) return e;
+    if (std::abs(getReal(in, "angle")) < 1e-9) return "Angle: must not be zero";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    if (getString(in, "sketch").empty())
+      if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
+    const auto curves = sketchCurves(doc, *rec, getString(in, "profiles"));
+    const gp_Ax1 ax = revolveAxis(doc, rec->name, getString(in, "axis"),
+                                  in.count("constructionAxis") ? getString(in, "constructionAxis") : std::string());
+    const gp_Pnt o = ax.Location();
+    const gp_Dir d = ax.Direction();
+    try {
+      storeSurface(doc, kernel::surfaceRevolve(curves, {o.X(), o.Y(), o.Z()}, {d.X(), d.Y(), d.Z()},
+                                               getReal(in, "angle"), getString(in, "direction") == "Symmetric"),
+                   "Revolve");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+class SurfaceSweep final : public Command {
+public:
+  SurfaceSweep() {
+    surfaceDef(def_, kCmdSurfSweep, "Sweep", "Moves the curves of one sketch along a path drawn in another.", "surf-sweep",
+               "Create");
+    def_.inputs = {sketchInput("sketch", "Profile sketch", "Sketch with the profile curves. Empty: the second latest."),
+                   profilesInput(),
+                   sketchInput("path", "Path sketch", "Sketch whose curves form the path. Empty: the latest sketch.")};
+  }
+  const CommandDef& def() const override { return def_; }
+  static std::pair<std::string, std::string> names(const Document& doc, const Inputs& in) {
+    std::string profile = getString(in, "sketch"), path = getString(in, "path");
+    const auto all = doc.sketches();
+    if (path.empty() && !all.empty()) path = all.back().name;
+    if (profile.empty())
+      for (auto it = all.rbegin(); it != all.rend(); ++it)
+        if (it->name != path) {
+          profile = it->name;
+          break;
+        }
+    return {profile, path};
+  }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const auto [profile, path] = names(doc, in);
+    if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch (Sweep needs two sketches)";
+    if (!doc.sketch(path)) return "Path sketch: there is no path sketch";
+    if (profile == path) return "Path sketch: must be a different sketch from the profile";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const auto [profile, path] = names(docOf(ctx), in);
+    in["sketch"] = profile;
+    in["path"] = path;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto [profileName, pathName] = names(doc, in);
+    const auto prof = doc.sketch(profileName);
+    const auto path = doc.sketch(pathName);
+    if (!prof || !path) throw CommandError("Sweep: missing sketch");
+    try {
+      const auto curves = sketchCurves(doc, *prof, getString(in, "profiles"));
+      const TopoDS_Shape pc = sketch::curves(sketch::Sketch::fromJson(path->data), doc.planeFrame(path->plane, path->offset));
+      std::vector<TopoDS_Shape> edges;
+      for (TopExp_Explorer it(pc, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
+      storeSurface(doc, kernel::surfaceSweep(curves, edges), "Sweep");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    } catch (const sketch::SketchError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+class SurfaceLoft final : public Command {
+public:
+  SurfaceLoft() {
+    surfaceDef(def_, kCmdSurfLoft, "Loft", "A surface through curves in two or more sketches, in order.", "surf-loft", "Create");
+    def_.inputs = {
+        {.id = "sections", .label = "Profiles (sketches)",
+         .tooltip = "Sketch names in order, separated by ';' (each sketch's curves, chained). Empty: every sketch.",
+         .type = InputType::String, .defaultValue = std::string{}, .optional = true},
+        choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight between the sections."),
+        {.id = "closed", .label = "Closed", .tooltip = "Back round from the last section to the first.",
+         .type = InputType::Bool, .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
+    auto names = splitNames(getString(in, "sections"));
+    if (names.empty())
+      for (const auto& s : doc.sketches()) names.push_back(s.name);
+    return names;
+  }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const auto names = sectionNames(doc, in);
+    if (names.size() < 2) return "Profiles: a loft needs at least two sketches";
+    for (const auto& n : names)
+      if (!doc.sketch(n)) return "Profiles: '" + n + "' is not a sketch";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    std::string joined;
+    for (const auto& n : sectionNames(docOf(ctx), in)) joined += (joined.empty() ? "" : ";") + n;
+    in["sections"] = joined;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    std::vector<TopoDS_Shape> sections;
+    for (const auto& n : sectionNames(doc, in)) {
+      const auto rec = doc.sketch(n);
+      if (!rec) throw CommandError("Profiles: '" + n + "' is not a sketch");
+      const auto curves = sketchCurves(doc, *rec, {});
+      if (curves.size() != 1) throw CommandError("Profiles: " + n + " must hold one chain of curves (it has " +
+                                                 std::to_string(curves.size()) + ")");
+      sections.push_back(curves.front());
+    }
+    try {
+      storeSurface(doc, kernel::surfaceLoft(sections, getString(in, "transition") == "Ruled", getBool(in, "closed")),
+                   "Loft");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Patch: a sketch's closed profiles become flat surfaces, or a loop of body
+// edges is filled (flat when the loop is flat, else a smooth fill).
+class SurfacePatch final : public Command {
+public:
+  SurfacePatch() {
+    surfaceDef(def_, kCmdSurfPatch, "Patch", "Fills a closed boundary with a surface: click the edges round an "
+               "opening, or use a sketch's closed profiles.", "patch", "Create");
+    def_.inputs = {choice("source", "Boundary", {"Edges", "Sketch"}, "Edges of a body round an opening, or a sketch."),
+                   bodyInput(), {.id = "edges", .label = "Edges", .tooltip = "Click the edges round the opening.",
+                                 .type = InputType::Edges, .defaultValue = std::string{}, .optional = true,
+                                 .visibleWhen = "source=Edges"},
+                   sketchInput(), profilesInput()};
+    def_.inputs[1].visibleWhen = "source=Edges";
+    def_.inputs[3].visibleWhen = "source=Sketch";
+    def_.inputs[4].visibleWhen = "source=Sketch";
+    def_.inputs[4].tooltip = "Click the regions to fill. None picked: all of them.";
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (getString(in, "source") == "Sketch") return sketchError(doc, in);
+    if (auto e = checkBody(in, doc); !e.empty()) return e;
+    if (getString(in, "edges").empty()) return "Edges: click the edges round the opening";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (getString(in, "source") == "Sketch") {
+      if (getString(in, "sketch").empty())
+        if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
+      return;
+    }
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body")); b && !getString(in, "edges").empty()) {
+      try {
+        in["edges"] = kernel::completeEdgeReferences(b->shape, getString(in, "edges"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Edges: ") + e.what());
+      }
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    try {
+      if (getString(in, "source") == "Sketch") {
+        const auto rec = sketchFor(doc, getString(in, "sketch"));
+        if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
+        const SketchProfiles sp = profilesOf(doc, *rec);
+        if (sp.profiles.empty()) throw CommandError(rec->name + " has no closed profile");
+        storeSurface(doc, kernel::patch(pickedFaces(sp, getString(in, "profiles"), rec->name)), "Patch");
+        return;
+      }
+      const auto edges = kernel::resolveEdges(doc.body(bodyName(in, doc))->shape, getString(in, "edges"));
+      storeSurface(doc, kernel::patch(edges), "Patch");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    } catch (const sketch::SketchError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Offset: a copy of faces moved along their normals (a new surface body).
+class SurfaceOffset final : public Command {
+public:
+  SurfaceOffset() {
+    surfaceDef(def_, kCmdSurfOffset, "Offset", "Makes a surface at a distance from faces of a body.", "surf-offset",
+               "Create");
+    def_.inputs = {bodyInput(),
+                   {.id = "faces", .label = "Faces", .tooltip = "Click the faces to offset.", .type = InputType::Faces,
+                    .defaultValue = std::string{}},
+                   {.id = "distance", .label = "Distance", .tooltip = "Along the faces' normals; negative: the other way.",
+                    .type = InputType::Real, .defaultValue = 0.1, .unit = Unit::Millimeter}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto err = checkBody(in, docOf(ctx)); !err.empty()) return err;
+    if (getString(in, "faces").empty()) return "Faces: click the faces to offset";
+    if (std::abs(getReal(in, "distance")) < 1e-9) return "Distance: must not be zero";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body"))) {
+      try {
+        in["faces"] = kernel::completeFaceReferences(b->shape, getString(in, "faces"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Faces: ") + e.what());
+      }
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    try {
+      const auto faces = kernel::resolveFaces(doc.body(bodyName(in, doc))->shape, getString(in, "faces"));
+      storeSurface(doc, kernel::offsetSurface(faces, getReal(in, "distance")), "Offset");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Stitch: surface bodies sewn into one along shared edges; closed: a solid.
+class SurfaceStitch final : public Command {
+public:
+  SurfaceStitch() {
+    surfaceDef(def_, kCmdSurfStitch, "Stitch", "Joins surface bodies along their shared edges into one body; a "
+               "closed result becomes a solid.", "stitch", "Modify");
+    def_.inputs = {{.id = "bodies", .label = "Surfaces", .tooltip = "Click the surface bodies to stitch.",
+                    .type = InputType::Bodies, .defaultValue = std::string{}},
+                   {.id = "tolerance", .label = "Tolerance", .tooltip = "Gaps up to this size are closed.",
+                    .type = InputType::Real, .defaultValue = 0.001, .unit = Unit::Millimeter, .min = 0.0,
+                    .minExclusive = true}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const auto names = splitNames(getString(in, "bodies"));
+    if (names.empty()) return "Surfaces: click the surface bodies to stitch";
+    for (const auto& n : names)
+      if (!doc.body(n)) return "Surfaces: '" + n + "' does not exist";
+    return {};
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto names = splitNames(getString(in, "bodies"));
+    std::vector<TopoDS_Shape> shapes;
+    for (const auto& n : names) {
+      const auto b = doc.body(n);
+      if (!b) throw CommandError("Surfaces: '" + n + "' does not exist");
+      shapes.push_back(b->shape);
+    }
+    TopoDS_Shape r;
+    try {
+      r = kernel::stitch(shapes, getReal(in, "tolerance"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    for (size_t i = 1; i < names.size(); ++i) doc.removeBody(names[i]);
+    doc.replaceBody(names.front(), r);
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Unstitch: every face of a body becomes a surface body of its own.
+class SurfaceUnstitch final : public Command {
+public:
+  SurfaceUnstitch() {
+    surfaceDef(def_, kCmdSurfUnstitch, "Unstitch", "Takes a body apart into its faces, each a surface body.", "unstitch",
+               "Modify");
+    def_.inputs = {bodyInput()};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override { return checkBody(in, docOf(ctx)); }
+  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    std::vector<TopoDS_Shape> faces;
+    try {
+      faces = kernel::unstitch(doc.body(name)->shape);
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    doc.replaceBody(name, faces.front());
+    for (size_t i = 1; i < faces.size(); ++i) doc.addBody(doc.nextBodyName(), faces[i]);
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Trim: a surface body cut by a tool (another body or a plane); the pieces
+// clicked are removed.
+class SurfaceTrim final : public Command {
+public:
+  SurfaceTrim() {
+    surfaceDef(def_, kCmdSurfTrim, "Trim", "Cuts a surface with a body or a plane and removes the pieces you click.",
+               "surf-trim", "Modify");
+    def_.inputs = {bodyInput("body", "Surface", false),
+                   choice("toolType", "Trimming Tool", {"Body", "Plane"}, "Another body, or a plane."),
+                   bodyInput("tool", "Tool body", true), planeChoice("The plane that cuts the surface.", "plane"),
+                   {.id = "points", .label = "Remove", .tooltip = "Click the pieces of the surface to remove.",
+                    .type = InputType::String, .defaultValue = std::string{}, .optional = true}};
+    def_.inputs[2].visibleWhen = "toolType=Body";
+    def_.inputs[3].visibleWhen = "toolType=Plane";
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (!doc.body(getString(in, "body"))) return "Surface: click the surface body to trim";
+    if (getString(in, "toolType") == "Body") {
+      if (!doc.body(getString(in, "tool"))) return "Tool body: choose the body that cuts the surface";
+      if (getString(in, "tool") == getString(in, "body")) return "Tool body: must be another body";
+    }
+    if (getString(in, "points").empty()) return "Remove: click the pieces of the surface to remove";
+    return {};
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = getString(in, "body");
+    const auto b = doc.body(name);
+    if (!b) throw CommandError("Surface: '" + name + "' does not exist");
+    std::vector<kernel::Vec3> pts;
+    for (const auto& item : splitNames(getString(in, "points"))) {
+      std::vector<double> v;
+      std::stringstream ss(item);
+      for (std::string tok; std::getline(ss, tok, ',');) {
+        try {
+          v.push_back(std::stod(tok));
+        } catch (...) {
+          throw CommandError("Remove: bad point '" + item + "'");
+        }
+      }
+      if (v.size() != 3) throw CommandError("Remove: bad point '" + item + "'");
+      pts.push_back({v[0], v[1], v[2]});
+    }
+    try {
+      TopoDS_Shape tool;
+      if (getString(in, "toolType") == "Body") {
+        const auto t = doc.body(getString(in, "tool"));
+        if (!t) throw CommandError("Tool body: '" + getString(in, "tool") + "' does not exist");
+        tool = t->shape;
+      } else {
+        const gp_Ax3 f = planeOf(doc, in);
+        const gp_Pnt o = f.Location();
+        const gp_Dir n = f.Direction();
+        tool = kernel::planeTool({o.X(), o.Y(), o.Z()}, {n.X(), n.Y(), n.Z()}, b->shape);
+      }
+      doc.replaceBody(name, kernel::trimSurface(b->shape, tool, pts));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+class SurfaceExtend final : public Command {
+public:
+  SurfaceExtend() {
+    surfaceDef(def_, kCmdSurfExtend, "Extend", "Carries open edges of a surface on along its shape (Natural).",
+               "surf-extend", "Modify");
+    def_.inputs = {bodyInput(),
+                   {.id = "edges", .label = "Edges", .tooltip = "Click the open edges to extend.", .type = InputType::Edges,
+                    .defaultValue = std::string{}},
+                   {.id = "distance", .label = "Distance", .tooltip = {}, .type = InputType::Real,
+                    .defaultValue = 0.5, .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto err = checkBody(in, docOf(ctx)); !err.empty()) return err;
+    if (getString(in, "edges").empty()) return "Edges: click the open edges to extend";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body"))) {
+      try {
+        in["edges"] = kernel::completeEdgeReferences(b->shape, getString(in, "edges"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Edges: ") + e.what());
+      }
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    try {
+      const TopoDS_Shape s = doc.body(name)->shape;
+      doc.replaceBody(name, kernel::extendSurface(s, kernel::resolveEdges(s, getString(in, "edges")),
+                                                  getReal(in, "distance")));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+
+// ---------------------------------------------------------------------------
+// SHEET METAL tab. A sheet body carries its rules (thickness, bend radius,
+// K-factor) and its walls (each with the move that lays it flat) as JSON, and
+// its flat pattern; Edge Flange grows both, Flat Pattern shows the flat one.
+
+void sheetDef(CommandDef& d, const char* id, const char* name, const char* tip, const char* icon, const char* panel) {
+  commonDef(d, id, name, tip, icon, panel);
+  d.tab = "Sheet Metal";
+}
+
+using Json = nlohmann::json;
+
+Json trsfJson(const gp_Trsf& t) {
+  Json m = Json::array();
+  for (int r = 1; r <= 3; ++r)
+    for (int c = 1; c <= 4; ++c) m.push_back(t.Value(r, c));
+  return m;
+}
+gp_Trsf trsfOf(const Json& m) {
+  gp_Trsf t;
+  if (!m.is_array() || m.size() != 12) return t;
+  t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+  return t;
+}
+Json vecJson(const gp_XYZ& v) { return Json::array({v.X(), v.Y(), v.Z()}); }
+gp_XYZ xyzOf(const Json& v) { return v.is_array() && v.size() == 3 ? gp_XYZ(v[0], v[1], v[2]) : gp_XYZ(); }
+gp_XYZ xyzOf(const kernel::Vec3& v) { return gp_XYZ(v.x, v.y, v.z); }
+
+class SheetFlange final : public Command {
+public:
+  SheetFlange() {
+    sheetDef(def_, kCmdSheetFlange, "Flange", "Makes a sheet metal body from sketch profiles: the sheet's thickness, "
+             "bend radius and K-factor are its rules.", "sheet-flange", "Create");
+    def_.inputs = {sketchInput(),
+                   {.id = "profiles", .label = "Profiles", .tooltip = "Click regions of the sketch. None picked: all of them.",
+                    .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true},
+                   {.id = "thickness", .label = "Thickness", .tooltip = "Sheet metal rule: the sheet's thickness.",
+                    .type = InputType::Real, .defaultValue = 0.1, .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true},
+                   {.id = "bendRadius", .label = "Bend Radius", .tooltip = "Sheet metal rule: inside radius of the bends.",
+                    .type = InputType::Real, .defaultValue = 0.1, .unit = Unit::Millimeter, .min = 0.0},
+                   {.id = "kFactor", .label = "K-Factor", .tooltip = "Sheet metal rule: where the neutral layer lies "
+                    "(0 inside .. 1 outside); sets how long bends are when flat.",
+                    .type = InputType::Real, .defaultValue = 0.44, .unit = Unit::None, .min = 0.0, .max = 1.0},
+                   {.id = "flip", .label = "Flip", .tooltip = "Grow the sheet the other way from the sketch.",
+                    .type = InputType::Bool, .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override { return sketchError(docOf(ctx), in); }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    if (getString(in, "sketch").empty())
+      if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
+    SketchProfiles sp;
+    try {
+      sp = profilesOf(doc, *rec);
+    } catch (const sketch::SketchError& e) {
+      throw CommandError(e.what());
+    }
+    if (sp.profiles.empty()) throw CommandError(rec->name + " has no closed profile");
+    const auto faces = pickedFaces(sp, getString(in, "profiles"), rec->name);
+    const gp_Dir n = sp.frame.Direction();
+    const double t = getReal(in, "thickness");
+    TopoDS_Shape plate;
+    try {
+      plate = kernel::sheetBase(faces, {n.X(), n.Y(), n.Z()}, t, getBool(in, "flip"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    const std::string name = doc.nextBodyName();
+    doc.noteTool(plate, "new", "");
+    doc.addBody(name, plate);
+    const auto c = kernel::massProperties(plate).centerOfMass;
+    Json js = {{"t", t}, {"r", getReal(in, "bendRadius")}, {"k", getReal(in, "kFactor")},
+               {"walls", Json::array({{{"n", vecJson(n.XYZ())}, {"c", vecJson(gp_XYZ(c.x, c.y, c.z))},
+                                       {"m", trsfJson(gp_Trsf())}}})}};
+    doc.setBodySheet(name, js.dump(), plate);
+  }
+
+private:
+  CommandDef def_;
+};
+
+Json sheetOf(const Document& doc, const std::string& body) {
+  const auto b = doc.body(body);
+  if (!b || b->sheet.empty()) throw CommandError("Body: '" + body + "' is not a sheet metal body (make it with Flange)");
+  try {
+    return Json::parse(b->sheet);
+  } catch (const std::exception&) {
+    throw CommandError("Body: its sheet metal data is damaged");
+  }
+}
+
+class SheetEdgeFlange final : public Command {
+public:
+  SheetEdgeFlange() {
+    sheetDef(def_, kCmdSheetEdgeFlange, "Edge Flange", "Bends a wall up from straight edges of a sheet: click the "
+             "edges, set the height and angle.", "sheet-edge-flange", "Create");
+    def_.inputs = {bodyInput(),
+                   {.id = "edges", .label = "Edges", .tooltip = "Click straight edges along the sheet's sides.",
+                    .type = InputType::Edges, .defaultValue = std::string{}},
+                   {.id = "height", .label = "Height", .tooltip = "Length of the straight wall after the bend.",
+                    .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter, .min = 0.0},
+                   {.id = "angle", .label = "Bend Angle", .tooltip = "90 deg: square to the sheet.",
+                    .type = InputType::Real, .defaultValue = 3.14159265358979323846 / 2, .unit = Unit::Degree,
+                    .min = 0.0, .max = 3.14159265358979323846, .minExclusive = true},
+                   {.id = "flip", .label = "Flip", .tooltip = "Bend toward the face the edge is on instead of away.",
+                    .type = InputType::Bool, .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
+    if (const auto b = doc.body(name); b && b->sheet.empty())
+      return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    if (getString(in, "edges").empty()) return "Edges: click the edges to flange";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body"))) {
+      try {
+        in["edges"] = kernel::completeEdgeReferences(b->shape, getString(in, "edges"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Edges: ") + e.what());
+      }
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    Json js = sheetOf(doc, name);
+    const double t = js.value("t", 0.1), r = js.value("r", 0.1), k = js.value("k", 0.44);
+    TopoDS_Shape shape = doc.body(name)->shape;
+    TopoDS_Shape flat = doc.body(name)->flat;
+    std::vector<TopoDS_Shape> edges;
+    try {
+      edges = kernel::resolveEdges(shape, getString(in, "edges"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Edges: ") + e.what());
+    }
+    // Each edge is found again (by its middle) on the body as the flanges
+    // before it left it.
+    std::vector<std::pair<kernel::Vec3, gp_Dir>> marks;
+    for (const auto& e : edges) {
+      BRepAdaptor_Curve c(TopoDS::Edge(e));
+      if (c.GetType() != GeomAbs_Line) throw CommandError("Edges: only straight edges can be flanged");
+      marks.push_back({kernel::edgeMidpoint(e), c.Line().Direction()});
+    }
+    const double height = getReal(in, "height"), angle = getReal(in, "angle");
+    for (const auto& [mid, dir] : marks) {
+      TopoDS_Shape edge;
+      for (const auto& cand : kernel::edgesNear(shape, {mid}, 1e-4)) {
+        BRepAdaptor_Curve c(TopoDS::Edge(cand));
+        if (c.GetType() == GeomAbs_Line && c.Line().Direction().IsParallel(dir, 1e-6)) {
+          edge = cand;
+          break;
+        }
+      }
+      if (edge.IsNull()) throw CommandError("Edges: an edge is no longer on the body (two flanges on one edge?)");
+      kernel::EdgeFlange ef;
+      try {
+        ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(e.what());
+      }
+      shape = ef.folded;
+      // The wall the edge is on: facing the same way, the edge within a
+      // sheet's thickness of its middle layer, the nearest.
+      const gp_XYZ pn = xyzOf(ef.parentNormal), pp = xyzOf(ef.parentPoint);
+      int best = -1;
+      double bestD = 1e300;
+      for (size_t i = 0; i < js["walls"].size(); ++i) {
+        const Json& w = js["walls"][i];
+        const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
+        if (std::abs(n.Dot(pn)) < 0.999) continue;
+        if (std::abs((pp - c).Dot(n)) > t * 1.01 + 1e-6) continue;
+        const double d = (pp - c).Modulus();
+        if (d < bestD) {
+          bestD = d;
+          best = static_cast<int>(i);
+        }
+      }
+      const gp_Trsf parent = best >= 0 ? trsfOf(js["walls"][best]["m"]) : gp_Trsf();
+      // Flat: the side strip runs on straight for the bend's length on the
+      // neutral layer, then the wall's height.
+      const double bendLength = std::abs(ef.turn) * (r + k * t);
+      const gp_XYZ sn = xyzOf(ef.sideNormal);
+      gp_Dir flatDir = gp_Dir(sn).Transformed(parent);
+      try {
+        const TopoDS_Shape sideFlat = BRepBuilderAPI_Transform(ef.side, parent, true).Shape();
+        flat = kernel::fuseSheet(flat, kernel::flatStrip(sideFlat, {flatDir.X(), flatDir.Y(), flatDir.Z()},
+                                                         bendLength + height));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(e.what());
+      }
+      // The new wall's move to flat: unbend it, slide it past the bend, then
+      // as its parent wall.
+      gp_Trsf unbend, slide;
+      unbend.SetRotation(gp_Ax1(gp_Pnt(xyzOf(ef.axisPoint)), gp_Dir(xyzOf(ef.axisDir))), -ef.turn);
+      slide.SetTranslation(gp_Vec(gp_Dir(sn)) * bendLength);
+      const gp_Trsf toFlat = parent * slide * unbend;
+      js["walls"].push_back({{"n", vecJson(xyzOf(ef.faceNormal))}, {"c", vecJson(xyzOf(ef.wallCentre))},
+                             {"m", trsfJson(toFlat)}});
+    }
+    doc.replaceBody(name, shape);
+    doc.setBodySheet(name, js.dump(), flat);
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Flat Pattern: the sheet laid flat, as a body of its own (beside the folded
+// one, or in place); sketch on its face and Project it to save a DXF.
+class SheetFlatPattern final : public Command {
+public:
+  SheetFlatPattern() {
+    sheetDef(def_, kCmdSheetFlatPattern, "Flat Pattern", "Lays a sheet metal body flat (bends unrolled by the "
+             "K-factor) as a body of its own.", "sheet-flat", "Create");
+    def_.inputs = {bodyInput(), choice("placement", "Placement", {"Beside", "In Place"},
+                                       "Beside: moved clear of the folded body along X. In Place: where the base is.")};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
+    if (const auto b = doc.body(name); b && (b->sheet.empty() || b->flat.IsNull()))
+      return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const auto b = doc.body(bodyName(in, doc));
+    if (!b || b->flat.IsNull()) throw CommandError("Body: it is not a sheet metal body (make it with Flange)");
+    TopoDS_Shape flat = b->flat;
+    if (getString(in, "placement") == "Beside") {
+      const auto folded = kernel::boundingBox(b->shape);
+      const auto f = kernel::boundingBox(flat);
+      const double dx = folded.max.x - f.min.x + 1.0;   // 10 mm clear
+      flat = kernel::moved(flat, {dx, 0, 0}, {}, {0, 0, 1}, 0);
+    }
+    doc.noteTool(flat, "new", "");
+    doc.addBody(doc.nextBodyName(), flat);
+  }
+
+private:
+  CommandDef def_;
+};
+
 } // namespace
 
 std::vector<BoundaryCell> boundaryFillCells(const Document& doc, const std::string& tools, const std::string& plane) {
@@ -4278,6 +5213,21 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<ReplaceFace>());
   registry.add(std::make_unique<Align>());
   registry.add(std::make_unique<SilhouetteSplit>());
+  // SURFACE tab.
+  registry.add(std::make_unique<SurfaceExtrude>());
+  registry.add(std::make_unique<SurfaceRevolve>());
+  registry.add(std::make_unique<SurfaceSweep>());
+  registry.add(std::make_unique<SurfaceLoft>());
+  registry.add(std::make_unique<SurfacePatch>());
+  registry.add(std::make_unique<SurfaceOffset>());
+  registry.add(std::make_unique<SurfaceStitch>());
+  registry.add(std::make_unique<SurfaceUnstitch>());
+  registry.add(std::make_unique<SurfaceTrim>());
+  registry.add(std::make_unique<SurfaceExtend>());
+  // SHEET METAL tab.
+  registry.add(std::make_unique<SheetFlange>());
+  registry.add(std::make_unique<SheetEdgeFlange>());
+  registry.add(std::make_unique<SheetFlatPattern>());
 }
 
 } // namespace tsr::doc

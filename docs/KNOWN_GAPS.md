@@ -50,7 +50,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 | P4-2 | ~~Split Body and Mirror use origin planes only~~ Closed: they take origin planes, construction planes or a picked flat face | | closed |
 | P4-3 | Section Analysis is an app setting, not saved in the document; it starts from a clicked face or plane with a drag arrow for the depth and an angle field (no rotation ring in the canvas yet) | P4 scope | later |
 | P4-4 | Export writes mm for mesh and STEP/IGES files; F3D, IPT, SKP, SAT, DWG, USD are not available (proprietary or unsupported by the kernel) | Formats | accepted |
-| P4-5 | ASSEMBLE, CONFIGURE, CONSTRUCT and several INSPECT/INSERT entries, and the SURFACE/MESH/SHEET METAL/PLASTIC/MANAGE/UTILITIES tabs, are shown disabled | Not built yet | see ROADMAP.md |
+| P4-5 | Some CONFIGURE and INSPECT/INSERT entries are shown disabled. The SURFACE and SHEET METAL tabs are built (see below); MESH, PLASTIC, MANAGE and UTILITIES are left out (not planned) | Not built yet | see ROADMAP.md |
 | P5-1 | Hole places holes at a sketch's points (not by clicking on a face); the direction is opposite the sketch plane's normal unless flipped | P5 scope | P6 (face point placement) |
 | P5-2 | Patterns copy features (what they added or cut, as one shape: "Identical", not "Adjust") or whole bodies, not faces or components; directions are world or construction axes (not picked edges) | P5 scope | P6 |
 | P5-3 | Trim removes up to the nearest crossings; trimmed pieces do not get coincident constraints to the crossing curves | P5 scope | P6 |
@@ -126,7 +126,20 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Move/Copy
 
-- Free Move only: no Translate / Rotate / Point to Point / Point to Position move types, and the triad is aligned with the world axes (it cannot be re-oriented or snapped to geometry). It moves bodies, not components or faces.
+- Moves bodies (several at once), not components, faces or sketch objects. The triad is aligned with the world axes (it cannot be re-oriented or snapped to geometry). Rotate turns about a world or construction axis; Point to Point snaps each click to the nearest body corner (within 0.5 mm), else uses the clicked spot. No Point to Position.
+
+## Surface
+
+- Surface bodies are faces and open shells; their volume is zero. Extrude / Revolve / Sweep / Loft make new bodies only (no Join with other surfaces, no Participant Bodies); Loft takes each sketch's curves as one chain (no rails); Sweep has no guide rails, twist or scale.
+- Patch fills one closed loop (flat, or a smooth fill touching the edges, C0: no tangency to the faces round it).
+- Trim removes the pieces under the clicks; it does not show the pieces before cutting. Extend is Natural only and extends the whole face's parameter range on that side: a face that was trimmed (holes, curved outlines) comes back untrimmed.
+- No Ruled Surface, Untrim, Reverse Normal, Fill or Boundary Surface yet.
+
+## Sheet Metal
+
+- The rules (thickness, bend radius, K-factor) belong to the body, set by its Flange; there is no rules library and no Convert to Sheet Metal of an ordinary body.
+- Edge Flange: straight edges along the top or bottom of the sheet's side, full edge length (no offsets or partial width), Height is the straight wall after the bend; corners where flanges meet are left open (no corner relief or miter), and flanges that would run into each other are joined where they overlap.
+- The flat pattern grows with Flange and Edge Flange only: holes, cuts and other features added to a sheet body change the folded body but not its flat pattern. No Bend along a sketch line, Unfold / Refold, or bend lines in the flat pattern; to save a DXF, sketch on the flat body's face, Project its edges and save the sketch as DXF.
 
 ## Appearance
 

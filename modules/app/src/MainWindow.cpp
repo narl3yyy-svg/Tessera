@@ -568,101 +568,136 @@ void MainWindow::buildRibbon() {
     std::function<void()> run;
   };
   const std::vector<std::string> panelOrder = {"Create", "Modify", "Assemble", "Configure", "Construct", "Inspect", "Insert", "Select"};
-  std::map<std::string, std::vector<Entry>> panels;
+  // Panels per workspace tab (SOLID, SURFACE ...). A tab other than SOLID has
+  // its own CREATE and MODIFY; the other panels are the same on every tab.
+  std::map<std::string, std::map<std::string, std::vector<Entry>>> tabs;
+  std::map<QString, Entry> byId;
   for (const Command* c : session_.commands().all()) {
     const CommandDef& d = c->def();
     if (d.panel.empty()) continue;   // reached another way (Document Settings, Insert)
     const QString id = qs(d.id);
-    panels[d.panel].push_back({id, qs(d.name), qs(d.tooltip), qs(d.icon), qs(d.shortcut), true,
-                               [this, id] { startCommand(id); }});
+    Entry e{id, qs(d.name), qs(d.tooltip), qs(d.icon), qs(d.shortcut), true, [this, id] { startCommand(id); }};
+    byId[id] = e;
+    tabs[d.tab.empty() ? std::string("Solid") : d.tab][d.panel].push_back(e);
   }
-  for (const auto& u : uiCommands_)
-    panels[u.panel].push_back({qs(u.id), qs(u.name), qs(u.tooltip), qs(u.icon), qs(u.shortcut), u.enabled, u.run});
+  for (const auto& u : uiCommands_) {
+    Entry e{qs(u.id), qs(u.name), qs(u.tooltip), qs(u.icon), qs(u.shortcut), u.enabled, u.run};
+    byId[e.id] = e;
+    tabs["Solid"][u.panel].push_back(e);
+  }
+  {
+    // SURFACE: its own tools first, then the solid tools that work on surfaces too.
+    auto& surf = tabs["Surface"];
+    for (const char* id : {doc::kCmdThicken, doc::kCmdBoundaryFill})
+      if (auto it = byId.find(QString::fromLatin1(id)); it != byId.end()) surf["Create"].push_back(it->second);
+    for (const Entry& e : tabs["Solid"]["Modify"]) {
+      if (e.id == QLatin1String(doc::kCmdPressPull) || e.id == QLatin1String(doc::kCmdShell) ||
+          e.id == QLatin1String(doc::kCmdDraft))
+        continue;
+      surf["Modify"].push_back(e);
+    }
+    for (const auto& [panel, entries] : tabs["Solid"])
+      if (panel != "Create" && panel != "Modify") surf[panel] = entries;
+    // SHEET METAL: its flanges and flat pattern, then holes, the solid MODIFY tools and the shared panels.
+    auto& sheet = tabs["Sheet Metal"];
+    for (const char* id : {doc::kCmdHole, doc::kCmdExtrude})
+      if (auto it = byId.find(QString::fromLatin1(id)); it != byId.end()) sheet["Create"].push_back(it->second);
+    sheet["Modify"] = tabs["Solid"]["Modify"];
+    for (const auto& [panel, entries] : tabs["Solid"])
+      if (panel != "Create" && panel != "Modify") sheet[panel] = entries;
+  }
 
-  auto* page = new QWidget;
-  auto* row = new QHBoxLayout(page);
-  row->setContentsMargins(6, 2, 6, 2);
-  row->setSpacing(2);
-  for (const auto& panel : panelOrder) {
-    const auto it = panels.find(panel);
-    if (it == panels.end()) continue;
-    auto* box = new QWidget;
-    box->setObjectName(qs("Solid." + panel));
-    auto* col = new QVBoxLayout(box);
-    col->setContentsMargins(4, 0, 4, 0);
-    col->setSpacing(0);
-    auto* buttons = new QHBoxLayout;
-    buttons->setSpacing(0);
-    auto* menu = new QMenu(box);
-    const size_t maxButtons = panel == "Create" || panel == "Modify" ? 7 : panel == "Assemble" ? 5 : 3;
-    size_t shown = 0;
-    for (const Entry& e : it->second) {
-      const QString tip = QStringLiteral("<b>%1</b>%2<br>%3")
-                              .arg(e.name, e.shortcut.isEmpty() ? QString() : QStringLiteral(" &nbsp;(%1)").arg(e.shortcut),
-                                   e.tooltip);
-      if (e.enabled && shown < maxButtons) {
+  auto buildPage = [&](const std::string& tab, const std::map<std::string, std::vector<Entry>>& panels) -> QWidget* {
+    auto* page = new QWidget;
+    auto* row = new QHBoxLayout(page);
+    row->setContentsMargins(6, 2, 6, 2);
+    row->setSpacing(2);
+    for (const auto& panel : panelOrder) {
+      const auto it = panels.find(panel);
+      if (it == panels.end()) continue;
+      auto* box = new QWidget;
+      box->setObjectName(qs(tab + "." + panel));
+      auto* col = new QVBoxLayout(box);
+      col->setContentsMargins(4, 0, 4, 0);
+      col->setSpacing(0);
+      auto* buttons = new QHBoxLayout;
+      buttons->setSpacing(0);
+      auto* menu = new QMenu(box);
+      const size_t maxButtons = panel == "Create" || panel == "Modify" ? 7 : panel == "Assemble" ? 5 : 3;
+      size_t shown = 0;
+      for (const Entry& e : it->second) {
+        const QString tip = QStringLiteral("<b>%1</b>%2<br>%3")
+                                .arg(e.name, e.shortcut.isEmpty() ? QString() : QStringLiteral(" &nbsp;(%1)").arg(e.shortcut),
+                                     e.tooltip);
+        if (e.enabled && shown < maxButtons) {
+          auto* btn = new QToolButton;
+          btn->setObjectName(e.id);
+          btn->setText(e.name);
+          setIcon(btn, e.icon);
+          btn->setIconSize(QSize(30, 30));
+          btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+          btn->setAutoRaise(true);
+          btn->setToolTip(tip);
+          btn->setAccessibleName(e.name);
+          auto run = e.run;
+          connect(btn, &QToolButton::clicked, this, [run] { run(); });
+          buttons->addWidget(btn);
+          ++shown;
+        }
+        // The text after a tab is shown as the shortcut column.
+        QAction* a = menu->addAction(e.shortcut.isEmpty() ? e.name : e.name + QLatin1Char('\t') + e.shortcut);
+        a->setObjectName(e.id);
+        a->setToolTip(tip);
+        setIcon(a, e.icon);
+        a->setEnabled(e.enabled);
+        if (e.enabled) {
+          auto run = e.run;
+          connect(a, &QAction::triggered, this, [run] { run(); });
+        } else {
+          a->setText(a->text() + tr("  (planned)"));
+        }
+      }
+      if (shown == 0) {
+        // Planned-only panel: one greyed button keeps the layout recognisable.
         auto* btn = new QToolButton;
-        btn->setObjectName(e.id);
-        btn->setText(e.name);
-        setIcon(btn, e.icon);
+        setIcon(btn, it->second.front().icon);
         btn->setIconSize(QSize(30, 30));
-        btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
         btn->setAutoRaise(true);
-        btn->setToolTip(tip);
-        btn->setAccessibleName(e.name);
-        auto run = e.run;
-        connect(btn, &QToolButton::clicked, this, [run] { run(); });
+        btn->setEnabled(false);
+        btn->setToolTip(tr("Planned: see docs/ROADMAP.md."));
         buttons->addWidget(btn);
-        ++shown;
       }
-      // The text after a tab is shown as the shortcut column.
-      QAction* a = menu->addAction(e.shortcut.isEmpty() ? e.name : e.name + QLatin1Char('\t') + e.shortcut);
-      a->setObjectName(e.id);
-      a->setToolTip(tip);
-      setIcon(a, e.icon);
-      a->setEnabled(e.enabled);
-      if (e.enabled) {
-        auto run = e.run;
-        connect(a, &QAction::triggered, this, [run] { run(); });
-      } else {
-        a->setText(a->text() + tr("  (planned)"));
-      }
+      col->addLayout(buttons);
+      auto* title = new QToolButton;
+      title->setText(qs(panel).toUpper() + QStringLiteral(" \u25BE"));
+      title->setPopupMode(QToolButton::InstantPopup);
+      title->setObjectName(qs(tab == "Solid" ? "panel." + panel : tab + ".panel." + panel));
+      title->setMenu(menu);
+      title->setAutoRaise(true);
+      title->setToolButtonStyle(Qt::ToolButtonTextOnly);
+      QFont f = title->font();
+      f.setPointSizeF(f.pointSizeF() * 0.85);
+      title->setFont(f);
+      col->addWidget(title, 0, Qt::AlignHCenter);
+      row->addWidget(box);
+      auto* sep = new QFrame;
+      sep->setFrameShape(QFrame::VLine);
+      sep->setFrameShadow(QFrame::Sunken);
+      row->addWidget(sep);
     }
-    if (shown == 0) {
-      // Planned-only panel: one greyed button keeps the layout recognisable.
-      auto* btn = new QToolButton;
-      setIcon(btn, it->second.front().icon);
-      btn->setIconSize(QSize(30, 30));
-      btn->setAutoRaise(true);
-      btn->setEnabled(false);
-      btn->setToolTip(tr("Planned: see docs/ROADMAP.md."));
-      buttons->addWidget(btn);
-    }
-    col->addLayout(buttons);
-    auto* title = new QToolButton;
-    title->setText(qs(panel).toUpper() + QStringLiteral(" \u25BE"));
-    title->setPopupMode(QToolButton::InstantPopup);
-    title->setObjectName(qs("panel." + panel));
-    title->setMenu(menu);
-    title->setAutoRaise(true);
-    title->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    QFont f = title->font();
-    f.setPointSizeF(f.pointSizeF() * 0.85);
-    title->setFont(f);
-    col->addWidget(title, 0, Qt::AlignHCenter);
-    row->addWidget(box);
-    auto* sep = new QFrame;
-    sep->setFrameShape(QFrame::VLine);
-    sep->setFrameShadow(QFrame::Sunken);
-    row->addWidget(sep);
+    row->addStretch();
+    return page;
+  };
+  ribbon_->addTab(ribbonPage(buildPage("Solid", tabs["Solid"])), QStringLiteral("SOLID"));
+  {
+    QWidget* surface = buildPage("Surface", tabs["Surface"]);
+    surface->setObjectName(QStringLiteral("surfaceTab"));
+    ribbon_->addTab(ribbonPage(surface), QStringLiteral("SURFACE"));
   }
-  row->addStretch();
-  ribbon_->addTab(ribbonPage(page), QStringLiteral("SOLID"));
-  // Workspace tabs that are planned, disabled like the planned panels.
-  for (const char* t : {"SURFACE", "MESH", "SHEET METAL", "PLASTIC", "MANAGE", "UTILITIES"}) {
-    const int i = ribbon_->addTab(new QWidget, QString::fromLatin1(t));
-    ribbon_->setTabEnabled(i, false);
-    ribbon_->setTabToolTip(i, tr("Planned: see docs/ROADMAP.md."));
+  {
+    QWidget* sheet = buildPage("Sheet Metal", tabs["Sheet Metal"]);
+    sheet->setObjectName(QStringLiteral("sheetMetalTab"));
+    ribbon_->addTab(ribbonPage(sheet), QStringLiteral("SHEET METAL"));
   }
 
   auto* bar = new QToolBar(tr("Ribbon"));
@@ -1120,6 +1155,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   active_ = dlg;
   connect(dlg, &CommandDialog::inputsChanged, this, [this, dlg] {
     updateProfilePicking();
+    updateEdgePicking();   // fields shown with an option (Move/Copy: Point to Point) pick sub-shapes
     syncPickedShapes();   // Clear, typed or edited picks: the highlight follows
     updateDragArrow();
     viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput());

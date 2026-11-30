@@ -120,6 +120,10 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
   form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   form->setHorizontalSpacing(14);
   for (const InputDef& in : def.inputs) {
+    // "x=-": never shown; kept only so designs and scripts made before still work.
+    if (in.visibleWhen.size() > 2 && in.visibleWhen.ends_with("=-") &&
+        in.visibleWhen.substr(0, in.visibleWhen.size() - 2) == in.id)
+      continue;
     const QString label = QString::fromStdString(in.label);
     const QString tip = QString::fromStdString(in.tooltip);
     const Value& cur = cmd_->inputs().at(in.id);
@@ -693,6 +697,11 @@ void CommandDialog::pickPlane(const QString& spec, const QString& label) {
   if (planeSelect_ && planeSelect_->isChecked()) planeSelect_->setChecked(false);
 }
 bool CommandDialog::hasEdgesInput() const { return !edgesId_.empty(); }
+bool CommandDialog::hasVerticesInput() const {
+  if (verticesId_.empty()) return false;
+  const InputDef* d = cmd_->def().input(verticesId_);
+  return !d || isInputVisible(*d, cmd_->inputs());
+}
 bool CommandDialog::hasFacesInput() const { return !facesId_.empty(); }
 bool CommandDialog::hasBodiesInput() const { return !bodiesId_.empty(); }
 

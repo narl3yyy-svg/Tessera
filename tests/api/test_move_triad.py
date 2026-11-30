@@ -38,4 +38,27 @@ tsr.new_document()
 cmd("tsr.primitive.box", length=1.0, width=2.0, height=1.0)            # centre (0.5, 1, 0.5)
 cmd("tsr.feature.move", axis="X", angle=math.pi / 2)
 near(box(), [0, 0.5, -0.5, 1, 1.5, 1.5])
+
+# Several bodies move together, about their common centre.
+tsr.new_document()
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0)                       # Body1 at 0..1
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=3.0)                # Body2 at 3..4
+cmd("tsr.feature.move", bodies="Body1;Body2", moveType="Translate", z=2.0, zAngle=1.0)   # angles ignored
+near(box("Body1"), [0, 0, 2, 1, 1, 3])
+near(box("Body2"), [3, 0, 2, 4, 1, 3])
+m = tsr.features()[-1]
+tsr.edit_feature(m["id"], moveType="Free Move", z=0.0, zAngle=math.pi)      # half a turn about x = 2
+near(box("Body1"), [3, 0, 0, 4, 1, 1])
+near(box("Body2"), [0, 0, 0, 1, 1, 1])
+
+# Rotate about a world axis through the origin.
+tsr.edit_feature(m["id"], moveType="Rotate", zAngle=0.0, rotAxis="Z", rotAngle=math.pi / 2)
+near(box("Body1"), [-1, 0, 0, 0, 1, 1])
+near(box("Body2"), [-1, 3, 0, 0, 4, 1])
+
+# Point to Point: a corner of Body1 onto a corner of Body2 (picks snap to vertices).
+tsr.edit_feature(m["id"], bodies="Body1", moveType="Point to Point", points="1.01,1,1;3,0,0.02")
+near(box("Body1"), [2, -1, -1, 3, 0, 0])
+near(box("Body2"), [3, 0, 0, 4, 1, 1])
+assert tsr.features()[-1]["error"] == ""
 print("move triad: OK")

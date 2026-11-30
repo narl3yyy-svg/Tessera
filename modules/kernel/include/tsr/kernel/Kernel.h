@@ -315,4 +315,58 @@ struct SurfacePoint {
 };
 std::optional<SurfacePoint> pointOnBody(const TopoDS_Shape& body, Vec3 p);
 
+// ---------------------------------------------------------------------------
+// Surfaces (SURFACE tab). Results are faces or open shells: surface bodies.
+
+// No solid in it, but faces: a surface body.
+bool isSurfaceBody(const TopoDS_Shape& s);
+// Curves (edges, wires, or profile faces: their outer wire) swept straight
+// along `dir`, from -back to +forward.
+TopoDS_Shape surfaceExtrude(const std::vector<TopoDS_Shape>& curves, Vec3 dir, double forward, double back);
+TopoDS_Shape surfaceRevolve(const std::vector<TopoDS_Shape>& curves, Vec3 origin, Vec3 dir, double angle, bool symmetric);
+// Sections: wires, edges, profile faces (outer wire) or a vertex at either end.
+TopoDS_Shape surfaceLoft(const std::vector<TopoDS_Shape>& sections, bool ruled, bool closed);
+TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges);
+// A face filling one closed loop of edges (flat when the loop is flat).
+TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary);
+// Faces offset along their normals (a copy; the originals stay).
+TopoDS_Shape offsetSurface(const std::vector<TopoDS_Shape>& faces, double distance);
+// Sews surface bodies along shared edges; a watertight result becomes a solid
+// (*solid set true).
+TopoDS_Shape stitch(const std::vector<TopoDS_Shape>& bodies, double tolerance, bool* solid = nullptr);
+// Every face of a body on its own.
+std::vector<TopoDS_Shape> unstitch(const TopoDS_Shape& body);
+// The surface split by `tool` (a body or a face); the pieces under the points
+// in `removeAt` are removed.
+TopoDS_Shape trimSurface(const TopoDS_Shape& surface, const TopoDS_Shape& tool, const std::vector<Vec3>& removeAt);
+// A flat face big enough to cut through `around`, for plane tools.
+TopoDS_Shape planeTool(Vec3 origin, Vec3 normal, const TopoDS_Shape& around);
+// Open edges of a surface body carried on along their face's surface
+// (Natural extension) by `distance`.
+TopoDS_Shape extendSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance);
+
+// ---------------------------------------------------------------------------
+// Sheet metal (SHEET METAL tab).
+
+// Profiles grown `thickness` along `normal` (the other way when flipped).
+TopoDS_Shape sheetBase(const std::vector<TopoDS_Shape>& faces, Vec3 normal, double thickness, bool flip);
+// An edge flange on a straight edge along the side of a sheet: a bend of
+// inner `radius` turning `angle` (0 < angle < 180 deg) away from the face the
+// edge is on (toward it when flipped), then a straight wall `height` long.
+struct EdgeFlange {
+  TopoDS_Shape folded;     // the body with the flange
+  TopoDS_Shape side;       // the side face the flange grows from (before bending)
+  Vec3 sideNormal;         // its outward normal
+  Vec3 axisPoint, axisDir; // the bend axis
+  double turn = 0;         // signed angle about axisDir
+  Vec3 faceNormal;         // the new wall's face normal (parent face normal, turned)
+  Vec3 wallCentre;         // the middle of the new wall
+  Vec3 parentNormal, parentPoint;   // the face the edge was on
+};
+EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double thickness, double radius,
+                      double angle, double height, bool flip);
+// The flat strip a flange becomes: the side face swept `length` along `dir`.
+TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
+TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);
+
 } // namespace tsr::kernel

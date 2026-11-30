@@ -92,6 +92,10 @@ struct Body {
   std::string material;  // Physical Material: a name from physicalMaterials(), empty for none
   // Appearance on single faces: (face reference, "#rrggbb"), over the body's own.
   std::vector<std::pair<std::string, std::string>> faceColors;
+  // Sheet metal (SHEET METAL tab): the rules and walls as JSON, empty for an
+  // ordinary body, and the body laid flat (Flat Pattern).
+  std::string sheet;
+  TopoDS_Shape flat;
 };
 
 // Physical materials: name and density (g/cm^3).
@@ -220,6 +224,8 @@ public:
   void replaceBody(const std::string& name, const TopoDS_Shape& shape);
   void removeBody(const std::string& name);
   std::string nextBodyName() const;   // "Body<n>", n above every existing number
+  // Sheet metal state of a body (Body::sheet, Body::flat); empty json clears it.
+  void setBodySheet(const std::string& name, const std::string& json, const TopoDS_Shape& flat);
 
   std::vector<SketchRecord> sketches() const;
   std::optional<SketchRecord> sketch(const std::string& name) const;
@@ -367,7 +373,13 @@ private:
   // that says whether it can be reused (in memory only).
   struct ReplayStep {
     std::string key;
-    std::vector<std::pair<std::string, TopoDS_Shape>> bodies;
+    struct StepBody {
+      std::string name;
+      TopoDS_Shape shape;
+      std::string sheet;
+      TopoDS_Shape flat;
+    };
+    std::vector<StepBody> bodies;
     std::vector<SketchRecord> sketches;
     std::vector<ConstructionPlane> planes;
     std::vector<ConstructionAxis> axes;

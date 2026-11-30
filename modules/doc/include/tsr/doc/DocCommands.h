@@ -72,6 +72,21 @@ inline constexpr const char* kCmdRectPattern = "tsr.feature.rectangularPattern";
 inline constexpr const char* kCmdCircPattern = "tsr.feature.circularPattern";
 inline constexpr const char* kCmdPathPattern = "tsr.feature.pathPattern";
 inline constexpr const char* kCmdCylinder = "tsr.primitive.cylinder";
+// SURFACE tab.
+inline constexpr const char* kCmdSurfExtrude = "tsr.surface.extrude";
+inline constexpr const char* kCmdSurfRevolve = "tsr.surface.revolve";
+inline constexpr const char* kCmdSurfSweep = "tsr.surface.sweep";
+inline constexpr const char* kCmdSurfLoft = "tsr.surface.loft";
+inline constexpr const char* kCmdSurfPatch = "tsr.surface.patch";
+inline constexpr const char* kCmdSurfOffset = "tsr.surface.offset";
+inline constexpr const char* kCmdSurfStitch = "tsr.surface.stitch";
+inline constexpr const char* kCmdSurfUnstitch = "tsr.surface.unstitch";
+inline constexpr const char* kCmdSurfTrim = "tsr.surface.trim";
+inline constexpr const char* kCmdSurfExtend = "tsr.surface.extend";
+// SHEET METAL tab.
+inline constexpr const char* kCmdSheetFlange = "tsr.sheet.flange";
+inline constexpr const char* kCmdSheetEdgeFlange = "tsr.sheet.edgeFlange";
+inline constexpr const char* kCmdSheetFlatPattern = "tsr.sheet.flatPattern";
 inline constexpr const char* kCmdSphere = "tsr.primitive.sphere";
 
 // The world axis Revolve turns about, from its inputs (sketch, axis choice,

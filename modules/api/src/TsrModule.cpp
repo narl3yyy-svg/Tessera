@@ -504,7 +504,11 @@ void bindTsr(py::module_& m) {
       d["density"] = mat->density;
       d["mass"] = mp.volume * mat->density;   // grams (cm^3 x g/cm^3)
     }
-    d["faces"] = kernel::topologyCounts(b->shape).faces;
+    const auto topo = kernel::topologyCounts(b->shape);
+    d["faces"] = topo.faces;
+    d["solids"] = topo.solids;
+    d["surface"] = kernel::isSurfaceBody(b->shape);   // a surface body (SURFACE tab)
+    d["sheet"] = !b->sheet.empty();                   // a sheet metal body (SHEET METAL tab)
     d["patches"] = kernel::smoothPatchCount(b->shape);
     return d;
   }, py::arg("body"), "A body's volume (cm3), area (cm2), centre of mass (cm), face count, and smooth patches (faces on one "

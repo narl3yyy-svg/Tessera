@@ -2670,10 +2670,16 @@ MassProperties massProperties(const TopoDS_Shape& s) {
   MassProperties m;
   if (s.IsNull()) return m;
   GProp_GProps vol, surf;
-  BRepGProp::VolumeProperties(s, vol);
   BRepGProp::SurfaceProperties(s, surf);
-  m.volume = vol.Mass();
   m.area = surf.Mass();
+  // A surface body (no solid) has no volume; its centre is the area's.
+  if (!TopExp_Explorer(s, TopAbs_SOLID).More()) {
+    const gp_Pnt c = surf.CentreOfMass();
+    m.centerOfMass = {c.X(), c.Y(), c.Z()};
+    return m;
+  }
+  BRepGProp::VolumeProperties(s, vol);
+  m.volume = vol.Mass();
   const gp_Pnt c = vol.CentreOfMass();
   m.centerOfMass = {c.X(), c.Y(), c.Z()};
   return m;

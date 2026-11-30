@@ -49,7 +49,7 @@ public:
 
   // Faces (Shell) and tool bodies (Combine) picked in the 3D view.
   bool hasFacesInput() const;
-  bool hasVerticesInput() const { return !verticesId_.empty(); }
+  bool hasVerticesInput() const;   // shown now (Move/Copy: Point to Point only)
   bool hasBodyInput() const { return bodyInput_ != nullptr; }
   // Joint origins: the next empty one is filled by a click (then the last one is replaced).
   bool hasJointOriginInput() const { return !jointIds_.empty(); }

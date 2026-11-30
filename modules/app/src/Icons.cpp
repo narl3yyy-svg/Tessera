@@ -1393,6 +1393,168 @@ void fallback(QPainter& p, const QString& name) {
   p.drawText(QRectF(6, 6, 52, 52), Qt::AlignCenter, name.left(1).toUpper());
 }
 
+// Surface tools (SURFACE tab): thin orange sheets, so they read apart from
+// the blue solids at a glance.
+const QColor kSheet(250, 176, 96);
+const QColor kSheetDark(214, 128, 52);
+
+void sheet(QPainter& p, const QPainterPath& path, bool dark = false) {
+  p.setBrush(dark ? kSheetDark : kSheet);
+  p.drawPath(path);
+}
+
+// A wavy sheet standing on the curve from (x0, y) to (x1, y), `h` high.
+QPainterPath wave(double x0, double x1, double y, double h, double amp = 6) {
+  QPainterPath s;
+  const double m = (x0 + x1) / 2;
+  s.moveTo(x0, y);
+  s.cubicTo(m - 6, y - amp * 2, m + 6, y + amp * 2, x1, y);
+  s.lineTo(x1, y - h);
+  s.cubicTo(m + 6, y - h + amp * 2, m - 6, y - h - amp * 2, x0, y - h);
+  s.closeSubpath();
+  return s;
+}
+
+void surfaceIcon(QPainter& p, const QString& name) {
+  p.setPen(QPen(kOutline, 2));
+  if (name == QLatin1String("surf-extrude")) {
+    sheet(p, wave(8, 50, 52, 30));
+    p.setPen(QPen(kAccent, 3.5));
+    p.drawLine(QPointF(56, 46), QPointF(56, 14));
+    p.drawLine(QPointF(56, 12), QPointF(50, 20));
+    p.drawLine(QPointF(56, 12), QPointF(62, 20));
+  } else if (name == QLatin1String("surf-revolve")) {
+    QPainterPath s;
+    s.moveTo(10, 50);
+    s.arcTo(QRectF(10, 40, 40, 16), 180, 180);
+    s.lineTo(50, 14);
+    s.arcTo(QRectF(10, 6, 40, 16), 0, -180);
+    s.closeSubpath();
+    sheet(p, s);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(kAccent, 3));
+    p.drawArc(QRectF(36, 22, 24, 20), 90 * 16, -270 * 16);
+  } else if (name == QLatin1String("surf-sweep")) {
+    QPainterPath s;
+    s.moveTo(6, 54);
+    s.cubicTo(20, 54, 30, 20, 58, 18);
+    s.lineTo(58, 6);
+    s.cubicTo(28, 8, 18, 42, 6, 42);
+    s.closeSubpath();
+    sheet(p, s);
+    p.setPen(QPen(kAccent, 3, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    QPainterPath path;
+    path.moveTo(6, 60);
+    path.cubicTo(20, 60, 32, 28, 60, 26);
+    p.drawPath(path);
+  } else if (name == QLatin1String("surf-loft")) {
+    QPainterPath s;
+    s.moveTo(6, 54);
+    s.cubicTo(18, 46, 30, 60, 42, 52);
+    s.lineTo(58, 12);
+    s.cubicTo(48, 6, 36, 16, 24, 8);
+    s.closeSubpath();
+    sheet(p, s);
+    p.setPen(QPen(kAccent, 3));
+    p.setBrush(Qt::NoBrush);
+    QPainterPath a, b;
+    a.moveTo(6, 54);
+    a.cubicTo(18, 46, 30, 60, 42, 52);
+    b.moveTo(24, 8);
+    b.cubicTo(36, 16, 48, 6, 58, 12);
+    p.drawPath(a);
+    p.drawPath(b);
+  } else if (name == QLatin1String("patch")) {
+    p.setBrush(kLeft);
+    p.drawPolygon(QPolygonF({QPointF(4, 24), QPointF(30, 10), QPointF(60, 22), QPointF(34, 40)}));
+    QPainterPath s;
+    s.addPolygon(QPolygonF({QPointF(14, 26), QPointF(30, 18), QPointF(48, 24), QPointF(34, 33)}));
+    s.closeSubpath();
+    sheet(p, s);
+    p.setPen(QPen(kAccent, 2.5, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawPolygon(QPolygonF({QPointF(14, 26), QPointF(30, 18), QPointF(48, 24), QPointF(34, 33)}));
+    p.setPen(QPen(kOutline, 2));
+    p.setBrush(kRight);
+    p.drawPolygon(QPolygonF({QPointF(4, 24), QPointF(34, 40), QPointF(34, 58), QPointF(4, 42)}));
+    p.setBrush(kLeft.darker(110));
+    p.drawPolygon(QPolygonF({QPointF(34, 40), QPointF(60, 22), QPointF(60, 40), QPointF(34, 58)}));
+  } else if (name == QLatin1String("surf-offset")) {
+    sheet(p, wave(6, 46, 58, 22), true);
+    sheet(p, wave(18, 58, 34, 22));
+    p.setPen(QPen(kAccent, 3));
+    p.drawLine(QPointF(26, 44), QPointF(36, 30));
+  } else if (name == QLatin1String("stitch") || name == QLatin1String("unstitch")) {
+    const bool apart = name == QLatin1String("unstitch");
+    const double gap = apart ? 6 : 0;
+    QPainterPath a, b;
+    a.addPolygon(QPolygonF({QPointF(4, 20), QPointF(30 - gap, 10), QPointF(30 - gap, 46), QPointF(4, 56)}));
+    a.closeSubpath();
+    b.addPolygon(QPolygonF({QPointF(30 + gap, 10), QPointF(60, 20), QPointF(60, 56), QPointF(30 + gap, 46)}));
+    b.closeSubpath();
+    sheet(p, a, true);
+    sheet(p, b);
+    p.setPen(QPen(kAccent, 3));
+    if (!apart)
+      for (int k = 0; k < 4; ++k) p.drawLine(QPointF(25, 16 + 9 * k), QPointF(35, 20 + 9 * k));
+    else {
+      p.drawLine(QPointF(20, 32), QPointF(8, 32));
+      p.drawLine(QPointF(44, 32), QPointF(56, 32));
+    }
+  } else if (name == QLatin1String("surf-trim")) {
+    QPainterPath keep, cut;
+    keep.addPolygon(QPolygonF({QPointF(4, 22), QPointF(34, 8), QPointF(34, 44), QPointF(4, 58)}));
+    keep.closeSubpath();
+    cut.addPolygon(QPolygonF({QPointF(34, 8), QPointF(60, 20), QPointF(60, 56), QPointF(34, 44)}));
+    cut.closeSubpath();
+    sheet(p, keep);
+    p.setPen(QPen(kLine, 1.5, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(cut);
+    p.setPen(QPen(kAccent, 3.5));
+    p.drawLine(QPointF(34, 2), QPointF(34, 62));
+  } else if (name == QLatin1String("surf-extend")) {
+    QPainterPath s;
+    s.addPolygon(QPolygonF({QPointF(4, 22), QPointF(36, 8), QPointF(36, 44), QPointF(4, 58)}));
+    s.closeSubpath();
+    sheet(p, s);
+    p.setPen(QPen(kAccent, 2.5, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawPolygon(QPolygonF({QPointF(36, 8), QPointF(60, -2), QPointF(60, 34), QPointF(36, 44)}));
+  }
+}
+
+// Sheet metal tools: thin grey plates with a bend.
+void sheetMetalIcon(QPainter& p, const QString& name) {
+  const QColor top(214, 220, 228), front(150, 160, 174), side(118, 128, 142);
+  p.setPen(QPen(kOutline, 2));
+  if (name == QLatin1String("sheet-flange") || name == QLatin1String("sheet-flat")) {
+    const bool flat = name == QLatin1String("sheet-flat");
+    face(p, {QPointF(4, 34), QPointF(30, 22), QPointF(60, 32), QPointF(34, 46)}, top);
+    face(p, {QPointF(4, 34), QPointF(34, 46), QPointF(34, 52), QPointF(4, 40)}, front);
+    face(p, {QPointF(34, 46), QPointF(60, 32), QPointF(60, 38), QPointF(34, 52)}, side);
+    if (flat) {
+      p.setPen(QPen(kAccent, 2.5, Qt::DashLine));
+      p.drawLine(QPointF(17, 28), QPointF(47, 40));
+      p.drawLine(QPointF(24, 25), QPointF(54, 37));
+    } else {
+      p.setPen(QPen(kAccent, 3));
+      p.drawLine(QPointF(32, 30), QPointF(32, 6));
+      p.drawLine(QPointF(32, 4), QPointF(26, 12));
+      p.drawLine(QPointF(32, 4), QPointF(38, 12));
+    }
+  } else if (name == QLatin1String("sheet-edge-flange")) {
+    face(p, {QPointF(4, 40), QPointF(28, 28), QPointF(52, 38), QPointF(28, 50)}, top);
+    face(p, {QPointF(4, 40), QPointF(28, 50), QPointF(28, 56), QPointF(4, 46)}, front);
+    // The wall bent up along the right edge.
+    face(p, {QPointF(52, 38), QPointF(28, 50), QPointF(28, 18), QPointF(52, 6)}, side);
+    face(p, {QPointF(52, 38), QPointF(58, 35), QPointF(58, 3), QPointF(52, 6)}, front);
+    p.setPen(QPen(kAccent, 3));
+    p.drawLine(QPointF(28, 50), QPointF(52, 38));
+  }
+}
+
 QPixmap render(const QString& name, int size) {
   QPixmap pm(size, size);
   pm.fill(Qt::transparent);
@@ -1538,6 +1700,10 @@ QPixmap render(const QString& name, int size) {
   else if (name == QLatin1String("redo")) arrow(p, true);
   else if (name == QLatin1String("save")) save(p);
   else if (name == QLatin1String("file")) document(p);
+  else if (name.startsWith(QLatin1String("surf-")) || name == QLatin1String("patch") || name == QLatin1String("stitch") ||
+           name == QLatin1String("unstitch"))
+    surfaceIcon(p, name);
+  else if (name.startsWith(QLatin1String("sheet-"))) sheetMetalIcon(p, name);
   else fallback(p, name);
   return pm;
 }
@@ -1559,7 +1725,7 @@ QIcon icon(const QString& name) {
 }
 
 QStringList iconNames() {
-  return {QStringLiteral("box"), QStringLiteral("cylinder"), QStringLiteral("cone"), QStringLiteral("sphere"), QStringLiteral("torus"), QStringLiteral("parameters"), QStringLiteral("orbit"), QStringLiteral("pan"), QStringLiteral("home"), QStringLiteral("fit"), QStringLiteral("sketch"), QStringLiteral("sketch-locked"), QStringLiteral("project"), QStringLiteral("history-marker"), QStringLiteral("extrude"), QStringLiteral("line"), QStringLiteral("rectangle"), QStringLiteral("circle"), QStringLiteral("arc"), QStringLiteral("rectangle-3pt"), QStringLiteral("circle-2pt"), QStringLiteral("circle-3pt"), QStringLiteral("arc-3pt"), QStringLiteral("arc-tangent"), QStringLiteral("circle-2tan"), QStringLiteral("circle-3tan"), QStringLiteral("slot-overall"), QStringLiteral("slot-arc"), QStringLiteral("ellipse"), QStringLiteral("text"), QStringLiteral("text-path"), QStringLiteral("sketch-rect-pattern"), QStringLiteral("sketch-circular-pattern"), QStringLiteral("sketch-move"), QStringLiteral("sketch-scale"), QStringLiteral("break"), QStringLiteral("intersect"), QStringLiteral("include-3d"), QStringLiteral("line-mid"), QStringLiteral("point"), QStringLiteral("dimension"), QStringLiteral("finish"), QStringLiteral("fillet"), QStringLiteral("chamfer"), QStringLiteral("revolve"), QStringLiteral("select"), QStringLiteral("construction"), QStringLiteral("shell"), QStringLiteral("sweep"), QStringLiteral("loft"), QStringLiteral("presspull"), QStringLiteral("center-rectangle"), QStringLiteral("polygon"), QStringLiteral("project-surface"), QStringLiteral("polygon-circumscribed"), QStringLiteral("polygon-edge"), QStringLiteral("slot"), QStringLiteral("trim"), QStringLiteral("spline"), QStringLiteral("spline-control"), QStringLiteral("conic"), QStringLiteral("pipe"), QStringLiteral("coil"), QStringLiteral("thread"), QStringLiteral("offset-face"), QStringLiteral("delete-face"), QStringLiteral("thicken"), QStringLiteral("emboss"), QStringLiteral("boundary-fill"), QStringLiteral("replace-face"), QStringLiteral("align"), QStringLiteral("silhouette"), QStringLiteral("plane-path"), QStringLiteral("rib"), QStringLiteral("accessibility"), QStringLiteral("appearance"), QStringLiteral("compute"), QStringLiteral("material"), QStringLiteral("min-radius"), QStringLiteral("isocurve"), QStringLiteral("web"), QStringLiteral("split-face"), QStringLiteral("sketch-fillet"), QStringLiteral("offset"), QStringLiteral("sketch-chamfer"), QStringLiteral("extend"), QStringLiteral("sketch-mirror"), QStringLiteral("hole"), QStringLiteral("pattern-rect"), QStringLiteral("pattern-path"), QStringLiteral("pattern-circ"), QStringLiteral("combine"), QStringLiteral("split"), QStringLiteral("move"), QStringLiteral("scale"), QStringLiteral("remove"), QStringLiteral("mirror"), QStringLiteral("measure"), QStringLiteral("interference"), QStringLiteral("section"), QStringLiteral("com"), QStringLiteral("insert"), QStringLiteral("insert-2d"), QStringLiteral("export"), QStringLiteral("print"), QStringLiteral("image"), QStringLiteral("preferences"), QStringLiteral("units"), QStringLiteral("grid"), QStringLiteral("body"), QStringLiteral("face"), QStringLiteral("edge"), QStringLiteral("vertex"), QStringLiteral("component"), QStringLiteral("joint"), QStringLiteral("joint-origin"), QStringLiteral("rigid"), QStringLiteral("motion"), QStringLiteral("configure"), QStringLiteral("plane"), QStringLiteral("look-at"), QStringLiteral("plane-angle"), QStringLiteral("plane-mid"), QStringLiteral("axis"), QStringLiteral("curvature"), QStringLiteral("zebra"), QStringLiteral("draft"), QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("save"), QStringLiteral("file"), QStringLiteral("c-coincident"), QStringLiteral("c-horizontal-vertical"), QStringLiteral("c-parallel"), QStringLiteral("c-perpendicular"), QStringLiteral("c-equal"), QStringLiteral("c-tangent"), QStringLiteral("c-curvature"), QStringLiteral("c-fix")};
+  return {QStringLiteral("box"), QStringLiteral("cylinder"), QStringLiteral("cone"), QStringLiteral("sphere"), QStringLiteral("torus"), QStringLiteral("parameters"), QStringLiteral("orbit"), QStringLiteral("pan"), QStringLiteral("home"), QStringLiteral("fit"), QStringLiteral("sketch"), QStringLiteral("sketch-locked"), QStringLiteral("project"), QStringLiteral("history-marker"), QStringLiteral("extrude"), QStringLiteral("line"), QStringLiteral("rectangle"), QStringLiteral("circle"), QStringLiteral("arc"), QStringLiteral("rectangle-3pt"), QStringLiteral("circle-2pt"), QStringLiteral("circle-3pt"), QStringLiteral("arc-3pt"), QStringLiteral("arc-tangent"), QStringLiteral("circle-2tan"), QStringLiteral("circle-3tan"), QStringLiteral("slot-overall"), QStringLiteral("slot-arc"), QStringLiteral("ellipse"), QStringLiteral("text"), QStringLiteral("text-path"), QStringLiteral("sketch-rect-pattern"), QStringLiteral("sketch-circular-pattern"), QStringLiteral("sketch-move"), QStringLiteral("sketch-scale"), QStringLiteral("break"), QStringLiteral("intersect"), QStringLiteral("include-3d"), QStringLiteral("line-mid"), QStringLiteral("point"), QStringLiteral("dimension"), QStringLiteral("finish"), QStringLiteral("fillet"), QStringLiteral("chamfer"), QStringLiteral("revolve"), QStringLiteral("select"), QStringLiteral("construction"), QStringLiteral("shell"), QStringLiteral("sweep"), QStringLiteral("loft"), QStringLiteral("presspull"), QStringLiteral("center-rectangle"), QStringLiteral("polygon"), QStringLiteral("project-surface"), QStringLiteral("polygon-circumscribed"), QStringLiteral("polygon-edge"), QStringLiteral("slot"), QStringLiteral("trim"), QStringLiteral("spline"), QStringLiteral("spline-control"), QStringLiteral("conic"), QStringLiteral("pipe"), QStringLiteral("coil"), QStringLiteral("thread"), QStringLiteral("offset-face"), QStringLiteral("delete-face"), QStringLiteral("thicken"), QStringLiteral("emboss"), QStringLiteral("boundary-fill"), QStringLiteral("replace-face"), QStringLiteral("align"), QStringLiteral("silhouette"), QStringLiteral("plane-path"), QStringLiteral("rib"), QStringLiteral("accessibility"), QStringLiteral("appearance"), QStringLiteral("compute"), QStringLiteral("material"), QStringLiteral("min-radius"), QStringLiteral("isocurve"), QStringLiteral("web"), QStringLiteral("split-face"), QStringLiteral("sketch-fillet"), QStringLiteral("offset"), QStringLiteral("sketch-chamfer"), QStringLiteral("extend"), QStringLiteral("sketch-mirror"), QStringLiteral("hole"), QStringLiteral("pattern-rect"), QStringLiteral("pattern-path"), QStringLiteral("pattern-circ"), QStringLiteral("combine"), QStringLiteral("split"), QStringLiteral("move"), QStringLiteral("scale"), QStringLiteral("remove"), QStringLiteral("mirror"), QStringLiteral("measure"), QStringLiteral("interference"), QStringLiteral("section"), QStringLiteral("com"), QStringLiteral("insert"), QStringLiteral("insert-2d"), QStringLiteral("export"), QStringLiteral("print"), QStringLiteral("image"), QStringLiteral("preferences"), QStringLiteral("units"), QStringLiteral("grid"), QStringLiteral("body"), QStringLiteral("face"), QStringLiteral("edge"), QStringLiteral("vertex"), QStringLiteral("component"), QStringLiteral("joint"), QStringLiteral("joint-origin"), QStringLiteral("rigid"), QStringLiteral("motion"), QStringLiteral("configure"), QStringLiteral("plane"), QStringLiteral("look-at"), QStringLiteral("plane-angle"), QStringLiteral("plane-mid"), QStringLiteral("axis"), QStringLiteral("curvature"), QStringLiteral("zebra"), QStringLiteral("draft"), QStringLiteral("undo"), QStringLiteral("redo"), QStringLiteral("save"), QStringLiteral("file"), QStringLiteral("c-coincident"), QStringLiteral("c-horizontal-vertical"), QStringLiteral("c-parallel"), QStringLiteral("c-perpendicular"), QStringLiteral("c-equal"), QStringLiteral("c-tangent"), QStringLiteral("c-curvature"), QStringLiteral("c-fix"), QStringLiteral("surf-extrude"), QStringLiteral("surf-revolve"), QStringLiteral("surf-sweep"), QStringLiteral("surf-loft"), QStringLiteral("patch"), QStringLiteral("surf-offset"), QStringLiteral("stitch"), QStringLiteral("unstitch"), QStringLiteral("surf-trim"), QStringLiteral("surf-extend"), QStringLiteral("sheet-flange"), QStringLiteral("sheet-edge-flange"), QStringLiteral("sheet-flat")};
 }
 
 void setIconTheme(const Theme::Colors& c) {

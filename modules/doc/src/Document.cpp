@@ -734,7 +734,15 @@ std::vector<Body> Document::bodies() const {
     if (!it.Value().FindAttribute(TNaming_NamedShape::GetID(), ns) || ns->IsEmpty()) continue;
     const std::string n = nameOf(it.Value());
     std::string shown = names.IsNull() ? std::string() : stringOf(names, ("show:" + n).c_str());
-    Body b{n, ns->Get(), shown.empty() ? n : shown, {}, {}, {}};
+    Body b{n, ns->Get(), shown.empty() ? n : shown, {}, {}, {}, {}, {}};
+    // Sheet metal: child label 1 holds the rules (name) and the flat shape.
+    const TDF_Label sheetLabel = it.Value().FindChild(1, false);
+    if (!sheetLabel.IsNull()) {
+      Handle(TDataStd_Name) js;
+      if (sheetLabel.FindAttribute(TDataStd_Name::GetID(), js)) b.sheet = utf8(js->Get());
+      Handle(TNaming_NamedShape) fs;
+      if (sheetLabel.FindAttribute(TNaming_NamedShape::GetID(), fs) && !fs->IsEmpty()) b.flat = fs->Get();
+    }
     if (!looks.IsNull()) {
       b.color = stringOf(looks, ("color:" + n).c_str());
       b.material = stringOf(looks, ("material:" + n).c_str());
@@ -1037,6 +1045,17 @@ void Document::removeBody(const std::string& name) {
   const TDF_Label l = findBodyLabel(doc_, bodyName(name));
   if (l.IsNull()) throw DocumentError("no body named '" + name + "'");
   l.ForgetAllAttributes(true);
+}
+
+void Document::setBodySheet(const std::string& name, const std::string& json, const TopoDS_Shape& flat) {
+  requireTransaction("setBodySheet");
+  const TDF_Label l = findBodyLabel(doc_, bodyName(name));
+  if (l.IsNull()) throw DocumentError("no body named '" + name + "'");
+  const TDF_Label c = l.FindChild(1, true);
+  c.ForgetAllAttributes(true);
+  if (json.empty()) return;
+  TDataStd_Name::Set(c, ext(json));
+  if (!flat.IsNull()) TNaming_Builder(c).Generated(flat);
 }
 
 std::string Document::nextBodyName() const {
@@ -1553,7 +1572,7 @@ std::string Document::replayContext() const {
 
 Document::ReplayStep Document::captureStep() const {
   ReplayStep s;
-  for (const auto& b : bodies()) s.bodies.emplace_back(b.name, b.shape);
+  for (const auto& b : bodies()) s.bodies.push_back({b.name, b.shape, b.sheet, b.flat});
   s.sketches = sketches();
   s.planes = planes();
   s.axes = axes();
@@ -1564,7 +1583,10 @@ Document::ReplayStep Document::captureStep() const {
 }
 
 void Document::restoreStep(const ReplayStep& s) {
-  for (const auto& [name, shape] : s.bodies) addBody(name, shape);
+  for (const auto& b : s.bodies) {
+    addBody(b.name, b.shape);
+    if (!b.sheet.empty()) setBodySheet(b.name, b.sheet, b.flat);
+  }
   for (const auto& r : s.sketches) setSketch(r);
   for (const auto& p : s.planes) setPlane(p);
   for (const auto& a : s.axes) setAxis(a);
