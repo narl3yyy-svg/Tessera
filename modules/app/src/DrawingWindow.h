@@ -59,6 +59,9 @@ public:
   // Detail B of a view: a circle round `centre` (view group coordinates,
   // sheet mm) reaching `edge`, drawn `factor` times larger.
   bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
+  // An auxiliary view of `view`, square to the line through a and b (view
+  // group coordinates, sheet mm).
+  bool addAuxiliary(const QString& view, QPointF a, QPointF b);
   // Everything about the drawing that is kept with the design, as JSON, and
   // put back (the views are made again from the bodies).
   QString state() const;
@@ -104,7 +107,15 @@ protected:
   void keyPressEvent(QKeyEvent* e) override;
 
 private:
-  enum class Tool { Select, Dimension, Detail, Angle, Note };
+  enum class Tool { Select, Dimension, Detail, Angle, Note, Auxiliary };
+  // An auxiliary view: seen square to a line of another view (two points on
+  // it, that view's plane cm), showing slanted faces in their true shape.
+  struct Aux {
+    QString parent;
+    QPointF a, b;
+  };
+  std::optional<Aux> aux_;
+  std::optional<std::pair<int, QPointF>> auxFirst_;   // the tool's first click
   struct ViewInfo {
     QString key;                 // "front", "top", "right", "iso"
     QGraphicsItemGroup* group = nullptr;

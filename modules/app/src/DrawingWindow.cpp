@@ -388,9 +388,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   angleTool->setToolTip(tr("Angle dimension: click the corner, a point on each arm, then where the arc goes."));
   QAction* noteTool = bar->addAction(tr("Note"));
   noteTool->setToolTip(tr("Click where a note goes, then type it."));
+  QAction* auxTool = bar->addAction(tr("Auxiliary View"));
+  auxTool->setToolTip(tr("Click two points along a slanted edge of a front, top or right view: a view square to it."));
   QAction* det = bar->addAction(tr("Detail View"));
   det->setToolTip(tr("Click the middle of the detail on a view, then how far it reaches."));
-  for (QAction* a : {sel, dim, angleTool, noteTool, det}) {
+  for (QAction* a : {sel, dim, angleTool, noteTool, auxTool, det}) {
     a->setCheckable(true);
     tools->addAction(a);
   }
@@ -399,8 +401,14 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   connect(sel, &QAction::triggered, this, [this] { setTool(Tool::Select); });
   connect(dim, &QAction::triggered, this, [this] { setTool(Tool::Dimension); });
   connect(det, &QAction::triggered, this, [this] { setTool(Tool::Detail); });
+  connect(auxTool, &QAction::triggered, this, [this] { setTool(Tool::Auxiliary); });
   connect(angleTool, &QAction::triggered, this, [this] { setTool(Tool::Angle); });
   connect(noteTool, &QAction::triggered, this, [this] { setTool(Tool::Note); });
+  bar->addAction(tr("Remove Auxiliary"), this, [this] {
+    aux_.reset();
+    std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("aux"); });
+    rebuild();
+  });
   bar->addAction(tr("Remove Detail"), this, [this] {
     detail_.reset();
     std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
@@ -504,6 +512,26 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     sectionPoint_ = at;
     return projections_.emplace(key, std::move(p)).first->second;
   }
+  if (key == QLatin1String("aux") && aux_) {
+    // Square to the picked line, in the parent view's plane: the view looks
+    // along the line's normal there, the line running left to right.
+    if (const Dir* pd = dirOf(aux_->parent)) {
+      const kernel::Vec3 up = cross(pd->toward, pd->right);
+      const double ex = aux_->b.x() - aux_->a.x(), ey = aux_->b.y() - aux_->a.y(), len = std::hypot(ex, ey);
+      if (len > 1e-9) {
+        const double ux = ex / len, uy = ey / len;
+        const kernel::Vec3 along{pd->right.x * ux + up.x * uy, pd->right.y * ux + up.y * uy, pd->right.z * ux + up.z * uy};
+        const kernel::Vec3 normal{-pd->right.x * uy + up.x * ux, -pd->right.y * uy + up.y * ux,
+                                  -pd->right.z * uy + up.z * ux};
+        try {
+          p = kernel::projectView(shapes, normal, along, true);
+        } catch (const kernel::KernelError& e) {
+          statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
+        }
+      }
+    }
+    return projections_.emplace(key, std::move(p)).first->second;
+  }
   for (const Dir& d : kDirs)
     if (key == QLatin1String(d.key)) {
       try {
@@ -591,6 +619,7 @@ void DrawingWindow::setTool(Tool t) {
   picks_.clear();
   pendingCircle_.reset();
   detailCentre_.reset();
+  auxFirst_.reset();
   view_->setDragMode(t == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
   view_->viewport()->setCursor(t == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
   hint_->setText(t == Tool::Select ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
@@ -599,6 +628,9 @@ void DrawingWindow::setTool(Tool t) {
                      ? tr("Angle: click the corner, then a point on each arm (ends, corners), then where the arc goes.")
                  : t == Tool::Detail
                      ? tr("Click the middle of the detail on a front, top or right view, then how far it reaches.")
+                 : t == Tool::Auxiliary
+                     ? tr("Auxiliary view: click two points (ends, corners) along a slanted edge of a front, top or "
+                          "right view.")
                      : tr("Click two points of a view (corners, ends, circle centres), then where the dimension goes; "
                           "hold Shift for an aligned one. Click a circle for its diameter. Esc stops."));
 }
@@ -616,6 +648,19 @@ void DrawingWindow::setSection(int kind, double offset) {
   sectionAt_->setValue(offset / unitCm());
   projections_.erase(QStringLiteral("section"));
   rebuild();
+}
+
+bool DrawingWindow::addAuxiliary(const QString& view, QPointF a, QPointF b) {
+  for (const auto& v : views_)
+    if (v.key == view && dirOf(view) && view != QLatin1String("iso")) {
+      if (std::hypot(b.x() - a.x(), b.y() - a.y()) < 1e-6) return false;
+      aux_ = Aux{view, QPointF(a.x() / v.k + v.cx, -a.y() / v.k + v.cy), QPointF(b.x() / v.k + v.cx, -b.y() / v.k + v.cy)};
+      projections_.erase(QStringLiteral("aux"));
+      std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("aux"); });
+      rebuild();
+      return true;
+    }
+  return false;
 }
 
 bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge, int factor) {
@@ -844,6 +889,10 @@ QString DrawingWindow::sheetState() const {
                                               {QStringLiteral("y"), detail_->c.y()},
                                               {QStringLiteral("r"), detail_->r},
                                               {QStringLiteral("factor"), detail_->factor}};
+  if (aux_)
+    o[QStringLiteral("aux")] = QJsonObject{{QStringLiteral("parent"), aux_->parent},
+                                           {QStringLiteral("a"), QJsonArray{aux_->a.x(), aux_->a.y()}},
+                                           {QStringLiteral("b"), QJsonArray{aux_->b.x(), aux_->b.y()}}};
   o[QStringLiteral("title")] = title_->text();
   o[QStringLiteral("number")] = number_->text();
   o[QStringLiteral("author")] = author_->text();
@@ -880,6 +929,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   index(sheet_, "sheet");
   index(angle_, "projection");
   const int baseBefore = base_->currentIndex();
+  const bool breakBefore = break_->isChecked();
   base_->setCurrentIndex(std::clamp(o[QLatin1String("base")].toInt(), 0, base_->count() - 1));
   index(scaleBox_, "scale");
   index(section_, "section");
@@ -905,6 +955,12 @@ void DrawingWindow::restoreSheet(const QString& json) {
     const QJsonArray a = v.toArray();
     return QPointF(a.size() > 0 ? a[0].toDouble() : 0, a.size() > 1 ? a[1].toDouble() : 0);
   };
+  aux_.reset();
+  projections_.erase(QStringLiteral("aux"));
+  if (o.contains(QLatin1String("aux"))) {
+    const QJsonObject x = o[QLatin1String("aux")].toObject();
+    aux_ = Aux{x[QLatin1String("parent")].toString(), pt(x[QLatin1String("a")]), pt(x[QLatin1String("b")])};
+  }
   for (const auto& v : o[QLatin1String("dimensions")].toArray()) {
     const QJsonObject d = v.toObject();
     UserDim u{d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
@@ -921,6 +977,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   }
   quiet.clear();
   if (base_->currentIndex() != baseBefore) applyBaseView();
+  if (break_->isChecked() != breakBefore) projections_.clear();   // broken views drawn whole again, or the other way
   projections_.erase(QStringLiteral("section"));
   rebuild();
 }
@@ -1092,6 +1149,7 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
   else if (key == QLatin1String("right")) name = QStringLiteral("RIGHT");
   else if (key == QLatin1String("iso")) name = QStringLiteral("ISOMETRIC");
   else if (key == QLatin1String("section")) name = QStringLiteral("SECTION A-A");
+  else if (key == QLatin1String("aux")) name = QStringLiteral("AUXILIARY VIEW");
   else {
     const double sc = scale_ * factor;
     name = QStringLiteral("DETAIL B (%1)")
@@ -1167,7 +1225,7 @@ void DrawingWindow::rebuild() {
   // Which views where: a 2 x 2 grid, third or first angle, and a third
   // column for the detail and section views.
   const bool third = angle_->currentIndex() == 0;
-  QString grid[2][3];
+  QString grid[2][4];
   if (third) {
     grid[0][0] = QStringLiteral("top");
     grid[0][1] = QStringLiteral("iso");
@@ -1181,12 +1239,15 @@ void DrawingWindow::rebuild() {
   }
   grid[0][2] = QStringLiteral("detail");
   grid[1][2] = QStringLiteral("section");
+  grid[0][3] = QStringLiteral("aux");
   auto shownPlain = [&](const QString& k) {
     return (k == QLatin1String("front") && front_->isChecked()) || (k == QLatin1String("top") && top_->isChecked()) ||
            (k == QLatin1String("right") && right_->isChecked()) || (k == QLatin1String("iso") && iso_->isChecked());
   };
   auto shown = [&](const QString& k) {
+    if (k.isEmpty()) return false;
     if (k == QLatin1String("section")) return section_->currentIndex() > 0;
+    if (k == QLatin1String("aux")) return aux_.has_value() && shownPlain(aux_->parent);
     if (k == QLatin1String("detail")) return detail_.has_value() && shownPlain(detail_->parent);
     return shownPlain(k);
   };
@@ -1199,9 +1260,9 @@ void DrawingWindow::rebuild() {
     const auto& p = projection(k);
     return {(p.box[2] - p.box[0]) * 10, (p.box[3] - p.box[1]) * 10};   // model mm
   };
-  double colW[3] = {0, 0, 0}, rowH[2] = {0, 0};
+  double colW[4] = {0, 0, 0, 0}, rowH[2] = {0, 0};
   for (int r = 0; r < 2; ++r)
-    for (int c = 0; c < 3; ++c) {
+    for (int c = 0; c < 4; ++c) {
       const QSizeF z = sizeOf(grid[r][c]);
       colW[c] = std::max(colW[c], z.width());
       rowH[r] = std::max(rowH[r], z.height());
@@ -1216,8 +1277,8 @@ void DrawingWindow::rebuild() {
     partCount = static_cast<int>(seen.size());
   }
   const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap - (partCount > 0 ? 6.0 * (partCount + 1) : 0.0);
-  const int cols = (colW[0] > 0) + (colW[1] > 0) + (colW[2] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
-  const double needW = colW[0] + colW[1] + colW[2], needH = rowH[0] + rowH[1];
+  const int cols = (colW[0] > 0) + (colW[1] > 0) + (colW[2] > 0) + (colW[3] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
+  const double needW = colW[0] + colW[1] + colW[2] + colW[3], needH = rowH[0] + rowH[1];
   // Room for dimensions and labels round each view.
   const double fit = std::min(needW > 0 ? (availW - cols * 2 * kGap) / needW : 1e9,
                               needH > 0 ? (availH - rows * 2 * kGap) / needH : 1e9);
@@ -1250,7 +1311,7 @@ void DrawingWindow::rebuild() {
   // The detail view goes last: it draws its parent's projection.
   for (int pass = 0; pass < 2; ++pass)
     for (int r = 0; r < 2; ++r)
-      for (int c = 0; c < 3; ++c) {
+      for (int c = 0; c < 4; ++c) {
         const QString k = grid[r][c];
         if (!shown(k) || (k == QLatin1String("detail")) != (pass == 1)) continue;
         const double x = colX(c);
@@ -1685,6 +1746,27 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       bool ok = false;
       const QString t = QInputDialog::getText(this, tr("Note"), tr("Text:"), QLineEdit::Normal, QString(), &ok);
       if (ok && !t.trimmed().isEmpty()) addNote(sp, t.trimmed());
+      return true;
+    }
+    if (tool_ == Tool::Auxiliary) {
+      const double tolA = 10 / std::max(view_->transform().m11(), 1e-9);
+      const auto hit = snapAt(sp, tolA);
+      if (!hit || !dirOf(views_[hit->first].key) || views_[hit->first].key == QLatin1String("iso")) {
+        statusBar()->showMessage(tr("Click an end or corner on a front, top or right view."), 4000);
+        return true;
+      }
+      if (!auxFirst_) {
+        auxFirst_ = hit;
+        statusBar()->showMessage(tr("Now the other end of the edge."), 4000);
+        return true;
+      }
+      const auto first = *auxFirst_;
+      auxFirst_.reset();
+      if (first.first != hit->first || !addAuxiliary(views_[first.first].key, first.second, hit->second))
+        statusBar()->showMessage(tr("Click two different points of one view."), 4000);
+      setTool(Tool::Select);
+      for (QAction* a : findChildren<QAction*>())
+        if (a->text() == tr("Select")) a->setChecked(true);
       return true;
     }
     if (tool_ == Tool::Detail) {

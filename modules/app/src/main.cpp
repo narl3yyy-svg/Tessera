@@ -1363,6 +1363,18 @@ int main(int argc, char** argv) {
       if (!breakOk)
         std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
                      qPrintable(dimsBroken.join(',')));
+      // Auxiliary view square to a level line of the Front view: it looks
+      // down on the model, as the Top view does (the same size).
+      d->addSheet();
+      const int viewsPlain = d->viewCount();
+      const bool auxAdded = d->addAuxiliary(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0));
+      const QSizeF auxSize = d->viewSize(QStringLiteral("aux")), topSize = d->viewSize(QStringLiteral("top"));
+      const bool auxOk = auxAdded && d->viewCount() == viewsPlain + 1 && std::abs(auxSize.width() - topSize.width()) < 1e-6 &&
+                         std::abs(auxSize.height() - topSize.height()) < 1e-6;
+      if (!auxOk)
+        std::fprintf(stderr, "aux: %d %g x %g vs top %g x %g\n", auxAdded, auxSize.width(), auxSize.height(),
+                     topSize.width(), topSize.height());
+      d->removeSheet(1);
       const QSizeF rightBefore = d->viewSize(QStringLiteral("right"));
       d->addSheet();
       d->setBaseView(3);
@@ -1405,7 +1417,7 @@ int main(int argc, char** argv) {
                   detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {
