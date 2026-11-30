@@ -1044,15 +1044,23 @@ void removeLibraryMaterial(const std::string& name) {
   writeLibrary(list);
 }
 
+namespace {
+// "#rrggbb", optionally followed by ";matte", ";glossy" or ";metal".
+bool appearanceSpecOk(const std::string& spec) {
+  const std::string hex = spec.substr(0, spec.find(';'));
+  const std::string finish = spec.find(';') == std::string::npos ? std::string() : spec.substr(spec.find(';') + 1);
+  const bool hexOk = hex.size() == 7 && hex[0] == '#' &&
+                     std::all_of(hex.begin() + 1, hex.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
+  return hexOk && (finish.empty() || finish == "matte" || finish == "glossy" || finish == "metal");
+}
+}  // namespace
+
 void Document::setBodyColor(const std::string& name, const std::string& color) {
   requireTransaction("setBodyColor");
   const std::string internal = bodyName(name);
   if (!body(internal)) throw DocumentError("no body named '" + name + "'");
-  if (!color.empty()) {
-    const bool ok = color.size() == 7 && color[0] == '#' &&
-                    std::all_of(color.begin() + 1, color.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
-    if (!ok) throw DocumentError("Appearance: a colour is written #rrggbb");
-  }
+  if (!color.empty() && !appearanceSpecOk(color))
+    throw DocumentError("Appearance: a colour is written #rrggbb, optionally ;matte, ;glossy or ;metal");
   Handle(TDataStd_NamedData) nd;
   const TDF_Label l = doc_->Main().FindChild(kBodyLooksTag, true);
   if (!l.FindAttribute(TDataStd_NamedData::GetID(), nd)) nd = TDataStd_NamedData::Set(l);
@@ -1064,11 +1072,8 @@ void Document::setFaceColor(const std::string& name, const std::string& faces, c
   const std::string internal = bodyName(name);
   const auto b = body(internal);
   if (!b) throw DocumentError("no body named '" + name + "'");
-  if (!color.empty()) {
-    const bool ok = color.size() == 7 && color[0] == '#' &&
-                    std::all_of(color.begin() + 1, color.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
-    if (!ok) throw DocumentError("Appearance: a colour is written #rrggbb");
-  }
+  if (!color.empty() && !appearanceSpecOk(color))
+    throw DocumentError("Appearance: a colour is written #rrggbb, optionally ;matte, ;glossy or ;metal");
   std::vector<TopoDS_Shape> picked;
   try {
     picked = kernel::resolveFaces(b->shape, faces);

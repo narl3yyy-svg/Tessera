@@ -35,4 +35,13 @@ mp = tsr.mass_properties("Body1")
 assert mp["material"] == "Aluminum" and mp["color"] == "#ff8800", mp
 tsr.set_material("Body1", "")
 assert "mass" not in tsr.mass_properties("Body1")
+# Finishes: a colour may say how it shines; anything else is refused.
+tsr.set_appearance("Body1", "#b8bcc4;metal")
+assert tsr.mass_properties("Body1")["color"] == "#b8bcc4;metal"
+for bad in ("#b8bcc4;shiny", "silver"):
+    try:
+        tsr.set_appearance("Body1", bad)
+        raise AssertionError("accepted %s" % bad)
+    except RuntimeError:
+        pass
 print("appearance / material: OK")

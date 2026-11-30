@@ -144,7 +144,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Appearance
 
-- Swatches are plain colours (paints and the physical materials' looks): no textures, no glossy / metallic finishes, no In This Design list. Swatches are clicked onto bodies and faces rather than dragged.
+- Swatches are colours (paints and the physical materials' looks) with a finish (satin, matte, glossy, metallic); no textures, no In This Design list. Swatches are clicked onto bodies and faces rather than dragged.
 
 ## Fillet
 

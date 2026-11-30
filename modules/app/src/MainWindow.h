@@ -301,6 +301,7 @@ private:
   QPointer<QDialog> appearancePanel_;
   QString appearanceColour_;          // "#rrggbb", "" for the default; null: no swatch picked
   bool appearanceFaces_ = false;      // Apply To: Faces
+  QString appearanceFinish_;          // "", "matte", "glossy", "metal"
   QPointer<QDialog> analysisPanel_;
   std::vector<TopoDS_Shape> combEdges_;
   double combScale_ = 1.0;

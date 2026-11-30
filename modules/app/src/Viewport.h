@@ -368,6 +368,7 @@ private:
   Aspect_VKeyMouse aisButtons(Qt::MouseButtons b) const;
   void applyStyle(const Handle(AIS_Shape)& s);
   static Graphic3d_MaterialAspect bodyMaterial();
+  static bool appearanceMaterial(const std::string& spec, Graphic3d_MaterialAspect& m);
   Graphic3d_Vec2i toPixels(const QPointF& p) const;
   Aspect_Drawable nativeDrawable();
   void updateView() { update(); }

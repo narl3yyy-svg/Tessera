@@ -122,6 +122,32 @@ Graphic3d_MaterialAspect Viewport::bodyMaterial() {
   return m;
 }
 
+// An appearance "#rrggbb[;finish]": the colour, with the finish's sheen
+// (matte, glossy, metal; satin when none is given). False if it is no colour.
+bool Viewport::appearanceMaterial(const std::string& spec, Graphic3d_MaterialAspect& m) {
+  const QString s = QString::fromStdString(spec);
+  const QString hex = s.section(QLatin1Char(';'), 0, 0), finish = s.section(QLatin1Char(';'), 1, 1).trimmed().toLower();
+  const QColor q(hex);
+  if (!q.isValid()) return false;
+  m = bodyMaterial();
+  const Quantity_Color base(q.redF(), q.greenF(), q.blueF(), Quantity_TOC_sRGB);
+  m.SetDiffuseColor(base);
+  m.SetAmbientColor(Quantity_Color(base.Rgb() * 0.45f));
+  if (finish == QLatin1String("matte")) {
+    m.SetSpecularColor(Quantity_Color(0.04, 0.04, 0.04, Quantity_TOC_RGB));
+    m.SetShininess(0.08f);
+  } else if (finish == QLatin1String("glossy")) {
+    m.SetSpecularColor(Quantity_Color(0.75, 0.75, 0.75, Quantity_TOC_RGB));
+    m.SetShininess(0.9f);
+  } else if (finish == QLatin1String("metal")) {
+    // Metals reflect in their own colour, with little of it diffuse.
+    m.SetDiffuseColor(Quantity_Color(base.Rgb() * 0.55f));
+    m.SetSpecularColor(Quantity_Color(base.Rgb() * 0.95f + NCollection_Vec3<float>(0.05f, 0.05f, 0.05f)));
+    m.SetShininess(0.75f);
+  }
+  return true;
+}
+
 Viewport::Viewport(QWidget* parent) : QOpenGLWidget(parent) {
   setObjectName(QStringLiteral("viewport"));
   setMouseTracking(true);
@@ -1273,15 +1299,9 @@ void Viewport::rebuild() {
     Handle(AIS_Shape) s = coloured.IsNull() ? new AIS_Shape(shown) : Handle(AIS_Shape)(coloured);
     s->SetMaterial(bodyMaterial());
     if (!b.color.empty()) {
-      // Appearance: the body's own colour, same finish.
-      const QColor q(QString::fromStdString(b.color));
-      if (q.isValid()) {
-        Graphic3d_MaterialAspect m = bodyMaterial();
-        const Quantity_Color base(q.redF(), q.greenF(), q.blueF(), Quantity_TOC_sRGB);
-        m.SetDiffuseColor(base);
-        m.SetAmbientColor(Quantity_Color(base.Rgb() * 0.45f));
-        s->SetMaterial(m);
-      }
+      // Appearance: the body's own colour and finish.
+      Graphic3d_MaterialAspect m;
+      if (appearanceMaterial(b.color, m)) s->SetMaterial(m);
     }
     if (ghosted_) s->SetTransparency(0.78);
     if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
@@ -1289,15 +1309,12 @@ void Viewport::rebuild() {
     // Appearance on single faces, over the body's own (same finish, edges kept).
     if (!coloured.IsNull())
       for (const auto& [ref, colour] : b.faceColors) {
-        const QColor q(QString::fromStdString(colour));
-        if (!q.isValid()) continue;
+        Graphic3d_MaterialAspect m;
+        if (!appearanceMaterial(colour, m)) continue;
+        const Quantity_Color base = m.DiffuseColor();
         try {
           for (const auto& f : kernel::resolveFaces(shown, ref)) {
-            const Quantity_Color base(q.redF(), q.greenF(), q.blueF(), Quantity_TOC_sRGB);
             Handle(AIS_ColoredDrawer) dr = coloured->CustomAspects(f);
-            Graphic3d_MaterialAspect m = bodyMaterial();
-            m.SetDiffuseColor(base);
-            m.SetAmbientColor(Quantity_Color(base.Rgb() * 0.45f));
             dr->SetShadingAspect(new Prs3d_ShadingAspect());
             dr->ShadingAspect()->SetMaterial(m);
             dr->ShadingAspect()->SetColor(base);

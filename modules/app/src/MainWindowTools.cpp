@@ -347,6 +347,16 @@ void MainWindow::editAppearance() {
   connect(close, &QDialogButtonBox::rejected, d, &QDialog::reject);
   auto* form = new QFormLayout;
   form->addRow(tr("Apply To"), applyTo);
+  // Finish: how the colour shines (kept with it as "#rrggbb;finish").
+  auto* finish = new QComboBox;
+  finish->setObjectName(QStringLiteral("appearanceFinish"));
+  finish->addItem(tr("Satin"), QString());
+  finish->addItem(tr("Matte"), QStringLiteral("matte"));
+  finish->addItem(tr("Glossy"), QStringLiteral("glossy"));
+  finish->addItem(tr("Metallic"), QStringLiteral("metal"));
+  finish->setCurrentIndex(std::max(0, finish->findData(appearanceFinish_)));
+  connect(finish, &QComboBox::currentIndexChanged, d, [this, finish] { appearanceFinish_ = finish->currentData().toString(); });
+  form->addRow(tr("Finish"), finish);
   auto* lay = new QVBoxLayout(d);
   lay->setContentsMargins(10, 6, 10, 8);
   lay->addWidget(title);
@@ -374,7 +384,10 @@ void MainWindow::paintBody(const QString& body) {
     statusBar()->showMessage(tr("Appearance: pick a swatch first."), 3000);
     return;
   }
-  const std::string hex = appearanceColour_.toStdString();
+  const std::string hex = (appearanceColour_.isEmpty() || appearanceFinish_.isEmpty()
+                               ? appearanceColour_
+                               : appearanceColour_ + QLatin1Char(';') + appearanceFinish_)
+                              .toStdString();
   if (auto err = session_.setBodyLooks({body.toStdString()}, &hex, nullptr); !err.empty())
     statusBar()->showMessage(qs(err), 4000);
 }
@@ -393,7 +406,10 @@ void MainWindow::paintFace(const QString& body, const TopoDS_Shape& face) {
     statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
     return;
   }
-  if (auto err = session_.setFaceColor(body.toStdString(), ref, appearanceColour_.toStdString()); !err.empty())
+  const QString spec = appearanceColour_.isEmpty() || appearanceFinish_.isEmpty()
+                           ? appearanceColour_
+                           : appearanceColour_ + QLatin1Char(';') + appearanceFinish_;
+  if (auto err = session_.setFaceColor(body.toStdString(), ref, spec.toStdString()); !err.empty())
     statusBar()->showMessage(qs(err), 4000);
 }
 
