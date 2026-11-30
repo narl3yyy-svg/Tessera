@@ -32,4 +32,10 @@ except RuntimeError as e:
     assert "flat" in str(e), e
 else:
     raise AssertionError("curved face extruded")
+# A face extruded into a body of its own: the body it came from is untouched.
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=2.0, height=2.0)
+cmd("tsr.feature.extrude", faces="1,1,2", target="Body1", distance=1.0, operation="New Body")
+assert abs(tsr.mass_properties("Body1")["volume"] - 8.0) < 1e-9
+assert abs(tsr.mass_properties("Body2")["volume"] - 4.0) < 1e-9
 print("api extrude faces: OK")
