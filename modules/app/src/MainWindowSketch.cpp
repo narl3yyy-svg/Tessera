@@ -116,7 +116,9 @@ SketchEditor* MainWindow::editSketch(int featureId) {
     // Prefer the solved geometry stored by the last recompute.
     const auto rec = session_.document().sketch(f->name);
     s = sketch::Sketch::fromJson(rec ? rec->data : str("data"));
-    editor_ = new SketchEditor(session_, viewport_, qs(f->name), qs(str("plane")), offset, featureId, s, this);
+    // Where the last recompute put it (a sketch on a face follows the face).
+    const QString plane = rec ? qs(rec->plane) : qs(str("plane"));
+    editor_ = new SketchEditor(session_, viewport_, qs(f->name), plane, offset, featureId, s, this);
   } catch (const sketch::SketchError& e) {
     QMessageBox::warning(this, tr("Edit Sketch"), qs(e.what()));
     return nullptr;

@@ -405,7 +405,31 @@ public:
          .defaultValue = 0.0, .unit = Unit::Millimeter},
         {.id = "data", .label = "Geometry", .tooltip = "Sketch geometry and constraints (JSON).",
          .type = InputType::String, .defaultValue = std::string{}, .optional = true},
+        // The body face the sketch lies on ("Body1|<face reference>"), found
+        // when it is made; the sketch follows that face when the body changes.
+        {.id = "face", .label = "Face", .tooltip = {}, .type = InputType::String, .defaultValue = std::string{},
+         .optional = true, .visibleWhen = "face=-"},
     };
+  }
+
+  // Outward normal frame of a flat face, or nothing.
+  static std::optional<gp_Pln> facePlane(const TopoDS_Shape& f) {
+    BRepAdaptor_Surface surf(TopoDS::Face(f), true);
+    if (surf.GetType() != GeomAbs_Plane) return std::nullopt;
+    gp_Pln pl = surf.Plane();
+    if (f.Orientation() == TopAbs_REVERSED) pl = gp_Pln(pl.Location(), pl.Axis().Direction().Reversed());
+    return pl;
+  }
+
+  // The plane `frame` moved onto `pl`: its origin and X direction projected.
+  static gp_Ax3 onto(const gp_Ax3& frame, const gp_Pln& pl) {
+    const gp_Dir n = pl.Axis().Direction();
+    const gp_Vec d(pl.Location(), frame.Location());
+    const gp_Pnt o = frame.Location().Translated(-gp_Vec(n) * d.Dot(gp_Vec(n)));
+    gp_Vec x(frame.XDirection());
+    x -= gp_Vec(n) * x.Dot(gp_Vec(n));
+    if (x.Magnitude() < 1e-9) return gp_Ax3(o, n);
+    return gp_Ax3(o, n, gp_Dir(x));
   }
   const CommandDef& def() const override { return def_; }
 
@@ -424,7 +448,31 @@ public:
   }
 
   void prepare(Inputs& in, CommandContext& ctx) const override {
-    if (getString(in, "name").empty()) in["name"] = docOf(ctx).nextSketchName();
+    const Document& doc = docOf(ctx);
+    if (getString(in, "name").empty()) in["name"] = doc.nextSketchName();
+    // On a body's flat face (a custom plane lying on one, facing the same
+    // way): remember the face, the largest such.
+    const std::string plane = getString(in, "plane");
+    if (stringOr(in, "face", "").empty() && plane.rfind("custom:", 0) == 0) {
+      gp_Ax3 frame;
+      try {
+        frame = doc.planeFrame(plane);
+      } catch (const DocumentError&) {
+        return;
+      }
+      double best = 0;
+      for (const auto& b : doc.bodies())
+        for (TopExp_Explorer x(b.shape, TopAbs_FACE); x.More(); x.Next()) {
+          const auto pl = facePlane(x.Current());
+          if (!pl || !pl->Axis().Direction().IsEqual(frame.Direction(), 1e-7) || pl->Distance(frame.Location()) > 1e-6)
+            continue;
+          const double a = kernel::massProperties(x.Current()).area;
+          if (a > best) {
+            best = a;
+            in["face"] = b.name + "|" + kernel::faceReference(b.shape, x.Current());
+          }
+        }
+    }
   }
 
   void apply(const Inputs& in, CommandContext& ctx) const override {
@@ -434,6 +482,19 @@ public:
     if (rec.name.empty()) rec.name = doc.nextSketchName();
     rec.plane = getString(in, "plane");
     rec.offset = getReal(in, "offset");
+    // Follow the face it was drawn on (left where it was if that face is gone).
+    if (const std::string face = stringOr(in, "face", ""); !face.empty()) {
+      const auto bar = face.find('|');
+      if (const auto b = bar == std::string::npos ? std::nullopt : doc.body(face.substr(0, bar))) {
+        try {
+          const auto faces = kernel::resolveFaces(b->shape, face.substr(bar + 1));
+          if (!faces.empty())
+            if (const auto pl = facePlane(faces.front()))
+              rec.plane = sketch::customPlaneSpec(onto(doc.planeFrame(rec.plane), *pl));
+        } catch (const std::exception&) {
+        }
+      }
+    }
     try {
       (void)doc.planeFrame(rec.plane, rec.offset);
       sketch::Sketch s = sketch::Sketch::fromJson(getString(in, "data"));

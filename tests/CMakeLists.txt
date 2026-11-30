@@ -42,6 +42,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_io_units.py)
   add_test(NAME api_timeline_groups
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_groups.py)
+  add_test(NAME api_sketch_on_face
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sketch_on_face.py)
   add_test(NAME api_surface
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface.py)
   add_test(NAME api_sheet_metal
