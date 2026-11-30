@@ -213,6 +213,20 @@ struct ConstructionAxis {
 struct SketchArcs {
   std::string sketch;
 };
+struct SketchPoints {
+  std::string sketch;
+};
+struct SketchPoint {
+  std::string sketch;
+  int index;
+};
+struct SketchFittedSplines {
+  std::string sketch;
+};
+struct SketchFittedSpline {
+  std::string sketch;
+  int index;
+};
 struct SketchArc {
   std::string sketch;
   int index;
@@ -612,7 +626,8 @@ void bindAdsk(py::module_& adsk) {
   py::class_<SketchCurves>(fusion, "SketchCurves")
       .def_property_readonly("sketchLines", [](const SketchCurves& c) { return SketchLines{c.sketch}; })
       .def_property_readonly("sketchCircles", [](const SketchCurves& c) { return SketchCircles{c.sketch}; })
-      .def_property_readonly("sketchArcs", [](const SketchCurves& c) { return SketchArcs{c.sketch}; });
+      .def_property_readonly("sketchArcs", [](const SketchCurves& c) { return SketchArcs{c.sketch}; })
+      .def_property_readonly("sketchFittedSplines", [](const SketchCurves& c) { return SketchFittedSplines{c.sketch}; });
 
   auto profilesOf = [](const std::string& name) {
     const auto rec = activeSession().document().sketch(name);
@@ -633,6 +648,7 @@ void bindAdsk(py::module_& adsk) {
   py::class_<Sketch>(fusion, "Sketch")
       .def_property_readonly("name", [](const Sketch& s) { return s.name; })
       .def_property_readonly("sketchCurves", [](const Sketch& s) { return SketchCurves{s.name}; })
+      .def_property_readonly("sketchPoints", [](const Sketch& s) { return SketchPoints{s.name}; })
       .def_property_readonly("profiles", [](const Sketch& s) { return Profiles{s.name}; });
 
   py::class_<Sketches>(fusion, "Sketches")
@@ -716,6 +732,40 @@ void bindAdsk(py::module_& adsk) {
            },
            py::arg("input"));
 
+  py::class_<SketchPoint>(fusion, "SketchPoint");
+  py::class_<SketchPoints>(fusion, "SketchPoints")
+      .def("add",
+           [](const SketchPoints& p, const Point3D& at) {
+             return editSketch(p.sketch, [&](nlohmann::json& d, auto& point) {
+               const int i = point(at.x, at.y);
+               d["entities"];   // a bare point: no curve
+               return SketchPoint{p.sketch, i};
+             });
+           },
+           py::arg("point"))
+      .def_property_readonly("count", [](const SketchPoints& p) {
+        const auto rec = activeSession().document().sketch(p.sketch);
+        return rec ? nlohmann::json::parse(rec->data).value("points", nlohmann::json::array()).size() : 0;
+      });
+  py::class_<SketchFittedSpline>(fusion, "SketchFittedSpline");
+  py::class_<SketchFittedSplines>(fusion, "SketchFittedSplines")
+      .def("add",
+           [](const SketchFittedSplines& s, py::object points) {
+             std::vector<Point3D> pts;
+             auto take = [&](const py::handle& h) { pts.push_back(h.cast<Point3D>()); };
+             if (py::isinstance<ObjectCollection>(points))
+               for (const auto& h : points.cast<const ObjectCollection&>().items) take(h);
+             else
+               for (const auto& h : points) take(h);
+             if (pts.size() < 2) throw std::runtime_error("a spline needs at least two points");
+             return editSketch(s.sketch, [&](nlohmann::json& d, auto& point) {
+               nlohmann::json fit = nlohmann::json::array();
+               for (const auto& p : pts) fit.push_back(point(p.x, p.y));
+               d["entities"].push_back({{"type", "spline"}, {"fit", fit}});
+               return SketchFittedSpline{s.sketch, static_cast<int>(d["entities"].size() - 1)};
+             });
+           },
+           py::arg("fitPoints"));
   py::class_<SketchArc>(fusion, "SketchArc");
   py::class_<SketchArcs>(fusion, "SketchArcs")
       .def("addByCenterStartSweep",

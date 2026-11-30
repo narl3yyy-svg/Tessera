@@ -99,4 +99,15 @@ root.features.extrudeFeatures.addSimple(s7.profiles.item(0), adsk.core.ValueInpu
                                         adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
 lo, hi = tsr.bounding_box(root.bRepBodies.item(1).name)
 assert abs(lo[2] - 3) < 1e-9 and abs(hi[2] - 4) < 1e-9, (lo, hi)
+# Points and a fitted spline closed by a line: one profile.
+s8 = root.sketches.add(root.xYConstructionPlane)
+before = s8.sketchPoints.count
+s8.sketchPoints.add(adsk.core.Point3D.create(20, 20, 0))
+assert s8.sketchPoints.count == before + 1
+pts = adsk.core.ObjectCollection.create()
+for x, y in ((10, 0), (11, 1), (12, 0)):
+    pts.add(adsk.core.Point3D.create(x, y, 0))
+s8.sketchCurves.sketchFittedSplines.add(pts)
+s8.sketchCurves.sketchLines.addByTwoPoints(adsk.core.Point3D.create(10, 0, 0), adsk.core.Point3D.create(12, 0, 0))
+assert s8.profiles.count == 1
 print("adsk sketch and extrude: OK")
