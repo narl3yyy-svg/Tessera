@@ -1275,6 +1275,16 @@ int main(int argc, char** argv) {
       // A second one, vertical, with a stacked limit tolerance.
       d->addDimension(QStringLiteral("right"), QPointF(0, -10), QPointF(0, 10), QPointF(-25, 0));
       d->setDimensionSuffix(2, QStringLiteral("+0.1/-0.05"));
+      // Base view Right: the Front view now shows the model's right side, so
+      // the front view is as wide as the model is deep.
+      const QSizeF rightBefore = d->viewSize(QStringLiteral("right"));
+      d->addSheet();
+      d->setBaseView(3);
+      const QSizeF frontNow = d->viewSize(QStringLiteral("front"));
+      d->removeSheet(1);
+      const bool baseOk = std::abs(frontNow.width() - rightBefore.width()) < 1e-6 &&
+                          std::abs(frontNow.height() - rightBefore.height()) < 1e-6 && d->sheetCount() == 1 &&
+                          std::abs(d->viewSize(QStringLiteral("right")).width() - rightBefore.width()) < 1e-6;
       // A second sheet: the same views, none of the first sheet's dimensions
       // or notes; back on the first, they are all there.
       const int dimsSheet1 = d->dimensionCount();
@@ -1300,7 +1310,7 @@ int main(int argc, char** argv) {
                   detail, centres, kept, parts, sheets, symbols);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

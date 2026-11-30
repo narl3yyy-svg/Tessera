@@ -2,6 +2,9 @@
 
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
+#include <BRepBuilderAPI_Transform.hxx>
+#include <gp_Ax3.hxx>
+#include <gp_Trsf.hxx>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -284,6 +287,12 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   angle_ = new QComboBox;
   angle_->addItems({tr("Third Angle"), tr("First Angle")});
   form->addRow(tr("Projection"), angle_);
+  base_ = new QComboBox;
+  base_->setObjectName(QStringLiteral("baseView"));
+  base_->addItems({tr("Front"), tr("Back"), tr("Left"), tr("Right"), tr("Top"), tr("Bottom")});
+  base_->setToolTip(tr("The side of the model the Front view shows; the other views are projected from it."));
+  form->addRow(tr("Base view"), base_);
+  for (const auto& b : bodies_) originals_.push_back(b.shape);
   scaleBox_ = new QComboBox;
   scaleBox_->setObjectName(QStringLiteral("scale"));
   scaleBox_->addItems({tr("Auto"), QStringLiteral("10:1"), QStringLiteral("5:1"), QStringLiteral("2:1"),
@@ -339,6 +348,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
 
   for (QComboBox* c : {sheet_, angle_, scaleBox_})
     connect(c, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
+  connect(base_, &QComboBox::currentIndexChanged, this, [this] {
+    applyBaseView();
+    rebuild();
+  });
   connect(section_, &QComboBox::currentIndexChanged, this, [this] {
     projections_.erase(QStringLiteral("section"));
     rebuild();
@@ -410,6 +423,26 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   rebuild();
   refreshTabs();
   view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio);
+}
+
+void DrawingWindow::setBaseView(int index) { base_->setCurrentIndex(std::clamp(index, 0, base_->count() - 1)); }
+
+// The bodies turned so the chosen side faces the viewer of the Front view
+// (toward -Y, right +X, up +Z).
+void DrawingWindow::applyBaseView() {
+  struct Side {
+    gp_Dir toward, right;
+  };
+  static const Side sides[] = {{gp_Dir(0, -1, 0), gp_Dir(1, 0, 0)},  {gp_Dir(0, 1, 0), gp_Dir(-1, 0, 0)},
+                               {gp_Dir(-1, 0, 0), gp_Dir(0, -1, 0)}, {gp_Dir(1, 0, 0), gp_Dir(0, 1, 0)},
+                               {gp_Dir(0, 0, 1), gp_Dir(1, 0, 0)},   {gp_Dir(0, 0, -1), gp_Dir(1, 0, 0)}};
+  const Side& s = sides[std::clamp(base_->currentIndex(), 0, 5)];
+  const gp_Dir up = s.toward.Crossed(s.right);
+  gp_Trsf turn;
+  turn.SetDisplacement(gp_Ax3(gp::Origin(), up, s.right), gp_Ax3(gp::Origin(), gp::DZ(), gp::DX()));
+  for (size_t i = 0; i < bodies_.size() && i < originals_.size(); ++i)
+    bodies_[i].shape = base_->currentIndex() == 0 ? originals_[i] : BRepBuilderAPI_Transform(originals_[i], turn, true).Shape();
+  projections_.clear();
 }
 
 QSizeF DrawingWindow::sheetSize() const {
@@ -701,6 +734,7 @@ QString DrawingWindow::sheetState() const {
   QJsonObject o;
   o[QStringLiteral("sheet")] = sheet_->currentIndex();
   o[QStringLiteral("projection")] = angle_->currentIndex();
+  o[QStringLiteral("base")] = base_->currentIndex();
   o[QStringLiteral("scale")] = scaleBox_->currentIndex();
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
@@ -741,7 +775,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
   if (o.isEmpty()) return;
   std::vector<std::unique_ptr<QSignalBlocker>> quiet;
-  for (QObject* w : std::initializer_list<QObject*>{sheet_, angle_, scaleBox_, front_, top_, right_, iso_, hidden_,
+  for (QObject* w : std::initializer_list<QObject*>{sheet_, angle_, base_, scaleBox_, front_, top_, right_, iso_, hidden_,
                                                     tangent_, dims_, centres_, parts_, section_, sectionAt_, detailScale_,
                                                     title_, number_, author_})
     quiet.push_back(std::make_unique<QSignalBlocker>(w));
@@ -750,6 +784,8 @@ void DrawingWindow::restoreSheet(const QString& json) {
   };
   index(sheet_, "sheet");
   index(angle_, "projection");
+  const int baseBefore = base_->currentIndex();
+  base_->setCurrentIndex(std::clamp(o[QLatin1String("base")].toInt(), 0, base_->count() - 1));
   index(scaleBox_, "scale");
   index(section_, "section");
   index(detailScale_, "detailScale");
@@ -788,6 +824,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
     notes_.push_back({pt(n[QLatin1String("at")]), n[QLatin1String("text")].toString()});
   }
   quiet.clear();
+  if (base_->currentIndex() != baseBefore) applyBaseView();
   projections_.erase(QStringLiteral("section"));
   rebuild();
 }

@@ -74,6 +74,13 @@ public:
   // Symbols drawn from notes "surface:<value>" and "weld:<size>[|<tail>]".
   int finishSymbolCount() const { return finishSymbols_; }
   int weldSymbolCount() const { return weldSymbols_; }
+  // Base view: 0 Front, 1 Back, 2 Left, 3 Right, 4 Top, 5 Bottom.
+  void setBaseView(int index);
+  // A standard view's size on the model (mm), as projected now.
+  QSizeF viewSize(const QString& key) {
+    const auto& p = projection(key);
+    return {(p.box[2] - p.box[0]) * 10, (p.box[3] - p.box[1]) * 10};
+  }
   // Sheets: each has its own size, views, dimensions and notes. A new sheet
   // starts with the current one's settings and title block, no dimensions.
   int sheetCount() const { return static_cast<int>(sheets_.size()); }
@@ -163,6 +170,11 @@ private:
   QComboBox* sheet_ = nullptr;
   QComboBox* scaleBox_ = nullptr;
   QComboBox* angle_ = nullptr;
+  // Base view: which side of the model the Front view shows (the model is
+  // turned so that side faces front; the other views follow).
+  QComboBox* base_ = nullptr;
+  std::vector<TopoDS_Shape> originals_;
+  void applyBaseView();
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   int partRows_ = 0;
