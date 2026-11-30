@@ -159,6 +159,10 @@ public:
   std::vector<std::pair<QString, QString>> drawings() const;
   QString setDrawings(const std::vector<std::pair<QString, QString>>& all);
   void keepDrawing(const QString& name, const QString& state);
+  // Hidden bodies and canvases: kept with the design when it is saved, and
+  // shown that way again when it is opened.
+  void keepViewState();
+  void applyViewState();
 private:
   void print3d();
   void insertFile();

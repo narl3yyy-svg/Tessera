@@ -255,6 +255,10 @@ public:
   // (empty: none). Needs a transaction.
   std::string textures() const;
   void setTextures(const std::string& json);
+  // What the design was showing when saved: JSON {"hiddenBodies": [...],
+  // "hiddenCanvases": [...]} (empty: everything shown). Needs a transaction.
+  std::string viewState() const;
+  void setViewState(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);

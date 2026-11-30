@@ -383,6 +383,13 @@ std::string Session::setBodyTexture(const std::string& body, const std::string& 
   return err;
 }
 
+std::string Session::setViewState(const std::string& json) {
+  if (doc_->viewState() == json) return {};
+  auto err = plainEdit(*doc_, "Show / Hide", [&] { doc_->setViewState(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::setSelectionSets(const std::string& json) {
   if (doc_->selectionSets() == json) return {};
   auto err = plainEdit(*doc_, "Selection Sets", [&] { doc_->setSelectionSets(json); });

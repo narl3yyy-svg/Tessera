@@ -315,6 +315,25 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("selection set of a component");
   (void)s.setSelectionSets({});
 
+  // A hidden body stays hidden when the design is saved and opened again.
+  {
+    QTemporaryDir tmpView;
+    const QString file = tmpView.filePath(QStringLiteral("view.tsr"));
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||
+        !s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 2.0}}).empty())
+      return fail("view state boxes");
+    w.viewport()->setBodyVisible(QStringLiteral("Body2"), false);
+    w.keepViewState();   // as saving does
+    s.save(file.toStdString());
+    w.viewport()->setBodyVisible(QStringLiteral("Body2"), true);
+    s.open(file.toStdString());
+    w.applyViewState();
+    if (w.viewport()->isBodyVisible(QStringLiteral("Body2")) || !w.viewport()->isBodyVisible(QStringLiteral("Body1")))
+      return fail("hidden body not kept with the design");
+    w.viewport()->setBodyVisible(QStringLiteral("Body2"), true);
+  }
+
   // A whole-number field takes an expression too: a circular pattern of 2 * 3.
   s.newDocument();
   if (!s.run("tsr.primitive.cylinder", {{"diameter", 0.5}, {"height", 1.0}, {"x", 3.0}}).empty()) return fail("peg");

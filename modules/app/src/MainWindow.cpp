@@ -2512,6 +2512,7 @@ void MainWindow::openPath(const QString& path) {
   if (!maybeSave()) return;
   try {
     session_.open(path.toStdString());
+    applyViewState();
     noteRecent(path);
     viewport_->fitAll();
   } catch (const std::exception& e) {
@@ -2529,6 +2530,7 @@ bool MainWindow::saveAs() {
 bool MainWindow::saveTo(const QString& path) {
   // An open drawing is kept with the design as it stands.
   for (auto* d : findChildren<DrawingWindow*>()) keepDrawing(d->drawingName(), d->state());
+  keepViewState();
   try {
     session_.save(path.toStdString());
     removeRecovery();   // saved: the autosaved copy is not needed
@@ -2541,12 +2543,39 @@ bool MainWindow::saveTo(const QString& path) {
   }
 }
 
+void MainWindow::keepViewState() {
+  nlohmann::json bodies = nlohmann::json::array(), canvases = nlohmann::json::array();
+  for (const auto& b : session_.document().bodies())
+    if (!viewport_->isBodyVisible(qs(b.name))) bodies.push_back(b.name);
+  for (const QString& c : hiddenCanvases_) canvases.push_back(c.toStdString());
+  const std::string json = bodies.empty() && canvases.empty()
+                               ? std::string()
+                               : nlohmann::json{{"hiddenBodies", bodies}, {"hiddenCanvases", canvases}}.dump();
+  (void)session_.setViewState(json);
+}
+
+void MainWindow::applyViewState() {
+  std::set<std::string> hidden;
+  hiddenCanvases_.clear();
+  try {
+    if (const std::string v = session_.document().viewState(); !v.empty()) {
+      const auto j = nlohmann::json::parse(v);
+      for (const auto& b : j.value("hiddenBodies", nlohmann::json::array())) hidden.insert(b.get<std::string>());
+      for (const auto& c : j.value("hiddenCanvases", nlohmann::json::array())) hiddenCanvases_.insert(qs(c.get<std::string>()));
+    }
+  } catch (const std::exception&) {
+  }
+  for (const auto& b : session_.document().bodies()) viewport_->setBodyVisible(qs(b.name), !hidden.count(b.name));
+  refresh();
+}
+
 void MainWindow::openFile() {
   if (!maybeSave()) return;
   const QString path = QFileDialog::getOpenFileName(this, tr("Open Design"), QString(), kFilter);
   if (path.isEmpty()) return;
   try {
     session_.open(path.toStdString());
+    applyViewState();
     noteRecent(path);
     viewport_->fitAll();
   } catch (const std::exception& e) {
@@ -2668,6 +2697,7 @@ void MainWindow::offerRecovery() {
     if (!maybeSave()) return;
     try {
       session_.open(newest.tsr.toStdString());
+      applyViewState();
       // Save goes where the design came from (or asks, for an unsaved one).
       session_.setPath(newest.original.isEmpty() ? std::nullopt
                                                  : std::optional<std::filesystem::path>(newest.original.toStdString()));
