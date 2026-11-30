@@ -219,7 +219,13 @@ void MainWindow::updateDragArrow() {
       v[i] = active_->realInput(in).value_or(0.0);
       texts << active_->displayText(in);
     }
-    const gp_Pnt origin((bb.min.x + bb.max.x) / 2 + v[0], (bb.min.y + bb.max.y) / 2 + v[1], (bb.min.z + bb.max.z) / 2 + v[2]);
+    gp_Pnt centre((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2);
+    // Set Pivot: the triad sits on the picked point.
+    if (type != QLatin1String("Translate")) {
+      const QStringList xyz = active_->textInput(QStringLiteral("pivot")).section(QLatin1Char(';'), 0, 0).split(QLatin1Char(','));
+      if (xyz.size() == 3) centre = gp_Pnt(xyz[0].toDouble(), xyz[1].toDouble(), xyz[2].toDouble());
+    }
+    const gp_Pnt origin(centre.X() + v[0], centre.Y() + v[1], centre.Z() + v[2]);
     viewport_->setTriad(origin, v, texts);
     return;
   }

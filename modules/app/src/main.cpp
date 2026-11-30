@@ -292,6 +292,18 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       return fail("joint origin not placed");
   }
 
+  // Move/Copy: vertex clicks go to Pivot in Free Move, to Points in Point to Point.
+  if (auto* mv = w.startCommand(QString::fromLatin1(tsr::doc::kCmdMove))) {
+    const bool pivot = mv->verticesId() == "pivot";
+    mv->setInputForTest(QStringLiteral("moveType"), QStringLiteral("Point to Point"));
+    const bool points = mv->verticesId() == "points";
+    mv->reject();
+    QApplication::processEvents();
+    if (!pivot || !points) return fail("move pivot / points pick routing");
+  } else {
+    return fail("move dialog");
+  }
+
   // Inspect > Display Component Colors: on and off again from the ribbon menu.
   if (auto* cc = w.ribbon()->findChild<QAction*>(QStringLiteral("ui.componentColors"))) {
     cc->trigger();

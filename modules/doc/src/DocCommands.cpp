@@ -1720,6 +1720,9 @@ public:
         {.id = "points", .label = "Points", .tooltip = "Click the point that moves, then the point it moves to.",
          .type = InputType::Vertices, .defaultValue = std::string{}, .optional = true,
          .visibleWhen = "moveType=Point to Point"},
+        {.id = "pivot", .label = "Pivot", .tooltip = "Set Pivot: click a vertex (or a construction point) the angles "
+         "turn about. Empty: the centre of the objects.",
+         .type = InputType::Vertices, .defaultValue = std::string{}, .optional = true, .visibleWhen = "moveType=Free Move"},
         body, axis, oldAngle,
         {.id = "copy", .label = "Create Copy", .tooltip = "Keep the originals and add moved copies.",
          .type = InputType::Bool, .defaultValue = false}};
@@ -1739,6 +1742,8 @@ public:
     for (const auto& n : names)
       if (!doc.body(n)) return "Objects: '" + n + "' does not exist";
     const std::string type = in.count("moveType") ? getString(in, "moveType") : "Free Move";
+    if (type == "Free Move" && in.count("pivot") && splitNames(getString(in, "pivot")).size() > 1)
+      return "Pivot: click one point";
     if (type == "Point to Point" && splitNames(getString(in, "points")).size() < 2)
       return "Points: click the point to move from, then the point to move to";
     return {};
@@ -1829,6 +1834,11 @@ public:
       move = [d, axes](const TopoDS_Shape& s) { return kernel::moved(s, d, {}, axes[2], 0); };
     } else {
       const bool turn = type == "Free Move";
+      // Set Pivot: the angles turn about the picked point instead.
+      if (turn && in.count("pivot") && !getString(in, "pivot").empty()) {
+        const gp_Pnt p = pointOfPick(doc, splitNames(getString(in, "pivot")).front());
+        c = {p.X(), p.Y(), p.Z()};
+      }
       const double ax[3] = {turn ? real("xAngle") : 0.0, turn ? real("yAngle") : 0.0, turn ? real("zAngle") : 0.0};
       const double old = real("angle");
       const std::string oldAxis = in.count("axis") ? getString(in, "axis") : "Z";

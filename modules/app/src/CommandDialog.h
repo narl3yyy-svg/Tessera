@@ -54,7 +54,10 @@ public:
   // Joint origins: the next empty one is filled by a click (then the last one is replaced).
   bool hasJointOriginInput() const { return !jointIds_.empty(); }
   void pickJointOrigin(const QString& spec);
-  QString currentVertices() const { return stringInput(verticesId_); }
+  QString currentVertices() const { return stringInput(verticesId()); }
+  // The vertex input clicks go to: the first one shown (Move/Copy has Points
+  // for Point to Point and Pivot for Free Move).
+  std::string verticesId() const;
   void setVertices(const QString& v);
   bool hasBodiesInput() const;
   QStringList parameterNames() const;   // user parameters, for value suggestions
@@ -129,8 +132,7 @@ private:
   QLabel* facesLabel_ = nullptr;
   std::string facesId_;
   std::vector<std::pair<std::string, QLabel*>> jointIds_;
-  QLabel* verticesLabel_ = nullptr;
-  std::string verticesId_;
+  std::vector<std::pair<std::string, QLabel*>> verticesInputs_;
   QLabel* bodiesLabel_ = nullptr;
   std::string bodiesId_;
   QLabel* featuresLabel_ = nullptr;

@@ -62,3 +62,18 @@ near(box("Body1"), [2, -1, -1, 3, 0, 0])
 near(box("Body2"), [3, 0, 0, 4, 1, 1])
 assert tsr.features()[-1]["error"] == ""
 print("move triad: OK")
+
+# Set Pivot: Free Move angles turn about a picked vertex, not the centre.
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=1.0, height=1.0)            # corner (0, 0, 0)
+cmd("tsr.feature.move", zAngle=math.pi / 2, pivot="0.01,0,0")          # snaps to the corner
+m = tsr.features()[-1]
+assert m["error"] == "", m
+near(box(), [-1, 0, 0, 0, 2, 1])
+tsr.edit_feature(m["id"], pivot="")                                    # back to the centre
+near(box(), [0.5, -0.5, 0, 1.5, 1.5, 1])
+try:
+    cmd("tsr.feature.move", zAngle=1.0, pivot="0,0,0;2,0,0")
+    raise AssertionError("two pivots accepted")
+except Exception as e:
+    assert "Pivot" in str(e), e

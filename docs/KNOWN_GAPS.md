@@ -126,7 +126,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Move/Copy
 
-- Moves bodies (several at once), not components, faces or sketch objects. The triad is aligned with the world axes (it cannot be re-oriented or snapped to geometry). Rotate turns about a world or construction axis; Point to Point snaps each click to the nearest body corner (within 0.5 mm), else uses the clicked spot. No Point to Position.
+- Moves bodies (several at once), not components, faces or sketch objects. The triad is aligned with the world axes (it cannot be re-oriented); Free Move turns about the objects' centre or a vertex picked as Pivot (the pivot is not dragged with the triad). Rotate turns about a world or construction axis; Point to Point snaps each click to the nearest body corner (within 0.5 mm), else uses the clicked spot. No Point to Position.
 
 ## Surface
 

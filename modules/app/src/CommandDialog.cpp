@@ -428,8 +428,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
           facesId_ = id;
           clear->setObjectName(QStringLiteral("clearFaces"));
         } else if (in.type == InputType::Vertices) {
-          verticesLabel_ = label;
-          verticesId_ = id;
+          verticesInputs_.emplace_back(id, label);
           clear->setObjectName(QStringLiteral("clearVertices"));
         } else {
           bodiesLabel_ = label;
@@ -733,11 +732,14 @@ void CommandDialog::pickPlane(const QString& spec, const QString& label) {
   if (planeSelect_ && planeSelect_->isChecked()) planeSelect_->setChecked(false);
 }
 bool CommandDialog::hasEdgesInput() const { return !edgesId_.empty(); }
-bool CommandDialog::hasVerticesInput() const {
-  if (verticesId_.empty()) return false;
-  const InputDef* d = cmd_->def().input(verticesId_);
-  return !d || isInputVisible(*d, cmd_->inputs());
+std::string CommandDialog::verticesId() const {
+  for (const auto& [id, label] : verticesInputs_) {
+    const InputDef* d = cmd_->def().input(id);
+    if (!d || isInputVisible(*d, cmd_->inputs())) return id;
+  }
+  return {};
 }
+bool CommandDialog::hasVerticesInput() const { return !verticesId().empty(); }
 bool CommandDialog::hasFacesInput() const { return !facesId_.empty(); }
 bool CommandDialog::hasBodiesInput() const { return !bodiesId_.empty(); }
 
@@ -790,7 +792,7 @@ void CommandDialog::pickJointOrigin(const QString& spec) {
 }
 
 void CommandDialog::setVertices(const QString& v) {
-  if (!verticesId_.empty()) onInputChanged(verticesId_, v.toStdString());
+  if (const std::string id = verticesId(); !id.empty()) onInputChanged(id, v.toStdString());
   updateProfilesLabel();
 }
 
@@ -863,9 +865,12 @@ void CommandDialog::updateProfilesLabel() {
     const QStringList parts = spec.split(QLatin1Char('|'));
     label->setText(parts.size() < 2 ? tr("Click a face, edge or point") : tr("%1: %2").arg(parts[0], parts[1]));
   }
-  if (verticesLabel_) {
-    const int n = count(currentVertices());
-    verticesLabel_->setText(n == 0 ? tr("Click vertices in the canvas") : tr("%n vertex(es)", nullptr, n));
+  for (const auto& [id, label] : verticesInputs_) {
+    const int n = count(stringInput(id));
+    const InputDef* d = cmd_->def().input(id);
+    const bool one = d && d->id == "pivot";
+    label->setText(n == 0 ? (one ? tr("Centre of the objects (click a vertex)") : tr("Click vertices in the canvas"))
+                          : tr("%n vertex(es)", nullptr, n));
   }
   if (pointsLabel_) {
     const int n = count(stringInput(pointsId_));

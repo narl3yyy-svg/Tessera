@@ -650,10 +650,15 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
   }
   if (edge.ShapeType() == TopAbs_VERTEX) {
     if (!active_->hasVerticesInput()) return;
+    const QString ref = QString::fromStdString(kernel::vertexReference(edge));
+    // Move/Copy's pivot: one point, on any body (the objects stay as picked).
+    if (active_->verticesId() == "pivot") {
+      active_->setVertices(active_->currentVertices() == ref ? QString() : ref);
+      return;
+    }
     QStringList refs = active_->currentVertices().split(QLatin1Char(';'), Qt::SkipEmptyParts);
     if (!active_->currentBody().isEmpty() && active_->currentBody() != body) refs.clear();
     active_->pickBody(body);
-    const QString ref = QString::fromStdString(kernel::vertexReference(edge));
     if (refs.contains(ref)) {
       if (viewport_->boxPicking()) return;   // a box adds, never removes
       refs.removeAll(ref);
