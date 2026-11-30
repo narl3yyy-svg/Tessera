@@ -59,6 +59,9 @@ public:
   // put back (the views are made again from the bodies).
   QString state() const;
   void restore(const QString& json);
+  // A tolerance or text after hand-placed dimension `index`'s value.
+  void setDimensionSuffix(int index, const QString& suffix);
+  QStringList dimensionTexts() const;
   // A note: text on the sheet at `at` (sheet mm), kept with the drawing.
   void addNote(QPointF at, const QString& text);
   // Parts list rows drawn (one per component).
@@ -110,7 +113,11 @@ private:
     bool diameter = false;   // a: the circle's centre
     bool angle = false;      // c: the corner; a, b: a point on each arm
     QPointF c;
+    QString suffix;          // after the value: a tolerance (" ±0.1") or text
   };
+  int dimIndex_ = -1;        // the hand-placed dimension being drawn (its texts know it)
+  QString dimSuffix_;
+  void editDimensionSuffix(int index);
 
   void rebuild();
   QSizeF sheetSize() const;

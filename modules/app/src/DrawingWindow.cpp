@@ -51,7 +51,7 @@ constexpr double kGap = 20;          // mm between views
 constexpr double kBorder = 10;       // mm from the paper's edge to the frame
 constexpr double kTitleW = 180, kTitleH = 40;
 constexpr double kTextPx = 40;       // font size the text items are drawn at, scaled to mm
-constexpr int kLayer = 0, kCircle = 1, kCx = 2, kCy = 3, kR = 4, kA0 = 5, kA1 = 6, kTextH = 7;
+constexpr int kLayer = 0, kCircle = 1, kCx = 2, kCy = 3, kR = 4, kA0 = 5, kA1 = 6, kTextH = 7, kDimIndex = 8;
 
 struct Dir {
   const char* key;
@@ -556,6 +556,29 @@ void DrawingWindow::drawPartsList() {
   }
 }
 
+void DrawingWindow::editDimensionSuffix(int index) {
+  if (index < 0 || index >= static_cast<int>(userDims_.size())) return;
+  bool ok = false;
+  const QString t = QInputDialog::getText(this, tr("Dimension"), tr("Tolerance or text after the value (e.g. ±0.1, H7):"),
+                                          QLineEdit::Normal, userDims_[index].suffix.trimmed(), &ok);
+  if (!ok) return;
+  setDimensionSuffix(index, t);
+}
+
+void DrawingWindow::setDimensionSuffix(int index, const QString& suffix) {
+  if (index < 0 || index >= static_cast<int>(userDims_.size())) return;
+  userDims_[index].suffix = suffix.trimmed().isEmpty() ? QString() : QStringLiteral(" ") + suffix.trimmed();
+  rebuild();
+}
+
+QStringList DrawingWindow::dimensionTexts() const {
+  QStringList out;
+  for (QGraphicsItem* it : scene_->items(Qt::AscendingOrder))
+    if (it->data(kLayer).toString() == QLatin1String("DIMTEXT"))
+      if (auto* t = dynamic_cast<QGraphicsSimpleTextItem*>(it)) out << t->text();
+  return out;
+}
+
 void DrawingWindow::addNote(QPointF at, const QString& text) {
   notes_.push_back({at, text});
   rebuild();
@@ -607,6 +630,7 @@ QString DrawingWindow::state() const {
                             {QStringLiteral("aligned"), d.aligned},
                             {QStringLiteral("diameter"), d.diameter},
                             {QStringLiteral("angle"), d.angle},
+                            {QStringLiteral("suffix"), d.suffix},
                             {QStringLiteral("c"), QJsonArray{d.c.x(), d.c.y()}}});
   o[QStringLiteral("dimensions")] = dims;
   QJsonArray notes;
@@ -657,6 +681,7 @@ void DrawingWindow::restore(const QString& json) {
     UserDim u{d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
               pt(d[QLatin1String("at")]), d[QLatin1String("aligned")].toBool(), d[QLatin1String("diameter")].toBool()};
     u.angle = d[QLatin1String("angle")].toBool();
+    u.suffix = d[QLatin1String("suffix")].toString();
     u.c = pt(d[QLatin1String("c")]);
     userDims_.push_back(u);
   }
@@ -1036,9 +1061,12 @@ void DrawingWindow::rebuild() {
       if (v.key != QLatin1String("top") || !front_->isChecked())
         addLinear(v, b.bottomRight(), b.topRight(), QPointF(b.right() + 10, b.center().y()), false);
     }
-  for (const auto& d : userDims_)
+  for (size_t di = 0; di < userDims_.size(); ++di)
     for (auto& v : views_) {
+      const UserDim& d = userDims_[di];
       if (v.key != d.view) continue;
+      dimIndex_ = static_cast<int>(di);
+      dimSuffix_ = d.suffix;
       const double k = v.k;
       auto local = [&](QPointF m) { return QPointF((m.x() - v.cx) * k, -(m.y() - v.cy) * k); };
       if (d.angle) {
@@ -1049,6 +1077,8 @@ void DrawingWindow::rebuild() {
       } else {
         addLinear(v, local(d.a), local(d.b), local(d.at), d.aligned);
       }
+      dimIndex_ = -1;
+      dimSuffix_.clear();
     }
   drawPartsList();
   // Notes, on the sheet itself (left-aligned at their point).
@@ -1110,7 +1140,8 @@ void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, boo
   if (QPointF::dotProduct(mid - (a + b) / 2, n) < 0) n = -n;
   auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, formatLength(len, v.k), mid + n * 2.6, 3.5, rotation, "DIMTEXT");
+  auto* t = text(nullptr, scene_, formatLength(len, v.k) + dimSuffix_, mid + n * 2.6, 3.5, rotation, "DIMTEXT");
+  t->setData(kDimIndex, dimIndex_);
   attach(v.group, l);
   attach(v.group, h);
   attach(v.group, t);
@@ -1158,8 +1189,9 @@ void DrawingWindow::addAngle(ViewInfo& v, QPointF corner, QPointF a, QPointF b, 
   if (label.endsWith(QLatin1String(".0"))) label.chop(2);
   auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, label + QStringLiteral("°"), on(a0 + sweep / 2) + (on(a0 + sweep / 2) - corner) / r * 3.5,
+  auto* t = text(nullptr, scene_, label + QStringLiteral("°") + dimSuffix_, on(a0 + sweep / 2) + (on(a0 + sweep / 2) - corner) / r * 3.5,
                  3.5, 0, "DIMTEXT");
+  t->setData(kDimIndex, dimIndex_);
   attach(v.group, l);
   attach(v.group, h);
   attach(v.group, t);
@@ -1173,7 +1205,9 @@ bool DrawingWindow::addAngleDimension(const QString& view, QPointF corner, QPoin
       d.angle = true;
       d.c = model(corner);
       userDims_.push_back(d);
+      dimIndex_ = static_cast<int>(userDims_.size()) - 1;
       addAngle(v, corner, a, b, at);
+      dimIndex_ = -1;
       return true;
     }
   return false;
@@ -1195,8 +1229,9 @@ void DrawingWindow::addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF 
   if (c.full) arrow(heads, c.c - u * c.r, -(onCircle - at));
   auto* li = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, (c.full ? QStringLiteral("⌀") + formatLength(2 * c.r, v.k) : QStringLiteral("R") + formatLength(c.r, v.k)), at + QPointF(shelf / 2, -2.6), 3.5, 0,
+  auto* t = text(nullptr, scene_, (c.full ? QStringLiteral("⌀") + formatLength(2 * c.r, v.k) : QStringLiteral("R") + formatLength(c.r, v.k)) + dimSuffix_, at + QPointF(shelf / 2, -2.6), 3.5, 0,
                  "DIMTEXT");
+  t->setData(kDimIndex, dimIndex_);
   attach(v.group, li);
   attach(v.group, h);
   attach(v.group, t);
@@ -1223,7 +1258,9 @@ bool DrawingWindow::addDimension(const QString& view, QPointF a, QPointF b, QPoi
       const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({view, model(a), model(b), model(at), false, false});
+      dimIndex_ = static_cast<int>(userDims_.size()) - 1;
       addLinear(v, a, b, at, false);
+      dimIndex_ = -1;
       return true;
     }
   return false;
@@ -1236,6 +1273,17 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
     const double f = std::pow(1.0015, w->angleDelta().y());
     view_->scale(f, f);
     return true;
+  }
+  if (event->type() == QEvent::MouseButtonDblClick && tool_ == Tool::Select) {
+    // A placed dimension's value: double-click to add a tolerance or text after it.
+    auto* m = static_cast<QMouseEvent*>(event);
+    const QPointF sp = view_->mapToScene(m->position().toPoint());
+    for (QGraphicsItem* it : scene_->items(sp)) {
+      const QVariant idx = it->data(kDimIndex);
+      if (it->data(kLayer).toString() != QLatin1String("DIMTEXT") || !idx.isValid() || idx.toInt() < 0) continue;
+      editDimensionSuffix(idx.toInt());
+      return true;
+    }
   }
   if (event->type() == QEvent::MouseButtonPress) {
     auto* m = static_cast<QMouseEvent*>(event);
@@ -1292,7 +1340,9 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({v.key, model(c.c), model(c.c), model(at), false, true});
+      dimIndex_ = static_cast<int>(userDims_.size()) - 1;
       addDiameter(v, c, at);
+      dimIndex_ = -1;
       setTool(Tool::Dimension);
       return true;
     }
@@ -1310,7 +1360,9 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({v.key, model(picks_[0].second), model(picks_[1].second), model(at), aligned, false});
+      dimIndex_ = static_cast<int>(userDims_.size()) - 1;
       addLinear(v, picks_[0].second, picks_[1].second, at, aligned);
+      dimIndex_ = -1;
       setTool(Tool::Dimension);
       return true;
     }
@@ -1457,7 +1509,12 @@ bool DrawingWindow::exportDxf(const QString& path) {
       num(20, H - c.y());
       num(30, 0);
       num(40, t->data(kTextH).toDouble());
-      pair(1, t->text());
+      // DXF's own codes for the symbols CAD programs expect: plus/minus, degree, diameter.
+      QString txt = t->text();
+      txt.replace(QStringLiteral("±"), QStringLiteral("%%p"))
+          .replace(QStringLiteral("°"), QStringLiteral("%%d"))
+          .replace(QStringLiteral("⌀"), QStringLiteral("%%c"));
+      pair(1, txt);
       num(50, -t->rotation());
       pair(72, QStringLiteral("1"));
       pair(73, QStringLiteral("2"));
