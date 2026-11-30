@@ -3,6 +3,9 @@
 
 #include "tsr/kernel/Io.h"
 #include <BRepClass3d_SolidClassifier.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include "tsr/kernel/Kernel.h"
 #include <TopoDS_Wire.hxx>
 #include <TopTools_HSequenceOfShape.hxx>
@@ -4707,9 +4710,15 @@ JointPick jointOrigin(const Document& doc, const std::string& spec, const char* 
 class RuleFillet final : public Command {
 public:
   RuleFillet() {
-    commonDef(def_, kCmdRuleFillet, "Rule Fillet", "Rounds every sharp edge of a body: inside corners, outside "
-              "corners, or both.", "fillet", "Modify");
+    commonDef(def_, kCmdRuleFillet, "Rule Fillet", "Rounds every sharp edge of a body (or round picked faces): "
+              "inside corners, outside corners, or both.", "fillet", "Modify");
     def_.inputs = {bodyInput(),
+                   choice("rule", "Rule", {"All Edges", "Between Faces"},
+                          "All Edges: every sharp edge of the body. Between Faces: the sharp edges where the picked "
+                          "faces meet the rest of the body."),
+                   {.id = "faces", .label = "Faces", .tooltip = "Click the faces whose outline is rounded.",
+                    .type = InputType::Faces, .defaultValue = std::string{}, .optional = true,
+                    .visibleWhen = "rule=Between Faces"},
                    {.id = "radius", .label = "Radius", .tooltip = {}, .type = InputType::Real, .defaultValue = 0.1,
                     .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true},
                    {.id = "fillets", .label = "Fillets", .tooltip = "Inside corners.", .type = InputType::Bool,
@@ -4721,15 +4730,43 @@ public:
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
     if (auto err = checkBody(in, docOf(ctx)); !err.empty()) return err;
     if (!getBool(in, "fillets") && !getBool(in, "rounds")) return "Fillets / Rounds: tick at least one";
+    if (in.count("rule") && getString(in, "rule") == "Between Faces" && getString(in, "faces").empty())
+      return "Faces: click the faces to round";
     return {};
   }
-  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body")); b && in.count("faces") && !getString(in, "faces").empty()) {
+      try {
+        in["faces"] = kernel::completeFaceReferences(b->shape, getString(in, "faces"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Faces: ") + e.what());
+      }
+    }
+  }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
     const std::string name = bodyName(in, doc);
     const TopoDS_Shape s = doc.body(name)->shape;
     try {
-      const auto edges = kernel::sharpEdges(s, getBool(in, "fillets"), getBool(in, "rounds"));
+      auto edges = kernel::sharpEdges(s, getBool(in, "fillets"), getBool(in, "rounds"));
+      if (in.count("rule") && getString(in, "rule") == "Between Faces") {
+        // Only the edges between a picked face and one that is not picked.
+        const auto picked = kernel::resolveFaces(s, getString(in, "faces"));
+        TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+        TopExp::MapShapesAndAncestors(s, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+        auto isPicked = [&](const TopoDS_Shape& f) {
+          return std::any_of(picked.begin(), picked.end(), [&](const TopoDS_Shape& p) { return p.IsSame(f); });
+        };
+        std::erase_if(edges, [&](const TopoDS_Shape& e) {
+          const int i = edgeFaces.FindIndex(e);
+          if (i == 0) return true;
+          int in = 0, out = 0;
+          for (TopTools_ListIteratorOfListOfShape it(edgeFaces(i)); it.More(); it.Next()) (isPicked(it.Value()) ? in : out)++;
+          return in == 0 || out == 0;
+        });
+      }
       if (edges.empty()) throw CommandError("Rule Fillet: the body has no such edges");
       doc.replaceBody(name, kernel::filletSets(s, {{edges, getReal(in, "radius")}}));
     } catch (const kernel::KernelError& e) {

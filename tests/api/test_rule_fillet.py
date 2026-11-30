@@ -43,3 +43,16 @@ try:
 except RuntimeError:
     pass
 print("rule fillet: OK")
+
+# Between Faces: only the boss's top outline is rounded (4 edges of 10 mm).
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=4.0, height=1.0)
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=1.5, y=1.5, z=1.0, operation="Join")
+base = vol()
+cmd("tsr.feature.ruleFillet", radius=0.1, rule="Between Faces", faces="2,2,2")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+lost = base - vol()
+edge = (1 - math.pi / 4) * 0.01 * 1.0
+assert 0.8 * 4 * edge < lost < 1.2 * 4 * edge, (lost, 4 * edge)
+print("rule fillet between faces: OK")
+
