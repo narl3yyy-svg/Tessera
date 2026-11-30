@@ -2,7 +2,15 @@
 // (surface bodies), never solids, except Stitch closing a watertight shell.
 #include "tsr/kernel/Kernel.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepGProp_Face.hxx>
+#include <TopoDS_Iterator.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <Geom_Surface.hxx>
+#include <TColgp_Array1OfPnt.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
@@ -38,6 +46,8 @@
 #include <TopoDS_Shell.hxx>
 #include <TopoDS_Wire.hxx>
 #include <gp_Ax1.hxx>
+#include <gp_Lin.hxx>
+#include <Precision.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 
@@ -360,6 +370,169 @@ TopoDS_Shape extendSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
       faces.push_back(extended);
     }
     return joinFaces(faces);
+  });
+}
+
+TopoDS_Shape ruledSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance,
+                          double angle, bool normal, bool flip) {
+  return guarded("Ruled", [&] {
+    if (edges.empty()) throw KernelError("Ruled: click the edges to start from");
+    if (std::abs(distance) < 1e-9) throw KernelError("Ruled: the distance must not be zero");
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    std::vector<TopoDS_Shape> strips;
+    for (const auto& picked : edges) {
+      const int ei = edgeFaces.FindIndex(picked);
+      if (ei == 0 || edgeFaces(ei).IsEmpty()) throw KernelError("Ruled: an edge is not on this body");
+      const TopoDS_Face face = TopoDS::Face(edgeFaces(ei).First());
+      // The edge as the face uses it: the face lies on its left.
+      TopoDS_Edge e = TopoDS::Edge(picked);
+      for (TopExp_Explorer x(face, TopAbs_EDGE); x.More(); x.Next())
+        if (x.Current().IsSame(picked)) {
+          e = TopoDS::Edge(x.Current());
+          break;
+        }
+      double a, b;
+      const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, face, a, b);
+      if (pc.IsNull()) throw KernelError("Ruled: an edge has no curve on its face");
+      const BRepAdaptor_Curve curve(e);
+      BRepGProp_Face prop(face);
+      const bool reversed = e.Orientation() == TopAbs_REVERSED;
+      const int n = 33;
+      TColgp_Array1OfPnt pts(1, n);
+      for (int i = 0; i < n; ++i) {
+        const double t = a + (b - a) * i / (n - 1);
+        gp_Pnt p;
+        gp_Vec tan;
+        curve.D1(t, p, tan);
+        if (reversed) tan.Reverse();
+        const gp_Pnt2d uv = pc->Value(t);
+        gp_Pnt sp;
+        gp_Vec nrm;
+        prop.Normal(uv.X(), uv.Y(), sp, nrm);   // outward, face orientation applied
+        if (tan.Magnitude() < 1e-12 || nrm.Magnitude() < 1e-12)
+          throw KernelError("Ruled: the edge's direction is undefined at a point");
+        tan.Normalize();
+        nrm.Normalize();
+        const gp_Vec out = tan.Crossed(nrm);   // away from the face, in its tangent plane
+        // Tangent: out, turning toward the normal. Normal: the normal, turning outward.
+        gp_Vec d = normal ? nrm * std::cos(angle) + out * std::sin(angle)
+                          : out * std::cos(angle) + nrm * std::sin(angle);
+        if (flip) d.Reverse();
+        pts.SetValue(i + 1, p.Translated(d * distance));
+      }
+      // A straight far edge when the points line up (a line on a flat or ruled face).
+      bool straight = curve.GetType() == GeomAbs_Line;
+      if (straight) {
+        const gp_Lin l(pts(1), gp_Dir(gp_Vec(pts(1), pts(n))));
+        for (int i = 2; i < n && straight; ++i) straight = l.Distance(pts(i)) < 1e-7;
+      }
+      TopoDS_Edge far;
+      if (straight) {
+        far = BRepBuilderAPI_MakeEdge(pts(1), pts(n)).Edge();
+      } else {
+        GeomAPI_PointsToBSpline fit(pts, 3, 8, GeomAbs_C2, 1e-6);
+        if (!fit.IsDone()) throw KernelError("Ruled: could not fit the strip's far edge");
+        far = BRepBuilderAPI_MakeEdge(fit.Curve()).Edge();
+      }
+      // Both edges run the same way (the edge's own parameter direction).
+      TopoDS_Edge nearE = TopoDS::Edge(picked);
+      nearE.Orientation(TopAbs_FORWARD);
+      BRepOffsetAPI_ThruSections ts(false, true, 1e-6);
+      ts.AddWire(BRepBuilderAPI_MakeWire(nearE).Wire());
+      ts.AddWire(BRepBuilderAPI_MakeWire(far).Wire());
+      ts.CheckCompatibility(false);
+      ts.Build();
+      if (!ts.IsDone()) throw KernelError("Ruled: the kernel could not make the strip");
+      strips.push_back(ts.Shape());
+    }
+    return joinFaces(strips);
+  });
+}
+
+TopoDS_Shape reverseNormal(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces) {
+  return guarded("Reverse Normal", [&] {
+    if (!isSurfaceBody(body)) throw KernelError("Reverse Normal: only surface bodies can be turned over");
+    // A new container holding the faces turned over: the document keeps shapes
+    // by their underlying geometry, so a bare Reversed() would not be stored.
+    BRep_Builder b;
+    std::vector<TopoDS_Shape> shells;
+    for (TopExp_Explorer ex(body, TopAbs_SHELL); ex.More(); ex.Next()) shells.push_back(ex.Current());
+    auto turned = [&](const TopoDS_Shape& f) {
+      const bool pick = faces.empty() ||
+                        std::any_of(faces.begin(), faces.end(), [&](const TopoDS_Shape& t) { return t.IsSame(f); });
+      return pick ? f.Reversed() : f;
+    };
+    TopoDS_Compound out;
+    b.MakeCompound(out);
+    for (const auto& sh : shells) {
+      TopoDS_Shell ns;
+      b.MakeShell(ns);
+      for (TopExp_Explorer ex(sh, TopAbs_FACE); ex.More(); ex.Next()) b.Add(ns, turned(ex.Current()));
+      b.Add(out, ns);
+    }
+    for (TopExp_Explorer ex(body, TopAbs_FACE, TopAbs_SHELL); ex.More(); ex.Next()) b.Add(out, turned(ex.Current()));
+    // One shell stands alone; a lone face stays wrapped (see above).
+    int n = 0;
+    TopoDS_Shape only;
+    for (TopoDS_Iterator it(out); it.More(); it.Next(), ++n) only = it.Value();
+    return n == 1 && only.ShapeType() == TopAbs_SHELL ? only : TopoDS_Shape(out);
+  });
+}
+
+TopoDS_Shape untrim(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, bool natural) {
+  return guarded("Untrim", [&] {
+    if (!isSurfaceBody(body)) throw KernelError("Untrim: only surface bodies can be untrimmed");
+    std::vector<TopoDS_Shape> targets = faces;
+    if (targets.empty())
+      for (TopExp_Explorer ex(body, TopAbs_FACE); ex.More(); ex.Next()) targets.push_back(ex.Current());
+    std::vector<TopoDS_Shape> out;
+    int changed = 0;
+    for (TopExp_Explorer ex(body, TopAbs_FACE); ex.More(); ex.Next()) {
+      const TopoDS_Face f = TopoDS::Face(ex.Current());
+      const bool pick = std::any_of(targets.begin(), targets.end(), [&](const TopoDS_Shape& t) { return t.IsSame(f); });
+      if (!pick) {
+        out.push_back(f);
+        continue;
+      }
+      const Handle(Geom_Surface) surf = BRep_Tool::Surface(f);
+      TopoDS_Face nf;
+      if (natural) {
+        double u0, u1, v0, v1;
+        surf->Bounds(u0, u1, v0, v1);
+        if (Precision::IsInfinite(u0) || Precision::IsInfinite(u1) || Precision::IsInfinite(v0) ||
+            Precision::IsInfinite(v1) || surf->IsUPeriodic() || surf->IsVPeriodic()) {
+          // Unbounded: the face's own parameter box, with periodic directions
+          // made whole.
+          double fu0, fu1, fv0, fv1;
+          BRepTools::UVBounds(f, fu0, fu1, fv0, fv1);
+          if (surf->IsUPeriodic()) { fu0 = u0; fu1 = u1; }
+          if (surf->IsVPeriodic()) { fv0 = v0; fv1 = v1; }
+          if (!Precision::IsInfinite(u0) && !surf->IsUPeriodic()) { fu0 = std::max(fu0, u0); fu1 = std::min(fu1, u1); }
+          u0 = fu0; u1 = fu1; v0 = fv0; v1 = fv1;
+        }
+        nf = BRepBuilderAPI_MakeFace(surf, u0, u1, v0, v1, 1e-6).Face();
+      } else {
+        const TopoDS_Wire outer = BRepTools::OuterWire(f);
+        int wires = 0;
+        for (TopExp_Explorer w(f, TopAbs_WIRE); w.More(); w.Next()) ++wires;
+        if (wires <= 1) {
+          out.push_back(f);
+          continue;
+        }
+        BRepBuilderAPI_MakeFace mf(surf, outer, true);
+        if (!mf.IsDone()) throw KernelError("Untrim: the kernel could not rebuild a face");
+        nf = mf.Face();
+        ShapeFix_Shape fix(nf);
+        fix.Perform();
+        nf = TopoDS::Face(fix.Shape());
+      }
+      if (f.Orientation() == TopAbs_REVERSED) nf.Reverse();
+      out.push_back(nf);
+      ++changed;
+    }
+    if (changed == 0) throw KernelError("Untrim: the faces have no holes to fill");
+    return joinFaces(out);
   });
 }
 

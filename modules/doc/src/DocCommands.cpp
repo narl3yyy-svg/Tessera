@@ -4984,6 +4984,150 @@ private:
   CommandDef def_;
 };
 
+// Ruled: a straight strip leaving picked edges, tangent or normal to the face.
+class SurfaceRuled final : public Command {
+public:
+  SurfaceRuled() {
+    surfaceDef(def_, kCmdSurfRuled, "Ruled", "Makes a strip of surface leaving edges: carrying on along the face "
+               "(Tangent) or square to it (Normal), turned by an angle.", "surf-ruled", "Create");
+    def_.inputs = {bodyInput(),
+                   {.id = "edges", .label = "Edges", .tooltip = "Click the edges the strip leaves from.",
+                    .type = InputType::Edges, .defaultValue = std::string{}},
+                   choice("ruledType", "Type", {"Tangent", "Normal"},
+                          "Tangent: carries on along the face. Normal: square to the face."),
+                   {.id = "distance", .label = "Distance", .tooltip = "How far the strip reaches.",
+                    .type = InputType::Real, .defaultValue = 0.5, .unit = Unit::Millimeter},
+                   {.id = "angle", .label = "Angle", .tooltip = "Turns the strip about the edge.",
+                    .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
+                   {.id = "flip", .label = "Flip", .tooltip = "The other way.", .type = InputType::Bool,
+                    .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto err = checkBody(in, docOf(ctx)); !err.empty()) return err;
+    if (getString(in, "edges").empty()) return "Edges: click the edges the strip leaves from";
+    if (std::abs(getReal(in, "distance")) < 1e-9) return "Distance: must not be zero";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (const auto b = doc.body(getString(in, "body"))) {
+      try {
+        in["edges"] = kernel::completeEdgeReferences(b->shape, getString(in, "edges"));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Edges: ") + e.what());
+      }
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    try {
+      const TopoDS_Shape s = doc.body(bodyName(in, doc))->shape;
+      storeSurface(doc,
+                   kernel::ruledSurface(s, kernel::resolveEdges(s, getString(in, "edges")), getReal(in, "distance"),
+                                        getReal(in, "angle"), getString(in, "ruledType") == "Normal",
+                                        in.count("flip") && getBool(in, "flip")),
+                   "Ruled");
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+// Faces of a surface body, picked or all of them, given optional face input.
+std::vector<TopoDS_Shape> optionalFaces(const TopoDS_Shape& s, const Inputs& in) {
+  const std::string f = in.count("faces") ? getString(in, "faces") : std::string{};
+  if (f.empty()) return {};
+  return kernel::resolveFaces(s, f);
+}
+void completeOptionalFaces(Inputs& in, const Document& doc) {
+  if (const auto b = doc.body(getString(in, "body")); b && in.count("faces") && !getString(in, "faces").empty()) {
+    try {
+      in["faces"] = kernel::completeFaceReferences(b->shape, getString(in, "faces"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Faces: ") + e.what());
+    }
+  }
+}
+
+class SurfaceReverseNormal final : public Command {
+public:
+  SurfaceReverseNormal() {
+    surfaceDef(def_, kCmdSurfReverseNormal, "Reverse Normal", "Turns a surface body's faces over so their front "
+               "faces the other way (it decides the side Thicken and Offset grow to).", "surf-reverse", "Modify");
+    def_.inputs = {bodyInput("body", "Surface", true),
+                   {.id = "faces", .label = "Faces", .tooltip = "None picked: every face of the body.",
+                    .type = InputType::Faces, .defaultValue = std::string{}, .optional = true}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    if (const auto b = doc.body(bodyName(in, doc)); b && !kernel::isSurfaceBody(b->shape))
+      return "Surface: '" + b->name + "' is a solid; only surface bodies can be turned over";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    defaultBody(in, docOf(ctx));
+    completeOptionalFaces(in, docOf(ctx));
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    try {
+      const TopoDS_Shape s = doc.body(name)->shape;
+      doc.replaceBody(name, kernel::reverseNormal(s, optionalFaces(s, in)));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
+class SurfaceUntrim final : public Command {
+public:
+  SurfaceUntrim() {
+    surfaceDef(def_, kCmdSurfUntrim, "Untrim", "Fills the holes in surface faces, or takes faces back out to the "
+               "full extent of their surface.", "surf-untrim", "Modify");
+    def_.inputs = {bodyInput("body", "Surface", true),
+                   {.id = "faces", .label = "Faces", .tooltip = "None picked: every face of the body.",
+                    .type = InputType::Faces, .defaultValue = std::string{}, .optional = true},
+                   choice("loops", "Loop Type", {"Internal Loops", "All"},
+                          "Internal Loops: fills holes. All: the face's whole surface, its outer edge too.")};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    if (const auto b = doc.body(bodyName(in, doc)); b && !kernel::isSurfaceBody(b->shape))
+      return "Surface: '" + b->name + "' is a solid; only surface bodies can be untrimmed";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    defaultBody(in, docOf(ctx));
+    completeOptionalFaces(in, docOf(ctx));
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    try {
+      const TopoDS_Shape s = doc.body(name)->shape;
+      doc.replaceBody(name, kernel::untrim(s, optionalFaces(s, in), getString(in, "loops") == "All"));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
 
 // ---------------------------------------------------------------------------
 // SHEET METAL tab. A sheet body carries its rules (thickness, bend radius,
@@ -5384,6 +5528,9 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<SurfaceUnstitch>());
   registry.add(std::make_unique<SurfaceTrim>());
   registry.add(std::make_unique<SurfaceExtend>());
+  registry.add(std::make_unique<SurfaceRuled>());
+  registry.add(std::make_unique<SurfaceReverseNormal>());
+  registry.add(std::make_unique<SurfaceUntrim>());
   // SHEET METAL tab.
   registry.add(std::make_unique<SheetFlange>());
   registry.add(std::make_unique<SheetEdgeFlange>());

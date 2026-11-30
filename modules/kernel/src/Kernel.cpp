@@ -2024,7 +2024,8 @@ TopoDS_Shape thicken(const std::vector<TopoDS_Shape>& faces, double thickness, b
     BRepBuilderAPI_Sewing sew(1e-6);
     for (const auto& f : faces) sew.Add(BRepBuilderAPI_Copy(f).Shape());
     sew.Perform();
-    TopoDS_Shape shell = sew.SewedShape();
+    // One face stays as it is: sewing would lose which way it faces.
+    TopoDS_Shape shell = faces.size() == 1 ? BRepBuilderAPI_Copy(faces.front()).Shape() : sew.SewedShape();
     double t = thickness;
     if (symmetric) {
       // Moved back by half, then thickened the whole way.

@@ -84,6 +84,9 @@ inline constexpr const char* kCmdSurfStitch = "tsr.surface.stitch";
 inline constexpr const char* kCmdSurfUnstitch = "tsr.surface.unstitch";
 inline constexpr const char* kCmdSurfTrim = "tsr.surface.trim";
 inline constexpr const char* kCmdSurfExtend = "tsr.surface.extend";
+inline constexpr const char* kCmdSurfRuled = "tsr.surface.ruled";
+inline constexpr const char* kCmdSurfReverseNormal = "tsr.surface.reverseNormal";
+inline constexpr const char* kCmdSurfUntrim = "tsr.surface.untrim";
 // SHEET METAL tab.
 inline constexpr const char* kCmdSheetFlange = "tsr.sheet.flange";
 inline constexpr const char* kCmdSheetEdgeFlange = "tsr.sheet.edgeFlange";

@@ -133,7 +133,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 - Surface bodies are faces and open shells; their volume is zero. Extrude / Revolve / Sweep / Loft make new bodies only (no Join with other surfaces, no Participant Bodies); Loft takes each sketch's curves as one chain (no rails); Sweep has no guide rails, twist or scale.
 - Patch fills one closed loop (flat, or a smooth fill touching the edges, C0: no tangency to the faces round it).
 - Trim removes the pieces under the clicks; it does not show the pieces before cutting. Extend is Natural only and extends the whole face's parameter range on that side: a face that was trimmed (holes, curved outlines) comes back untrimmed.
-- No Ruled Surface, Untrim, Reverse Normal, Fill or Boundary Surface yet.
+- Ruled: Tangent and Normal types with an angle (no Direction type); each edge gets its own strip, so strips from neighbouring edges meet at their corners but are not mitred, and the strips are a new body (not joined to the surface they leave). Untrim All on an unbounded surface (a plane) goes out to the face's own parameter box, not to infinity. No Fill or Boundary Surface yet.
 
 ## Sheet Metal
 

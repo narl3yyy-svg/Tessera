@@ -238,6 +238,18 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   QApplication::processEvents();
   if (std::abs(volume() - (8 - (1 - pi / 4) * (0.01 + 0.16) * 2)) > 1e-6) return fail("fillet sets volume");
 
+  // SURFACE > Ruled through the dialog: a strip leaving a picked edge, a new surface body.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");
+  auto* rl = w.startCommand(QString::fromLatin1(tsr::doc::kCmdSurfRuled));
+  if (!rl || !rl->hasEdgesInput()) return fail("ruled dialog");
+  rl->setEdges(QStringLiteral("1,0,2"));
+  if (!rl->setInputForTest(QStringLiteral("distance"), 5.0)) return fail("ruled distance");
+  rl->accept();
+  QApplication::processEvents();
+  if (s.document().bodies().size() != 2 || !tsr::kernel::isSurfaceBody(s.document().bodies().back().shape))
+    return fail("ruled made no surface body");
+
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.
   {
     QTemporaryDir tmp;

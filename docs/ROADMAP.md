@@ -20,7 +20,7 @@ Each phase ends with something usable; nothing below is promised by date.
 | P8 | **Drawings**: 2D drawings from the model with views, sections, dimensions, PDF/DXF output | **partly done** (standard and isometric views, title block, dimensions, PDF / DXF; no sections or details) |
 | P9 | **Inspect and appearance**: measure, section analysis, materials and appearances, physical properties | |
 | P10 | **Scripting parity**: the `adsk.core` / `adsk.fusion` API surface needed to run typical Fusion add-ins | |
-| P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend), SHEET METAL tab (flange with rules, edge flange, flat pattern) | **done** |
+| P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend, ruled, untrim, reverse normal), SHEET METAL tab (flange with rules, edge flange, flat pattern) | **done** |
 | later | Drawing sections, details, annotations | |
 
 Not planned: cloud storage/collaboration (designs are local files), anything that copies Autodesk branding,
@@ -34,7 +34,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Modify**: Fillet ✅ (constant, chord length, variable; selection sets with their own radius; setback corners still to come) · Chamfer ✅ · Shell ✅ · Combine ✅ · Split Body ✅ · Move/Copy ✅ (several bodies; Free Move triad: arrows, rings, plane squares; Translate; Rotate; Point to Point) · Scale ✅ · Remove ✅ · Press Pull ✅ · Draft ✅ (one side, two sides, symmetric) · Replace Face ✅ (to a plane or any face, extended) · Align ✅ (faces, edges, points; flip, angle) · Silhouette Split ✅ (cylinders, spheres; faces or solid body) · Offset Face ✅ · Replace Face · Split Face ✅ (plane, sketch curves) · Silhouette Split · Align · Delete (faces) ✅ · Physical Material ✅ (built-in, your own library, carried in designs; Material Editor) · Appearance ✅ (bodies and single faces; swatch panel) · Change Parameters (table) ✅ · Compute All ✅
 
-**Surface**: Extrude ✅ · Revolve ✅ · Sweep ✅ · Loft ✅ · Patch ✅ (sketch profiles, edge loops) · Offset ✅ · Stitch ✅ (closed: solid) · Unstitch ✅ · Trim ✅ (body or plane tool) · Extend ✅ (natural) · Thicken ✅ · Ruled · Untrim · Reverse Normal
+**Surface**: Extrude ✅ · Revolve ✅ · Sweep ✅ · Loft ✅ · Patch ✅ (sketch profiles, edge loops) · Offset ✅ · Stitch ✅ (closed: solid) · Unstitch ✅ · Trim ✅ (body or plane tool) · Extend ✅ (natural) · Thicken ✅ · Ruled ✅ (tangent / normal, angle) · Untrim ✅ (holes, or the whole surface) · Reverse Normal ✅
 
 **Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ · Bend · Unfold / Refold · Corner relief
 
