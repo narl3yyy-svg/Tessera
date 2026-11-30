@@ -1266,7 +1266,18 @@ void DrawingWindow::rebuild() {
     // to the joint at the point, the reference line, the triangle under it
     // with the size, and the tail with its note.
     if (n.text.startsWith(QLatin1String("weld:"), Qt::CaseInsensitive)) {
-      const QStringList parts = n.text.mid(5).split(QLatin1Char('|'));
+      QStringList parts = n.text.mid(5).split(QLatin1Char('|'));
+      // The weld's type, before its size: fillet (the default), V, bevel or square.
+      QString kind = QStringLiteral("fillet");
+      {
+        const QStringList words = parts.value(0).trimmed().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        static const QStringList kinds{QStringLiteral("fillet"), QStringLiteral("v"), QStringLiteral("bevel"),
+                                       QStringLiteral("square")};
+        if (!words.isEmpty() && kinds.contains(words.front().toLower())) {
+          kind = words.front().toLower();
+          parts[0] = words.mid(1).join(QLatin1Char(' '));
+        }
+      }
       const QPointF tip = n.at, r = tip + QPointF(8, -8);
       QPainterPath lines, head, tri;
       lines.moveTo(tip);
@@ -1278,9 +1289,26 @@ void DrawingWindow::rebuild() {
       head.lineTo(tip + u * 3 + nrm * 0.9);
       head.lineTo(tip + u * 3 - nrm * 0.9);
       head.closeSubpath();
-      tri.moveTo(r + QPointF(9, 0));
-      tri.lineTo(r + QPointF(9, 4));
-      tri.lineTo(r + QPointF(13, 0));
+      // The symbol under the line (the arrow side).
+      const QPointF c = r + QPointF(11, 0);
+      if (kind == QLatin1String("v")) {   // open at the line, the root below
+        tri.moveTo(c + QPointF(-2.5, 0));
+        tri.lineTo(c + QPointF(0, 4));
+        tri.lineTo(c + QPointF(2.5, 0));
+      } else if (kind == QLatin1String("bevel")) {   // one leg square to the line
+        tri.moveTo(c + QPointF(-1, 0));
+        tri.lineTo(c + QPointF(-1, 4));
+        tri.lineTo(c + QPointF(2, 0));
+      } else if (kind == QLatin1String("square")) {
+        tri.moveTo(c + QPointF(-1, 0));
+        tri.lineTo(c + QPointF(-1, 4));
+        tri.moveTo(c + QPointF(1, 0));
+        tri.lineTo(c + QPointF(1, 4));
+      } else {
+        tri.moveTo(r + QPointF(9, 0));
+        tri.lineTo(r + QPointF(9, 4));
+        tri.lineTo(r + QPointF(13, 0));
+      }
       if (parts.size() > 1) {   // the tail
         lines.moveTo(r + QPointF(22, 0));
         lines.lineTo(r + QPointF(25, -3));
