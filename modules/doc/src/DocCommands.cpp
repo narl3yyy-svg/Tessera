@@ -6152,7 +6152,14 @@ public:
     for (const auto& w : cf.walls) {
       Json m = Json::array();
       for (double v : w.toFlat) m.push_back(v);
-      walls.push_back({{"n", vecJson(xyzOf(w.normal))}, {"c", vecJson(xyzOf(w.centre))}, {"m", m}});
+      Json wj = {{"n", vecJson(xyzOf(w.normal))}, {"c", vecJson(xyzOf(w.centre))}, {"m", m}};
+      if (w.bendLength > 1e-12)   // the bend before it (see the Edge Flange's)
+        wj["bend"] = {{"p", static_cast<int>(walls.size()) - 1}, {"a", vecJson(xyzOf(w.bendA))},
+                      {"b", vecJson(xyzOf(w.bendB))}, {"s", vecJson(xyzOf(w.bendS))},
+                      {"n", vecJson(xyzOf(w.bendN))}, {"L", w.bendLength},
+                      {"ap", vecJson(xyzOf(w.bendAxisPoint))}, {"ad", vecJson(xyzOf(w.bendAxisDir))},
+                      {"turn", w.bendTurn}};
+      walls.push_back(wj);
     }
     for (const auto& [a, b] : cf.bendLines) bends.push_back({a.x, a.y, a.z, b.x, b.y, b.z});
     const Json js = {{"t", t}, {"r", r}, {"k", k}, {"walls", walls}, {"bends", bends}};
@@ -6540,7 +6547,22 @@ public:
       gp_Dir n(xyzOf(pw["n"]));
       n.Transform(move);
       const gp_Pnt c = mid.Translated(gp_Vec(across) * (b.allowance / 2 + 1e-3)).Transformed(move);
-      js["walls"].push_back({{"n", vecJson(n.XYZ())}, {"c", vecJson(c.XYZ())}, {"m", trsfJson(trsfOf(pw["m"]) * undo)}});
+      // The bend as it lies on the flat (see the Edge Flange's), its zone
+      // running the sheet's whole width.
+      const gp_Trsf pm = trsfOf(pw["m"]);
+      const gp_Pnt ep(xyzOf(b.edgePoint));
+      const gp_Vec along = gp_Vec(gp_Dir(xyzOf(b.lineDir))) * 1000.0;
+      const Json bendJs = {{"p", parent},
+                           {"a", vecJson(ep.Translated(-along).Transformed(pm).XYZ())},
+                           {"b", vecJson(ep.Translated(along).Transformed(pm).XYZ())},
+                           {"s", vecJson(gp_Dir(across).Transformed(pm).XYZ())},
+                           {"n", vecJson(gp_Dir(xyzOf(pw["n"])).Transformed(pm).XYZ())},
+                           {"L", b.allowance},
+                           {"ap", vecJson(gp_Pnt(xyzOf(b.axisPoint)).Transformed(pm).XYZ())},
+                           {"ad", vecJson(gp_Dir(xyzOf(b.axisDir)).Transformed(pm).XYZ())},
+                           {"turn", b.turn}};
+      js["walls"].push_back(
+          {{"n", vecJson(n.XYZ())}, {"c", vecJson(c.XYZ())}, {"m", trsfJson(pm * undo)}, {"bend", bendJs}});
     }
     doc.replaceBody(name, b.folded);
     doc.setBodySheet(name, js.dump(), body->flat, nominal);

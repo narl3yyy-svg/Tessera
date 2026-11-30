@@ -62,3 +62,33 @@ try:
 except RuntimeError as e:
     assert "face of the sheet" in str(e), e
 print("sheet bend: OK")
+
+# Cuts across the bend: on the folded sheet they unroll into the flat
+# pattern; cut flat (Unfold) they wrap round the bend on Refold.
+def bent():
+    tsr.new_document()
+    cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+        "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+        "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                     {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}], "constraints": []}))
+    cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+    cmd("tsr.sketch.create", plane="XY", offset=0.1, data=json.dumps({
+        "points": [[0, 0], [3, -1], [3, 4]], "entities": [{"type": "line", "p": [1, 2]}], "constraints": []}))
+    cmd("tsr.sheet.bend", body="Body1", sketch="Sketch2")
+
+
+bent()
+cmd("tsr.primitive.box", length=0.8, width=0.4, height=1.0, x=2.7, y=1.0, z=-0.5, operation="Cut")
+took = 1.2 - vol("Body1")
+assert took > 0.02, took
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+near(vol("Body2"), 1.2 - took, 2e-4)
+
+bent()
+cmd("tsr.sheet.unfold", body="Body1")
+slot = 0.4 * 1.0 * 0.1
+cmd("tsr.primitive.box", length=1.0, width=0.4, height=1.0, x=2.5, y=1.0, z=-0.5, operation="Cut")
+near(vol("Body1"), 1.2 - slot)
+cmd("tsr.sheet.refold", body="Body1")
+near(vol("Body1"), 1.2 - slot, 2e-4)
+print("bend: cuts across it OK")

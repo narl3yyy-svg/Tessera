@@ -434,6 +434,12 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double
 struct ContourWall {
   Vec3 normal, centre;          // its face normal and middle
   std::array<double, 12> toFlat;   // the move that lays it flat (gp_Trsf values, row by row)
+  // The bend before this wall, on the flat (bendLength 0: none): its zone's
+  // start edge (bendA to bendB), running bendS for bendLength, the sheet's
+  // normal there, and the axis it turns bendTurn about (laid flat with the
+  // wall before).
+  Vec3 bendA, bendB, bendS, bendN, bendAxisPoint, bendAxisDir;
+  double bendLength = 0, bendTurn = 0;
 };
 struct ContourFlange {
   TopoDS_Shape folded, flat;
@@ -453,6 +459,10 @@ struct SheetBend {
   std::array<double, 12> move;
   Vec3 across;          // unit, in the sheet, square to the line, toward the moving side
   double allowance = 0; // the bend's length on the neutral layer
+  // The bend itself: its axis and turn, and where its zone starts on the
+  // sheet before bending (a point on the line's face, the line's direction).
+  Vec3 axisPoint, axisDir, edgePoint, lineDir;
+  double turn = 0;
 };
 SheetBend bendSheet(const TopoDS_Shape& body, Vec3 point, Vec3 direction, Vec3 faceNormal, double thickness,
                     double radius, double kFactor, double angle, bool flip, bool otherSide);

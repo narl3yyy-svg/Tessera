@@ -73,3 +73,32 @@ try:
 except RuntimeError as e:
     assert "closed" in str(e), e
 print("contour flange: OK")
+
+# A cut across the bend unrolls into the flat; one made flat wraps round it.
+def vol(n="Body1"):
+    return tsr.mass_properties(n)["volume"]
+
+
+tsr.new_document()
+L_profile()
+cmd("tsr.sheet.contourFlange", distance=2.0, thickness=0.1, bendRadius=0.1, kFactor=0.5)
+full = vol()
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=0.4, x=3.5, y=-0.5, z=0.8, operation="Cut")
+took = full - vol()
+assert took > 0.02, took
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+near(vol("Body2"), full - took, 2e-4)
+tsr.undo()
+cmd("tsr.sheet.unfold", body="Body1")
+near(vol(), full - took, 2e-4)
+lo, hi = tsr.bounding_box("Body1")
+tsr.undo()
+tsr.undo()   # the cut too: cut it flat instead
+cmd("tsr.sheet.unfold", body="Body1")
+lo, hi = tsr.bounding_box("Body1")
+slot = 1.0 * 0.4 * 0.1
+cmd("tsr.primitive.box", length=1.0, width=2.0, height=0.4, x=3.3, y=lo[1] - 0.5, z=0.8, operation="Cut")
+near(vol(), full - slot)
+cmd("tsr.sheet.refold", body="Body1")
+near(vol(), full - slot, 2e-4)
+print("contour flange: cuts across the bend OK")

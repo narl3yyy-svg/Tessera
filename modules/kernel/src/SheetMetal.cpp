@@ -383,10 +383,12 @@ ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double
     // Flat: the walls one after another along X, each bend its length on the
     // neutral layer.
     double x = 0, phi = 0;
+    ContourWall pending;   // the bend for the next wall
     for (size_t i = 0; i + 1 < n; ++i) {
       if (i > 0) phi += corners[i].turn;
       const double len = (endA[i] - startA[i]).Modulus();
-      ContourWall w;
+      ContourWall w = pending;
+      pending = ContourWall{};
       const gp_Vec wn = worldDir(nl[i]);
       w.normal = {wn.X(), wn.Y(), wn.Z()};
       const gp_Pnt c = world((startA[i] + endA[i]) / 2 + nl[i] * (s * thickness / 2)).Translated(along / 2);
@@ -401,6 +403,19 @@ ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double
       x += len;
       if (i + 2 < n && corners[i + 1].bend) {
         const double ba = std::abs(corners[i + 1].turn) * (radius + kFactor * thickness);
+        {
+          const gp_Pnt a = O.Translated(gp_Vec(X) * x), b = a.Translated(along);
+          const gp_Pnt ap = world(corners[i + 1].centre).Transformed(m);
+          const gp_Dir ad = Z.Transformed(m);
+          pending.bendA = v3(a.XYZ());
+          pending.bendB = v3(b.XYZ());
+          pending.bendS = v3(X.XYZ());
+          pending.bendN = v3(Y.XYZ());
+          pending.bendAxisPoint = v3(ap.XYZ());
+          pending.bendAxisDir = v3(ad.XYZ());
+          pending.bendLength = ba;
+          pending.bendTurn = corners[i + 1].turn;
+        }
         const gp_Pnt b0 = O.Translated(gp_Vec(X) * (x + ba / 2));
         const gp_Pnt b1 = b0.Translated(along);
         out.bendLines.push_back({{b0.X(), b0.Y(), b0.Z()}, {b1.X(), b1.Y(), b1.Z()}});
@@ -485,6 +500,11 @@ SheetBend bendSheet(const TopoDS_Shape& body, Vec3 point, Vec3 direction, Vec3 f
       for (int c = 1; c <= 4; ++c) out.move[k++] = move.Value(r, c);
     out.across = v3(A.XYZ());
     out.allowance = ba;
+    out.axisPoint = v3(axis.Location().XYZ());
+    out.axisDir = v3(L.XYZ());
+    out.edgePoint = v3(edgePoint.XYZ());
+    out.lineDir = v3(L.XYZ());
+    out.turn = turn;
     return out;
   } catch (const Standard_Failure& e) {
     throw KernelError(std::string("Bend failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
