@@ -50,6 +50,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <QLabel>
 #include <QTreeWidget>
 
 #include <cmath>
@@ -364,6 +365,23 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (s.document().bodies().size() != 2) return fail("paste made no copy");
   s.newDocument();
   if (!w.pasteBodies().isEmpty() || s.document().bodies().size() != 1) return fail("paste into another design");
+
+  // Browser > Properties and Find in Timeline.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty() ||
+      !s.run("tsr.feature.fillet", {{"body", std::string("Body1")}, {"edges", std::string("1,0,2")}, {"radius", 0.2}}).empty())
+    return fail("properties body");
+  if (auto* pd = w.showBodyProperties(QStringLiteral("Body1"))) {
+    auto* vol = pd->findChild<QLabel*>(QStringLiteral("prop_Volume"));
+    const bool ok = vol && vol->text().endsWith(QStringLiteral("mm³")) && vol->text().toDouble() == 0 &&
+                    vol->text().section(QLatin1Char(' '), 0, 0).toDouble() > 7900;
+    if (!ok) std::fprintf(stderr, "props: %s\n", vol ? qPrintable(vol->text()) : "no label");
+    pd->close();
+    if (!ok) return fail("body properties volume");
+  } else {
+    return fail("body properties");
+  }
+  if (w.findInTimeline(QStringLiteral("Body1")) != s.document().features().back().id) return fail("find in timeline");
 
   // A hidden body stays hidden when the design is saved and opened again.
   {

@@ -167,6 +167,10 @@ public:
   // Copy / paste bodies (Ctrl+C / Ctrl+V); empty on success, else why not.
   QString copyBodies(QStringList names);
   QString pasteBodies();
+  // A body's physical properties in a window of their own (Browser: right-click, Properties).
+  QDialog* showBodyProperties(const QString& body);
+  // The feature that last changed a body, selected in the timeline; its id (0: none).
+  int findInTimeline(const QString& body);
 private:
   void print3d();
   void insertFile();

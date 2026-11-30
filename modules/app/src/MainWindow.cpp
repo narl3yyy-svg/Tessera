@@ -35,6 +35,8 @@
 #include <QCursor>
 #include <QSettings>
 #include <QClipboard>
+#include <QFormLayout>
+#include <QDialogButtonBox>
 #include "tsr/kernel/Io.h"
 #include <QMimeData>
 #include <QFileSystemWatcher>
@@ -1910,6 +1912,11 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       QAction* un = m.addAction(tr("Unisolate"), this, [this] { isolateBody({}); });
       un->setObjectName(QStringLiteral("browserUnisolate"));
     }
+    QAction* props = m.addAction(tr("Properties"), this, [this, body] { showBodyProperties(body); });
+    props->setObjectName(QStringLiteral("browserProperties"));
+    m.addAction(icon(QStringLiteral("history-marker")), tr("Find in Timeline"), this, [this, body] {
+      if (findInTimeline(body) == 0) statusBar()->showMessage(tr("No feature in the timeline changed that body."), 4000);
+    });
     // Texture: an image laid over the body's faces (an appearance).
     if (!editor_ && !active_) {
       const std::string name = body.toStdString();
@@ -2613,6 +2620,70 @@ bool MainWindow::saveTo(const QString& path) {
     QMessageBox::critical(this, tr("Save failed"), QString::fromStdString(e.what()));
     return false;
   }
+}
+
+QDialog* MainWindow::showBodyProperties(const QString& name) {
+  const auto b = session_.document().body(name.toStdString());
+  if (!b) return nullptr;
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("bodyProperties"));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  d->setWindowTitle(tr("Properties — %1").arg(qs(b->display)));
+  auto* form = new QFormLayout(d);
+  auto row = [&](const QString& label, const QString& value) {
+    auto* v = new QLabel(value);
+    v->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    v->setObjectName(QStringLiteral("prop_") + label);
+    form->addRow(label, v);
+  };
+  const auto mp = kernel::massProperties(b->shape);
+  const auto box = kernel::boundingBox(b->shape);
+  const auto topo = kernel::topologyCounts(b->shape);
+  const Unit u = lengthUnit();
+  const QString sym = qs(std::string(unitSymbol(u)));
+  const double k = fromInternal(1.0, u);   // cm -> the design's unit
+  auto num = [](double v) { return QString::number(v, 'g', 6); };
+  row(tr("Body"), qs(b->display));
+  const auto mat = session_.document().material(b->material);
+  row(tr("Material"), b->material.empty() ? tr("(none)") : qs(b->material));
+  if (mat) {
+    row(tr("Density"), QStringLiteral("%1 g/cm³").arg(num(mat->density)));
+    row(tr("Mass"), QStringLiteral("%1 g").arg(num(mp.volume * mat->density)));
+  }
+  row(tr("Volume"), QStringLiteral("%1 %2³").arg(num(mp.volume * k * k * k), sym));
+  row(tr("Area"), QStringLiteral("%1 %2²").arg(num(mp.area * k * k), sym));
+  row(tr("Center of Mass"), QStringLiteral("%1, %2, %3 %4")
+                                .arg(num(mp.centerOfMass.x * k), num(mp.centerOfMass.y * k), num(mp.centerOfMass.z * k), sym));
+  row(tr("Bounding Box"), QStringLiteral("%1 × %2 × %3 %4")
+                              .arg(num((box.max.x - box.min.x) * k), num((box.max.y - box.min.y) * k),
+                                   num((box.max.z - box.min.z) * k), sym));
+  row(tr("Faces / Edges / Vertices"),
+      QStringLiteral("%1 / %2 / %3").arg(topo.faces).arg(topo.edges).arg(topo.vertices));
+  if (mat && mat->youngs > 0) row(tr("Young's Modulus"), QStringLiteral("%1 GPa").arg(num(mat->youngs)));
+  if (mat && mat->yield > 0) row(tr("Yield Strength"), QStringLiteral("%1 MPa").arg(num(mat->yield)));
+  auto* close = new QDialogButtonBox(QDialogButtonBox::Close);
+  connect(close, &QDialogButtonBox::rejected, d, &QDialog::close);
+  form->addRow(close);
+  d->show();
+  return d;
+}
+
+int MainWindow::findInTimeline(const QString& body) {
+  // The last feature whose effect touched the body.
+  const auto all = session_.document().features();
+  int found = 0;
+  for (auto it = all.rbegin(); it != all.rend() && !found; ++it) {
+    const auto* e = session_.document().featureEffect(it->id);
+    if (e && e->bodies.count(body.toStdString())) found = it->id;
+  }
+  if (!found) return 0;
+  for (int i = 0; i < timeline_->count(); ++i)
+    if (timeline_->item(i)->data(kFeatureIdRole).toInt() == found) {
+      timeline_->setCurrentRow(i);
+      timeline_->scrollToItem(timeline_->item(i));
+      break;
+    }
+  return found;
 }
 
 void MainWindow::keepViewState() {
