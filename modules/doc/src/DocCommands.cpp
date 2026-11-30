@@ -5686,7 +5686,15 @@ public:
                     .type = InputType::Real, .defaultValue = 3.14159265358979323846 / 2, .unit = Unit::Degree,
                     .min = 0.0, .max = 3.14159265358979323846, .minExclusive = true},
                    {.id = "flip", .label = "Flip", .tooltip = "Bend toward the face the edge is on instead of away.",
-                    .type = InputType::Bool, .defaultValue = false}};
+                    .type = InputType::Bool, .defaultValue = false},
+                   choice("width", "Width", {"Full", "Offsets"},
+                          "Full: the whole edge. Offsets: stop short of each end of the edge."),
+                   {.id = "offset1", .label = "Offset (start)", .tooltip = "How far from the edge's start the flange begins.",
+                    .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
+                    .visibleWhen = "width=Offsets"},
+                   {.id = "offset2", .label = "Offset (end)", .tooltip = "How far from the edge's end the flange stops.",
+                    .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
+                    .visibleWhen = "width=Offsets"}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5745,7 +5753,9 @@ public:
       if (edge.IsNull()) throw CommandError("Edges: an edge is no longer on the body (two flanges on one edge?)");
       kernel::EdgeFlange ef;
       try {
-        ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"));
+        const bool partial = in.count("width") && getString(in, "width") == "Offsets";
+        ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"), partial ? getReal(in, "offset1") : 0.0,
+                                partial ? getReal(in, "offset2") : 0.0);
       } catch (const kernel::KernelError& e) {
         throw CommandError(e.what());
       }
@@ -5790,8 +5800,15 @@ public:
       {
         BRepAdaptor_Curve ec(TopoDS::Edge(edge));
         const gp_Vec half = gp_Vec(flatDir) * (bendLength / 2);
-        const gp_Pnt a = ec.Value(ec.FirstParameter()).Transformed(parent).Translated(half);
-        const gp_Pnt b = ec.Value(ec.LastParameter()).Transformed(parent).Translated(half);
+        gp_Pnt e0 = ec.Value(ec.FirstParameter()), e1 = ec.Value(ec.LastParameter());
+        if (in.count("width") && getString(in, "width") == "Offsets") {
+          const gp_Vec u(e0, e1);
+          const double len = u.Magnitude();
+          e0.Translate(u * (getReal(in, "offset1") / len));
+          e1.Translate(-u * (getReal(in, "offset2") / len));
+        }
+        const gp_Pnt a = e0.Transformed(parent).Translated(half);
+        const gp_Pnt b = e1.Transformed(parent).Translated(half);
         if (!js.contains("bends")) js["bends"] = Json::array();
         js["bends"].push_back({a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z()});
       }

@@ -96,4 +96,24 @@ holed = vol("Body1")
 cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
 near(vol("Body2"), holed)   # K = 0.5: the flat has the same volume, holes and all
 assert tsr.mass_properties("Body2")["faces"] == 6 + 2 + 1, tsr.mass_properties("Body2")
+
+# Width Offsets: a flange 20 mm wide, 10 mm in from each end of the 40 mm edge.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}],
+    "constraints": []}))
+cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1", height=1.0, width="Offsets", offset1=1.0, offset2=1.0)
+near(vol("Body1"), 1.2 + math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) * 2 + 0.1 * 1.0 * 2)
+lo, hi = tsr.bounding_box("Body1")
+near(lo[0], 0.0)   # the plate still runs the full 40 mm
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+near(vol("Body2"), 1.2 + 0.1 * (math.pi / 2 * 0.15 + 1.0) * 2)
+try:
+    tsr.edit_feature(tsr.features()[2]["id"], offset1=2.5, offset2=2.0)   # nothing left
+    raise AssertionError("offsets longer than the edge accepted")
+except RuntimeError:
+    pass
 print("sheet metal: OK")

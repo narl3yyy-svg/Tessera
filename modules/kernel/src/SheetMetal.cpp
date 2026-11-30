@@ -91,7 +91,7 @@ TopoDS_Shape sheetBase(const std::vector<TopoDS_Shape>& faces, Vec3 normal, doub
 }
 
 EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edgeShape, double thickness, double radius,
-                      double angle, double height, bool flip) {
+                      double angle, double height, bool flip, double offsetStart, double offsetEnd) {
   try {
     if (edgeShape.IsNull() || edgeShape.ShapeType() != TopAbs_EDGE) throw KernelError("Flange: click an edge");
     const TopoDS_Edge edge = TopoDS::Edge(edgeShape);
@@ -130,7 +130,17 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edgeShape, d
     const gp_Dir nF = useA ? na : nb, nS = useA ? nb : na;
     // The bend's profile: the strip of the side from the edge through the
     // thickness (not the whole side face, which may run on into other bends).
-    const gp_Pnt p0 = c.Value(c.FirstParameter()), p1 = c.Value(c.LastParameter());
+    gp_Pnt p0 = c.Value(c.FirstParameter()), p1 = c.Value(c.LastParameter());
+    // Partial width: the flange starts and stops short of the edge's ends.
+    if (offsetStart < 0 || offsetEnd < 0) throw KernelError("Flange: the offsets cannot be negative");
+    if (offsetStart + offsetEnd >= p0.Distance(p1) - 1e-7)
+      throw KernelError("Flange: the offsets leave no flange (they add up to the edge's length or more)");
+    {
+      const gp_Vec u(p0, p1);
+      const double len = u.Magnitude();
+      p0.Translate(u * (offsetStart / len));
+      p1.Translate(-u * (offsetEnd / len));
+    }
     const gp_Vec down = -gp_Vec(nF) * thickness;
     BRepBuilderAPI_MakePolygon poly(p0, p1, p1.Translated(down), p0.Translated(down), true);
     BRepBuilderAPI_MakeFace mf(poly.Wire(), true);

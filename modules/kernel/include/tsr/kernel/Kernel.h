@@ -391,8 +391,10 @@ struct EdgeFlange {
   Vec3 wallCentre;         // the middle of the new wall
   Vec3 parentNormal, parentPoint;   // the face the edge was on
 };
+// `offsetStart` / `offsetEnd`: how far short of the edge's ends the flange
+// stops (0, 0: the full edge).
 EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double thickness, double radius,
-                      double angle, double height, bool flip);
+                      double angle, double height, bool flip, double offsetStart = 0, double offsetEnd = 0);
 // Contour Flange: a sheet bent along an open chain of straight lines (the
 // points, in order, in a plane with normal `normal`): each corner becomes a
 // bend of inner radius `radius`, the material `thickness` thick on the left
