@@ -110,4 +110,23 @@ for x, y in ((10, 0), (11, 1), (12, 0)):
 s8.sketchCurves.sketchFittedSplines.add(pts)
 s8.sketchCurves.sketchLines.addByTwoPoints(adsk.core.Point3D.create(10, 0, 0), adsk.core.Point3D.create(12, 0, 0))
 assert s8.profiles.count == 1
+# An extrude's bodies, and Combine: a 10 mm cube cut from a 20 mm one.
+tsr.new_document()
+root = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).rootComponent
+def block(x0, size):
+    sk = root.sketches.add(root.xYConstructionPlane)
+    sk.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(x0, 0, 0),
+                                                     adsk.core.Point3D.create(x0 + size, size, 0))
+    return root.features.extrudeFeatures.addSimple(sk.profiles.item(0), adsk.core.ValueInput.createByReal(size),
+                                                   adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+big = block(0, 2.0).bodies.item(0)
+small = block(1.5, 1.0).bodies.item(0)
+assert abs(big.volume - 8) < 1e-9 and abs(small.volume - 1) < 1e-9, (big.volume, small.volume)
+tools = adsk.core.ObjectCollection.create()
+tools.add(small)
+ci = root.features.combineFeatures.createInput(big, tools)
+ci.operation = adsk.fusion.FeatureOperations.CutFeatureOperation
+ci.isKeepToolBodies = False
+root.features.combineFeatures.add(ci)
+assert root.bRepBodies.count == 1 and abs(root.bRepBodies.item(0).volume - 7.5) < 1e-9, root.bRepBodies.item(0).volume
 print("adsk sketch and extrude: OK")

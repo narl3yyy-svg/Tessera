@@ -232,6 +232,33 @@ struct SketchArc {
   int index;
 };
 enum class FeatureOperations { Join = 0, Cut = 1, Intersect = 2, NewBody = 3, NewComponent = 4 };
+struct CombineFeatures {};
+struct CombineFeatureInput {
+  std::size_t target;
+  std::vector<std::size_t> tools;
+  FeatureOperations op = FeatureOperations::Join;
+  bool keep = false;
+};
+struct CombineFeature {
+  std::string name;
+};
+// The bodies a feature made or changed, as they are now.
+struct FeatureBodies {
+  std::vector<std::size_t> bodies;
+};
+FeatureBodies featureBodies(const std::string& featureName) {
+  auto& doc = activeSession().document();
+  FeatureBodies out;
+  for (const auto& f : doc.features()) {
+    if (f.name != featureName) continue;
+    const auto* e = doc.featureEffect(f.id);
+    if (!e) break;
+    const auto bodies = doc.bodies();
+    for (size_t i = 0; i < bodies.size(); ++i)
+      if (e->bodies.count(bodies[i].name) && !e->bodies.at(bodies[i].name).second.IsNull()) out.bodies.push_back(i);
+  }
+  return out;
+}
 const char* operationName(FeatureOperations op) {
   return op == FeatureOperations::Join        ? "Join"
          : op == FeatureOperations::Cut       ? "Cut"
@@ -676,7 +703,59 @@ void bindAdsk(py::module_& adsk) {
       .value("NewComponentFeatureOperation", FeatureOperations::NewComponent);
 
   py::class_<ExtrudeFeature>(fusion, "ExtrudeFeature")
-      .def_property_readonly("name", [](const ExtrudeFeature& f) { return f.name; });
+      .def_property_readonly("name", [](const ExtrudeFeature& f) { return f.name; })
+      .def_property_readonly("bodies", [](const ExtrudeFeature& f) { return featureBodies(f.name); });
+  py::class_<FeatureBodies>(fusion, "BRepBodiesOfFeature")
+      .def_property_readonly("count", [](const FeatureBodies& b) { return b.bodies.size(); })
+      .def("item", [](const FeatureBodies& b, std::size_t i) -> py::object {
+        return i < b.bodies.size() ? py::cast(BRepBody{b.bodies[i]}) : py::none();
+      }, py::arg("index"))
+      .def("__len__", [](const FeatureBodies& b) { return b.bodies.size(); })
+      .def("__iter__", [](const FeatureBodies& b) {
+        py::list out;
+        for (auto i : b.bodies) out.append(BRepBody{i});
+        return py::iter(out);
+      });
+  py::class_<CombineFeatureInput>(fusion, "CombineFeatureInput")
+      .def_readwrite("isKeepToolBodies", &CombineFeatureInput::keep)
+      .def_property("operation", [](const CombineFeatureInput& i) { return i.op; },
+                    [](CombineFeatureInput& i, FeatureOperations op) { i.op = op; });
+  py::class_<CombineFeature>(fusion, "CombineFeature")
+      .def_property_readonly("name", [](const CombineFeature& f) { return f.name; });
+  py::class_<CombineFeatures>(fusion, "CombineFeatures")
+      .def("createInput",
+           [](const CombineFeatures&, const BRepBody& target, py::object tools) {
+             CombineFeatureInput in{target.index, {}, FeatureOperations::Join, false};
+             auto take = [&](const py::handle& h) { in.tools.push_back(h.cast<BRepBody>().index); };
+             if (py::isinstance<ObjectCollection>(tools))
+               for (const auto& h : tools.cast<const ObjectCollection&>().items) take(h);
+             else if (py::isinstance<BRepBody>(tools))
+               take(tools);
+             else
+               for (const auto& h : tools) take(h);
+             return in;
+           },
+           py::arg("targetBody"), py::arg("toolBodies"))
+      .def("add",
+           [](const CombineFeatures&, const CombineFeatureInput& in) {
+             const auto bodies = activeSession().document().bodies();
+             if (in.target >= bodies.size()) throw std::runtime_error("the target body no longer exists");
+             std::string tools;
+             for (auto t : in.tools) {
+               if (t >= bodies.size()) throw std::runtime_error("a tool body no longer exists");
+               tools += (tools.empty() ? "" : ";") + bodies[t].name;
+             }
+             tsr::Inputs cmd;
+             cmd["target"] = bodies[in.target].name;
+             cmd["tools"] = tools;
+             cmd["operation"] = std::string(in.op == FeatureOperations::Cut         ? "Cut"
+                                            : in.op == FeatureOperations::Intersect ? "Intersect"
+                                                                                    : "Join");
+             cmd["keep"] = in.keep;
+             raiseIfError(activeSession().run(doc::kCmdCombine, cmd));
+             return CombineFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
 
   // A profile as Tessera's commands take it: a point inside it.
   auto pickOf = [profilesOf](const std::string& sketchName, int index) {
@@ -829,7 +908,8 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; })
       .def_property_readonly("revolveFeatures", [](const Features&) { return RevolveFeatures{}; })
       .def_property_readonly("filletFeatures", [](const Features&) { return FilletFeatures{}; })
-      .def_property_readonly("chamferFeatures", [](const Features&) { return ChamferFeatures{}; });
+      .def_property_readonly("chamferFeatures", [](const Features&) { return ChamferFeatures{}; })
+      .def_property_readonly("combineFeatures", [](const Features&) { return CombineFeatures{}; });
 
   py::class_<Component>(fusion, "Component")
       .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; })
