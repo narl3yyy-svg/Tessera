@@ -950,6 +950,15 @@ void MainWindow::buildNavBar() {
     });
   }
   viewport_->setEnvironment(savedEnv);
+  QAction* shadow = displayMenu->addAction(tr("Ground Shadow"));
+  shadow->setObjectName(QStringLiteral("groundShadow"));
+  shadow->setCheckable(true);
+  shadow->setChecked(QSettings().value(QStringLiteral("view/groundShadow"), false).toBool());
+  viewport_->setGroundShadow(shadow->isChecked());
+  connect(shadow, &QAction::toggled, this, [this](bool on) {
+    QSettings().setValue(QStringLiteral("view/groundShadow"), on);
+    viewport_->setGroundShadow(on);
+  });
   QAction* darkTheme = displayMenu->addAction(tr("Dark theme"));
   darkTheme->setObjectName(QStringLiteral("darkTheme"));
   darkTheme->setCheckable(true);

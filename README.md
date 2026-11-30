@@ -73,7 +73,7 @@ never needs the network.
 | Sketch tools not on the ribbon | Click a panel title (*CREATE ▾*, *MODIFY ▾*, *CONSTRAINTS ▾*): its menu lists every tool in it, e.g. Ellipse, Conic Curve, the sketch patterns, Chamfer, Extend, Break, Move/Copy |
 | Standard views | Click the ViewCube (faces, edges, corners; drag it to orbit), or *Views* on the navigation bar; **F6** fits, **Home** resets |
 | Named views | Browser > *Named Views*: double-click TOP, FRONT, RIGHT, HOME or your own; right-click the folder > *New Named View* saves the current camera in the design |
-| Visual style | *Display > Visual Style* on the navigation bar: Shaded, Shaded with Hidden Edges, Shaded with Visible Edges Only (default), Wireframe, Wireframe with Hidden Edges, Wireframe with Visible Edges Only; *Display > Environment*: Grey Room, Dark Sky, White Studio, Warm Light (or the theme's) |
+| Visual style | *Display > Visual Style* on the navigation bar: Shaded, Shaded with Hidden Edges, Shaded with Visible Edges Only (default), Wireframe, Wireframe with Hidden Edges, Wireframe with Visible Edges Only; *Display > Environment*: Grey Room, Dark Sky, White Studio, Warm Light (or the theme's); *Display > Ground Shadow*: a soft shadow under the model |
 | Sketch | *Create Sketch*, click a plane or flat face, draw, **FINISH SKETCH** |
 | Give a shape exact sizes | After the first click type the value, **Tab** to the next box, **Enter** |
 | Pull a value in the canvas | Extrude, Press Pull, Fillet, Chamfer, Section Analysis: drag the blue arrow, or type into the box beside it (it applies as you type; Enter or OK) |
@@ -124,7 +124,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | **Surface** | Extend of trimmed faces keeping their trim, Fill / Boundary surface |
 | **Sheet Metal** | Bend along a sketch line, corner reliefs, Unfold / Refold, flat pattern following later cuts and holes |
 | **Drawings** | GD&T, tolerances, several sheets or drawings per design |
-| **Display** | Ground shadow; textured (image) appearances |
+| **Display** | Textured (image) appearances |
 
 **Not planned:** cloud storage or collaboration, user accounts and logins, telemetry, electronics / PCB design, CAM, simulation, rendering, mesh and plastic workspaces.
 

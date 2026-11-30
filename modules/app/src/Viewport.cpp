@@ -1,4 +1,8 @@
 #include "Viewport.h"
+#include <TopExp_Explorer.hxx>
+#include <gp_Pnt2d.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
+#include <Poly_Triangulation.hxx>
 #include <cstring>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <Image_PixMap.hxx>
@@ -1231,6 +1235,7 @@ void Viewport::rebuild() {
   updateHlr();
   buildAnalysis();
   applyPickModes();
+  rebuildShadow();
   if (!fittedOnce_ && !bodies_.empty()) {
     fittedOnce_ = true;
     fitAll();
@@ -1340,6 +1345,93 @@ void Viewport::glideTo(V3d_TypeOfOrientation o) {
 void Viewport::setStyle(Style s) {
   style_ = s;
   if (glReady_) rebuild();
+}
+
+void Viewport::setGroundShadow(bool on) {
+  if (groundShadow_ == on) return;
+  groundShadow_ = on;
+  if (glReady_) {
+    rebuildShadow();
+    redrawAll();
+  }
+}
+
+// Ground shadow: the visible bodies' outline seen from above (its convex
+// hull), laid just under the lowest point, in a few translucent layers that
+// grow outward so the edge looks soft. Not pickable.
+void Viewport::rebuildShadow() {
+  if (context_.IsNull()) return;
+  for (auto& o : shadowObjects_) context_->Remove(o, false);
+  shadowObjects_.clear();
+  if (!groundShadow_) return;
+  std::vector<gp_Pnt> nodes;
+  double zMin = 1e300, size = 0;
+  for (const auto& b : bodies_) {
+    if (hidden_[b.name]) continue;
+    BRepMesh_IncrementalMesh(b.shape, 0.05, false, 0.5, false);
+    for (TopExp_Explorer fx(b.shape, TopAbs_FACE); fx.More(); fx.Next()) {
+      TopLoc_Location loc;
+      const Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(fx.Current()), loc);
+      if (tri.IsNull()) continue;
+      for (int i = 1; i <= tri->NbNodes(); ++i) {
+        nodes.push_back(tri->Node(i).Transformed(loc.Transformation()));
+        zMin = std::min(zMin, nodes.back().Z());
+      }
+    }
+  }
+  if (nodes.size() < 3) return;
+  // Cast by a light high up behind the viewer's left: each point slides down
+  // that way onto the ground (z = the lowest point).
+  const gp_Vec light(0.35, 0.45, -1.0);
+  std::vector<gp_Pnt2d> pts;
+  for (const auto& p : nodes) {
+    const double drop = (p.Z() - zMin) / -light.Z();
+    pts.emplace_back(p.X() + light.X() * drop, p.Y() + light.Y() * drop);
+  }
+  std::sort(pts.begin(), pts.end(), [](const gp_Pnt2d& a, const gp_Pnt2d& b) {
+    return a.X() < b.X() || (a.X() == b.X() && a.Y() < b.Y());
+  });
+  auto cross = [](const gp_Pnt2d& o, const gp_Pnt2d& a, const gp_Pnt2d& b) {
+    return (a.X() - o.X()) * (b.Y() - o.Y()) - (a.Y() - o.Y()) * (b.X() - o.X());
+  };
+  std::vector<gp_Pnt2d> hull(2 * pts.size());
+  size_t k = 0;
+  for (size_t i = 0; i < pts.size(); ++i) {
+    while (k >= 2 && cross(hull[k - 2], hull[k - 1], pts[i]) <= 0) --k;
+    hull[k++] = pts[i];
+  }
+  for (size_t i = pts.size() - 1, t = k + 1; i > 0; --i) {
+    while (k >= t && cross(hull[k - 2], hull[k - 1], pts[i - 1]) <= 0) --k;
+    hull[k++] = pts[i - 1];
+  }
+  hull.resize(k > 0 ? k - 1 : 0);
+  if (hull.size() < 3) return;
+  gp_XY centre(0, 0);
+  for (const auto& p : hull) centre += p.XY();
+  centre /= static_cast<double>(hull.size());
+  for (const auto& p : hull) size = std::max(size, (p.XY() - centre).Modulus());
+  // Layers: the core darkest, wider ones fainter.
+  const double grow[] = {0.0, 0.04, 0.09};
+  const float clear[] = {0.62f, 0.78f, 0.88f};
+  for (int layer = 0; layer < 3; ++layer) {
+    BRepBuilderAPI_MakePolygon poly;
+    for (const auto& p : hull) {
+      gp_XY d = p.XY() - centre;
+      const double len = d.Modulus();
+      if (len > 1e-12) d *= (len + size * grow[layer]) / len;
+      poly.Add(gp_Pnt(centre.X() + d.X(), centre.Y() + d.Y(), zMin - size * 0.002 * (layer + 1)));
+    }
+    poly.Close();
+    BRepBuilderAPI_MakeFace face(poly.Wire(), true);
+    if (!face.IsDone()) continue;
+    Handle(AIS_Shape) s = new AIS_Shape(face.Face());
+    s->SetColor(Quantity_NOC_BLACK);
+    s->SetTransparency(clear[layer]);
+    s->Attributes()->SetFaceBoundaryDraw(false);
+    context_->Display(s, AIS_Shaded, -1, false);
+    context_->Deactivate(s);
+    shadowObjects_.push_back(s);
+  }
 }
 
 void Viewport::setBodiesGhosted(bool on) {

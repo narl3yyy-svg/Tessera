@@ -367,6 +367,16 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     QApplication::processEvents();
   }
 
+  // Display > Ground Shadow on and off.
+  if (auto* gs = w.findChild<QAction*>(QStringLiteral("groundShadow"))) {
+    const bool was = gs->isChecked();
+    gs->setChecked(!was);
+    if (w.viewport()->groundShadow() == was) return fail("ground shadow toggle");
+    gs->setChecked(was);
+  } else {
+    return fail("ground shadow entry");
+  }
+
   // Browser > Isolate: only that body shows; Unisolate puts the others back.
   s.newDocument();
   if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||

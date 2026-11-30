@@ -161,6 +161,9 @@ public:
   QImage capture();   // the canvas as an image
   // Bodies drawn see-through (while a sketch is being edited).
   void setBodiesGhosted(bool on);
+  // Display > Ground Shadow: a soft shadow on the ground under the bodies.
+  void setGroundShadow(bool on);
+  bool groundShadow() const { return groundShadow_; }
   bool gridVisible() const { return grid_; }
   void setOrbitTool(bool on);   // left-drag orbits instead of selecting
   void setPanTool(bool on);     // left-drag pans
@@ -457,6 +460,9 @@ private:
   bool leftDown_ = false;
   bool boxDrag_ = false;
   bool boxPicking_ = false;
+  bool groundShadow_ = false;
+  std::vector<Handle(AIS_InteractiveObject)> shadowObjects_;
+  void rebuildShadow();
   bool freeform_ = false;
   QPolygonF lasso_;
   bool paint_ = false;
