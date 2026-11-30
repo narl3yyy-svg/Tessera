@@ -1696,6 +1696,24 @@ gp_Ax3 planeOf(const Document& doc, const Inputs& in, const char* id = "plane", 
   }
 }
 
+// Planes picked from a body face ("face:<body>|<ref>"): their reference
+// completed, so later replays find the face again as it moves.
+void completeFacePlanes(Inputs& in, const Document& doc) {
+  for (const char* id : {"plane", "plane2"}) {
+    if (!in.count(id)) continue;
+    const auto* spec = std::get_if<std::string>(&in[id]);
+    if (!spec || spec->rfind("face:", 0) != 0) continue;
+    const auto bar = spec->find('|');
+    const auto b = bar == std::string::npos ? std::nullopt : doc.body(spec->substr(5, bar - 5));
+    if (!b) continue;
+    try {
+      in[id] = spec->substr(0, bar + 1) + kernel::completeFaceReferences(b->shape, spec->substr(bar + 1));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Plane: ") + e.what());
+    }
+  }
+}
+
 InputDef planeChoice(const char* tip, const char* id = "plane", const char* label = "Plane") {
   return InputDef{.id = id, .label = label, .tooltip = tip, .type = InputType::Plane, .defaultValue = std::string("XY")};
 }
@@ -2837,6 +2855,7 @@ public:
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
     if (getString(in, "name").empty()) in["name"] = docOf(ctx).nextPlaneName();
+    completeFacePlanes(in, docOf(ctx));
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
@@ -3109,6 +3128,7 @@ public:
     const Document& doc = docOf(ctx);
     if (getString(in, "name").empty())
       in["name"] = isAxis() ? doc.nextAxisName() : isPlane() ? doc.nextPlaneName() : doc.nextPointName();
+    completeFacePlanes(in, doc);
     if (!usesBody()) return;
     defaultBody(in, doc);
     if (const auto b = doc.body(getString(in, "body"))) {

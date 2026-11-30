@@ -100,3 +100,21 @@ try:
 except RuntimeError as e:
     assert "click the face" in str(e), e
 print("construct planes 2: OK")
+
+# A plane picked from a flat face follows the face: an offset plane 5 mm
+# above a box's top rises when the box is made taller.
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=2.0, height=1.0)
+cmd("tsr.construct.offsetPlane", plane="face:Body1|1,1,1", distance=0.5)
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+def plane_z():
+    pl = tsr.construction()["planes"][-1]
+    return pl
+first = plane_z()
+box = [f for f in tsr.features() if f["command"] == "tsr.primitive.box"][0]
+tsr.edit_feature(box["id"], height=3.0)
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+moved = plane_z()
+print("face plane:", first, moved)
+assert first != moved, (first, moved)
+print("plane on a face follows it: OK")

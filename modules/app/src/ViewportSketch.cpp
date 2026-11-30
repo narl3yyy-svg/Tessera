@@ -800,6 +800,15 @@ bool Viewport::handlePickSelection() {
       emit statusMessage(tr("That face is not flat; pick a flat face or an origin plane."));
       return true;
     }
+    if (facePlaneRefs_)
+      for (const auto& b : bodies_)
+        for (TopExp_Explorer x(b.shape, TopAbs_FACE); x.More(); x.Next())
+          if (x.Current().IsSame(face)) {
+            emit planePicked(QStringLiteral("face:") + QString::fromStdString(b.name) + QLatin1Char('|') +
+                                 QString::fromStdString(tsr::kernel::faceReference(b.shape, x.Current())),
+                             tr("face of %1").arg(QString::fromStdString(b.display)));
+            return true;
+          }
     emit planePicked(faceSketchSpec(face), tr("face"));
     return true;
   }

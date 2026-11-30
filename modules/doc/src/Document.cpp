@@ -1440,6 +1440,30 @@ std::string Document::nextPlaneName() const {
 }
 
 gp_Ax3 Document::planeFrame(const std::string& spec, double offset) const {
+  // A flat body face: "face:<body>|<face reference>", found again on the
+  // body as it is now (a plane picked from a face follows it).
+  if (spec.rfind("face:", 0) == 0) {
+    const auto bar = spec.find('|');
+    const auto b = bar == std::string::npos ? std::nullopt : body(spec.substr(5, bar - 5));
+    if (!b) throw DocumentError("plane: the body of that face no longer exists");
+    std::vector<TopoDS_Shape> faces;
+    try {
+      faces = kernel::resolveFaces(b->shape, spec.substr(bar + 1));
+    } catch (const kernel::KernelError& e) {
+      throw DocumentError(std::string("plane: ") + e.what());
+    }
+    if (faces.empty()) throw DocumentError("plane: that face no longer exists");
+    const TopoDS_Face face = TopoDS::Face(faces.front());
+    BRepAdaptor_Surface s(face, true);
+    if (s.GetType() != GeomAbs_Plane) throw DocumentError("plane: that face is not flat");
+    gp_Ax3 frame = s.Plane().Position();
+    if (face.Orientation() == TopAbs_REVERSED) frame = gp_Ax3(frame.Location(), frame.Direction().Reversed(), frame.XDirection());
+    // Its origin: the world origin's foot on the plane (as a sketch on the face has it).
+    const gp_Vec d(frame.Location(), gp_Pnt(0, 0, 0));
+    frame.SetLocation(gp_Pnt(0, 0, 0).Translated(-gp_Vec(frame.Direction()) * d.Dot(gp_Vec(frame.Direction()))));
+    frame.Translate(gp_Vec(frame.Direction()) * offset);
+    return frame;
+  }
   try {
     if (const auto p = plane(spec)) return sketch::planeFrame(p->spec, offset);
     return sketch::planeFrame(spec, offset);

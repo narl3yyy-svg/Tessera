@@ -90,6 +90,9 @@ public:
   int environment() const { return environment_; }
   // Plane picking may also pick a body by a curved face ("body:<name>").
   void setBodyPlanePicks(bool on) { bodyPlanePicks_ = on; }
+  // Flat faces picked as planes by reference ("face:<body>|<ref>"), so what
+  // is built on them follows the face (construction planes).
+  void setFacePlaneRefs(bool on) { facePlaneRefs_ = on; }
 
   // The six visual styles of the familiar tool's Display Settings.
   // ShadedEdges is "Shaded with Visible Edges Only", the default.
@@ -385,6 +388,7 @@ protected:
 private:
   int environment_ = 0;
   bool bodyPlanePicks_ = false;
+  bool facePlaneRefs_ = false;
   Handle(V3d_DirectionalLight) keyLight_, fillLight_;
   Handle(V3d_AmbientLight) ambientLight_;
 
