@@ -95,6 +95,10 @@ public:
   bool hasSelection() const { return !selection_.empty(); }
   // Ctrl+A: every curve of the sketch selected (with the Select tool).
   int selectAllCurves();
+  // Ctrl+C / Ctrl+V in the sketch: the selected curves copied, then a copy
+  // put down centred on the cursor (and selected). Returns how many.
+  int copySelection();
+  int pasteAtCursor();
   // Esc: abandons the current drawing step, then the tool.
   // 3D Sketch (Sketch Palette): clicks snap to body corners anywhere in
   // space, so curves can leave the plane; double-click a point to set its height.
@@ -380,6 +384,7 @@ private:
   int chainStart_ = -1;           // first point of a line chain (once created)
   Hit hover_;
   std::vector<Hit> selection_;
+  std::vector<int> clipboard_;   // copied curves (this sketch)
   int dragPoint_ = -1;
   int dragLine_ = -1;
   double dragX_ = 0, dragY_ = 0;

@@ -295,6 +295,50 @@ void SketchEditor::resetSteps() {
   clearPreview();
 }
 
+int SketchEditor::copySelection() {
+  clipboard_.clear();
+  for (const auto& h : selection_)
+    if (h.kind == Hit::Entity && h.index >= 0 && h.index < static_cast<int>(sk_.entities.size()))
+      clipboard_.push_back(h.index);
+  if (!clipboard_.empty()) emit message(tr("Copied %n curve(s); Ctrl+V puts a copy at the cursor.", nullptr,
+                                           static_cast<int>(clipboard_.size())));
+  return static_cast<int>(clipboard_.size());
+}
+
+int SketchEditor::pasteAtCursor() {
+  std::vector<int> curves;
+  for (int i : clipboard_)
+    if (i >= 0 && i < static_cast<int>(sk_.entities.size())) curves.push_back(i);
+  if (curves.empty()) return 0;
+  // Centred where the cursor is: the copied curves' points' middle moves there.
+  double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+  auto take = [&](int p) {
+    if (p < 0 || p >= static_cast<int>(sk_.points.size())) return;
+    x0 = std::min(x0, sk_.points[p].x), x1 = std::max(x1, sk_.points[p].x);
+    y0 = std::min(y0, sk_.points[p].y), y1 = std::max(y1, sk_.points[p].y);
+  };
+  for (int i : curves) {
+    const auto& e = sk_.entities[i];
+    take(e.a), take(e.b), take(e.center);
+    for (int f : e.fit) take(f);
+  }
+  if (x0 > x1) return 0;
+  sketch::Placement place;
+  place.dx = cursorX_ - (x0 + x1) / 2;
+  place.dy = cursorY_ - (y0 + y1) / 2;
+  checkpoint();
+  std::vector<int> made;
+  if (const auto err = sketch::copyEntities(sk_, curves, place, &made); !err.empty()) {
+    undo_.pop_back();
+    emit message(QString::fromStdString(err));
+    return 0;
+  }
+  selection_.clear();
+  for (int i : made) selection_.push_back(Hit{Hit::Entity, i});
+  solveAndShow();
+  return static_cast<int>(made.size());
+}
+
 int SketchEditor::selectAllCurves() {
   if (tool_ != Tool::Select) setTool(Tool::Select);
   selection_.clear();

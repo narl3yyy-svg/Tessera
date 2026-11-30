@@ -267,6 +267,16 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   };
   const int tiedBefore = onCurve();
   if (ed->selectAllCurves() != static_cast<int>(ed->sketch().entities.size())) return fail("sketch select all");
+  {
+    // Copy two curves, paste them centred at the cursor.
+    const size_t n0 = ed->sketch().entities.size();
+    ed->hoverAt(-50, -50);
+    if (ed->copySelection() < 2 || ed->pasteAtCursor() != static_cast<int>(n0) ||
+        ed->sketch().entities.size() != 2 * n0)
+      return fail("sketch copy / paste");
+    ed->undo();
+    if (ed->sketch().entities.size() != n0) return fail("sketch paste undo");
+  }
   ed->setTool(Tool::Trim);
   ed->clickAt(30.5, 0);   // on the line, inside the circle
   if (ed->sketch().entities.size() != before + 3) return fail("trim did not split the line");

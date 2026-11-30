@@ -1165,7 +1165,11 @@ void MainWindow::buildShortcuts() {
     }
   // Copy / paste bodies (text fields keep their own Ctrl+C / Ctrl+V).
   add(QKeySequence::Copy, [this] {
-    if (editor_ || active_) return;
+    if (editor_) {
+      editor_->copySelection();
+      return;
+    }
+    if (active_) return;
     if (auto err = copyBodies(viewport_->selectedBodies()); !err.isEmpty()) statusBar()->showMessage(err, 4000);
   });
   add(QKeySequence::SelectAll, [this] {
@@ -1180,7 +1184,11 @@ void MainWindow::buildShortcuts() {
     viewport_->selectItems(all, {});
   });
   add(QKeySequence::Paste, [this] {
-    if (editor_ || active_) return;
+    if (editor_) {
+      editor_->pasteAtCursor();
+      return;
+    }
+    if (active_) return;
     if (auto err = pasteBodies(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
   });
 }
