@@ -364,6 +364,9 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     QApplication::processEvents();
     auto* slider = w.viewport()->findChild<QSlider*>(QStringLiteral("driveSlider"));
     if (!slider) return fail("drive slider");
+    auto* motion = w.viewport()->findChild<QComboBox*>(QStringLiteral("driveMotion"));
+    if (!motion || motion->count() != 1 || motion->currentData().toString() != QLatin1String("slide"))
+      return fail("drive motion choice");
     slider->setValue(-50);   // 5 mm down
     if (slider->value() != 0) return fail("contact did not stop the drive");
     slider->setValue(50);

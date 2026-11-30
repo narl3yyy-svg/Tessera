@@ -1491,7 +1491,12 @@ void MainWindow::driveJoints() {
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("driveOk"));
   auto* form = new QFormLayout;
+  // Which of the joint's motions the slider drives (a cylindrical joint
+  // turns and slides, a ball turns three ways ...).
+  auto* motionBox = new QComboBox;
+  motionBox->setObjectName(QStringLiteral("driveMotion"));
   form->addRow(tr("Joint"), jointBox);
+  form->addRow(tr("Drive"), motionBox);
   form->addRow(tr("Motion"), slider);
   form->addRow(QString(), value);
   form->addRow(QString(), play);
@@ -1510,15 +1515,13 @@ void MainWindow::driveJoints() {
   auto st = std::make_shared<State>();
   auto* timer = new QTimer(d);
   const Unit u = lengthUnit();
-  auto begin = [this, st, jointBox, slider, value, u] {
-    if (st->edit) st->edit->cancel();
-    st->edit = session_.editFeature(jointBox->currentData().toInt());
+  // Lengths (slides) and angles (turns) on the slider: tenths of a mm or a degree.
+  auto linear = [](const std::string& id) { return id == "slide" || id == "slide2"; };
+  auto selectMotion = [this, st, slider, u, linear] {
     if (!st->edit) return;
     const auto& in = st->edit->inputs();
-    const std::string type = std::get<std::string>(in.at("type"));
-    st->input = type == "Slider" ? "slide" : "rotation";
-    if (type == "Rigid") value->setText(tr("A rigid joint does not move."));
-    st->start = std::get<double>(in.at(st->input));
+    const auto it = in.find(st->input);
+    st->start = it != in.end() && std::holds_alternative<double>(it->second) ? std::get<double>(it->second) : 0.0;
     const QSignalBlocker b(slider);
     // Motion limits, when the joint has them, bound the slider.
     auto on = [&](const char* id) {
@@ -1530,20 +1533,46 @@ void MainWindow::driveJoints() {
       return it != in.end() && std::holds_alternative<double>(it->second) ? std::get<double>(it->second) : 0.0;
     };
     auto tick = [&](double v) {
-      return static_cast<int>(std::lround(st->input == "slide" ? fromInternal(v, u) * 10 : v * 1800.0 / 3.14159265358979323846));
+      return static_cast<int>(std::lround(linear(st->input) ? fromInternal(v, u) * 10 : v * 1800.0 / 3.14159265358979323846));
     };
     if (st->input == "slide" && on("slideLimits")) slider->setRange(tick(val("slideMin")), tick(val("slideMax")));
     else if (st->input == "rotation" && on("rotationLimits")) slider->setRange(tick(val("rotationMin")), tick(val("rotationMax")));
     else slider->setRange(-3600, 3600);
-    slider->setValue(static_cast<int>(std::lround(
-        st->input == "slide" ? fromInternal(st->start, u) * 10 : st->start * 1800.0 / 3.14159265358979323846)));
+    slider->setValue(tick(st->start));
     st->lastGood = slider->value();
   };
-  auto apply = [this, st, slider, value, u] {
+  auto begin = [this, st, jointBox, motionBox, value, selectMotion] {
+    if (st->edit) st->edit->cancel();
+    st->edit = session_.editFeature(jointBox->currentData().toInt());
     if (!st->edit) return;
-    const double v = st->input == "slide" ? toInternal(slider->value() / 10.0, u)
-                                          : slider->value() / 10.0 * 3.14159265358979323846 / 180.0;
-    value->setText(st->input == "slide" ? formatLength(v) : QStringLiteral("%1 deg").arg(slider->value() / 10.0, 0, 'f', 1));
+    const auto& in = st->edit->inputs();
+    const std::string type = std::get<std::string>(in.at("type"));
+    if (type == "Rigid") value->setText(tr("A rigid joint does not move."));
+    // The motions this type of joint has.
+    std::vector<std::pair<QString, QString>> motions;
+    if (type == "Slider") motions = {{tr("Slide"), QStringLiteral("slide")}};
+    else if (type == "Cylindrical" || type == "Pin-Slot")
+      motions = {{tr("Rotation"), QStringLiteral("rotation")}, {tr("Slide"), QStringLiteral("slide")}};
+    else if (type == "Planar")
+      motions = {{tr("Slide"), QStringLiteral("slide")}, {tr("Slide 2"), QStringLiteral("slide2")},
+                 {tr("Rotation"), QStringLiteral("rotation")}};
+    else if (type == "Ball")
+      motions = {{tr("Rotation"), QStringLiteral("rotation")}, {tr("Pitch"), QStringLiteral("pitch")},
+                 {tr("Yaw"), QStringLiteral("yaw")}};
+    else motions = {{tr("Rotation"), QStringLiteral("rotation")}};
+    {
+      const QSignalBlocker b(motionBox);
+      motionBox->clear();
+      for (const auto& [label, id] : motions) motionBox->addItem(label, id);
+    }
+    st->input = motions.front().second.toStdString();
+    selectMotion();
+  };
+  auto apply = [this, st, slider, value, u, linear] {
+    if (!st->edit) return;
+    const double v = linear(st->input) ? toInternal(slider->value() / 10.0, u)
+                                       : slider->value() / 10.0 * 3.14159265358979323846 / 180.0;
+    value->setText(linear(st->input) ? formatLength(v) : QStringLiteral("%1 deg").arg(slider->value() / 10.0, 0, 'f', 1));
     if (!st->edit->setInput(st->input, v).empty()) return;
     const std::string err = st->edit->preview();
     if (!err.empty()) statusBar()->showMessage(qs(err), 3000);
@@ -1553,8 +1582,8 @@ void MainWindow::driveJoints() {
         statusBar()->showMessage(tr("Contact: %1").arg(qs(hit)), 3000);
         const QSignalBlocker b(slider);
         slider->setValue(st->lastGood);
-        const double back = st->input == "slide" ? toInternal(st->lastGood / 10.0, u)
-                                                 : st->lastGood / 10.0 * 3.14159265358979323846 / 180.0;
+        const double back = linear(st->input) ? toInternal(st->lastGood / 10.0, u)
+                                              : st->lastGood / 10.0 * 3.14159265358979323846 / 180.0;
         if (st->edit->setInput(st->input, back).empty()) (void)st->edit->preview();
       } else {
         st->lastGood = slider->value();
@@ -1562,6 +1591,11 @@ void MainWindow::driveJoints() {
     }
     session_.notifyChanged();
   };
+  connect(motionBox, &QComboBox::currentIndexChanged, d, [st, motionBox, selectMotion, apply] {
+    st->input = motionBox->currentData().toString().toStdString();
+    selectMotion();
+    apply();
+  });
   connect(jointBox, &QComboBox::currentIndexChanged, d, [begin, apply] {
     begin();
     apply();
