@@ -74,6 +74,10 @@ public:
   std::string renameGroup(const std::string& group, const std::string& newName);
   // Ground / unground a component (one undo step; the joints replay).
   std::string setGrounded(const std::string& component, bool grounded);
+  // Configurations: replace the table (one undo step), or make a row the
+  // design's state (its parameter values and suppressions; one undo step).
+  std::string setConfigurations(const ConfigTable& t);
+  std::string activateConfiguration(const std::string& row);
 
   bool undo();
   bool redo();

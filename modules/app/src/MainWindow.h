@@ -143,6 +143,9 @@ private:
   void showCenterOfMass();
   void driveJoints();
 public:
+  QDialog* openConfigurations();   // CONFIGURE > Configurations
+private:
+public:
   // Inspect > Zebra / Draft / Curvature Map / Curvature Comb (0..3).
   QDialog* openAnalysis(int kind);
   QDialog* analysisPanel() const { return analysisPanel_; }

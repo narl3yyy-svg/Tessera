@@ -193,6 +193,48 @@ void bindTsr(py::module_& m) {
   }, py::arg("component"), py::arg("grounded") = true, "Ground or unground a component (joints then move the other part).");
   m.def("is_grounded", [](const std::string& component) { return activeSession().document().isGrounded(component); },
         py::arg("component"));
+  m.def("configurations", [] {
+    const auto t = activeSession().document().configurations();
+    py::dict d;
+    py::list cols, rows;
+    for (const auto& c : t.columns) {
+      py::dict cd;
+      cd["kind"] = c.kind;
+      cd["target"] = c.target;
+      cols.append(cd);
+    }
+    for (const auto& r : t.rows) {
+      py::dict rd;
+      rd["name"] = r.name;
+      rd["values"] = r.values;
+      rows.append(rd);
+    }
+    d["columns"] = cols;
+    d["rows"] = rows;
+    d["active"] = t.active;
+    return d;
+  }, "The configuration table: columns (kind 'parameter' or 'suppress', target), rows (name, values), active.");
+  m.def("set_configurations", [](const py::dict& d) {
+    tsr::doc::ConfigTable t;
+    if (d.contains("columns"))
+      for (const auto& c : d["columns"]) {
+        const py::dict cd = c.cast<py::dict>();
+        t.columns.push_back({cd["kind"].cast<std::string>(), py::str(cd["target"]).cast<std::string>()});
+      }
+    if (d.contains("rows"))
+      for (const auto& r : d["rows"]) {
+        const py::dict rd = r.cast<py::dict>();
+        tsr::doc::ConfigRow row{rd["name"].cast<std::string>(), {}};
+        for (const auto& v : rd["values"]) row.values.push_back(py::str(v).cast<std::string>());
+        row.values.resize(t.columns.size());
+        t.rows.push_back(std::move(row));
+      }
+    if (d.contains("active")) t.active = d["active"].cast<std::string>();
+    if (auto err = activeSession().setConfigurations(t); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("table"), "Replace the configuration table (one undo step).");
+  m.def("activate_configuration", [](const std::string& name) {
+    if (auto err = activeSession().activateConfiguration(name); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"), "Make a configuration the design's state (one undo step).");
   m.def("timeline_groups", [] {
     py::list out;
     for (const auto& g : activeSession().document().timelineGroups()) {

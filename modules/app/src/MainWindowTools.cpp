@@ -43,6 +43,8 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QStatusBar>
+#include <QTableWidget>
+#include <QHeaderView>
 #include <QVBoxLayout>
 
 #include <BRepAlgoAPI_Common.hxx>
@@ -101,7 +103,9 @@ void MainWindow::buildUiCommands() {
   add("Assemble", "ui.driveJoints", "Drive Joints", "motion", "Moves a joint through its range; Play animates it.", "",
       [this] { driveJoints(); });
   planned("Assemble", "ui.motionLink", "Motion Link", "motion");
-  planned("Configure", "ui.configure", "Configurations", "configure");
+  add("Configure", "ui.configure", "Configurations", "configure",
+      "Design variants in a table: each row sets parameter values and which features are suppressed.", "",
+      [this] { openConfigurations(); });
   add("Inspect", "ui.measure", "Measure", "measure", "Distance, angle, length, area and volume of picked items.", "I",
       [this] { openMeasure(); });
   add("Inspect", "ui.interference", "Interference", "interference", "Finds bodies that overlap.", "",
@@ -554,6 +558,220 @@ void MainWindow::editMaterial() {
 
 // Drive Joints: pick a joint, move it with the slider (live preview), Play
 // sweeps it back and forth; OK keeps the position as one undo step.
+// CONFIGURE > Configurations: the design's variants in a table. Columns are
+// user parameters (their expression per row) or a feature's suppression;
+// Activate (or double-click a row's name) makes that row the design's state.
+QDialog* MainWindow::openConfigurations() {
+  if (auto* open = findChild<QDialog*>(QStringLiteral("configurationsDialog"))) {
+    open->raise();
+    return open;
+  }
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("configurationsDialog"));
+  d->setWindowTitle(tr("Configurations"));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  d->resize(640, 320);
+  auto* lay = new QVBoxLayout(d);
+  auto* table = new QTableWidget;
+  table->setObjectName(QStringLiteral("configurationsTable"));
+  table->setSelectionBehavior(QAbstractItemView::SelectItems);
+  table->horizontalHeader()->setStretchLastSection(true);
+  lay->addWidget(table, 1);
+  auto* buttons = new QHBoxLayout;
+  lay->addLayout(buttons);
+  auto button = [&](const QString& text) {
+    auto* b = new QPushButton(text);
+    buttons->addWidget(b);
+    return b;
+  };
+  QPushButton* addRow = button(tr("Add Configuration"));
+  QPushButton* removeRow = button(tr("Remove"));
+  QPushButton* addParam = button(tr("Add Parameter…"));
+  QPushButton* addSuppress = button(tr("Add Suppression…"));
+  QPushButton* removeCol = button(tr("Remove Column"));
+  buttons->addStretch();
+  QPushButton* activate = button(tr("Activate"));
+  activate->setObjectName(QStringLiteral("activateConfiguration"));
+  activate->setDefault(true);
+
+  auto fill = std::make_shared<std::function<void()>>();
+  // The table as the widget shows it now.
+  auto read = [this, table] {
+    auto& doc = session_.document();
+    doc::ConfigTable t = doc.configurations();
+    for (int r = 0; r < table->rowCount() && r < static_cast<int>(t.rows.size()); ++r) {
+      if (auto* it = table->item(r, 0)) t.rows[r].name = it->text().trimmed().toStdString();
+      for (int c = 0; c < static_cast<int>(t.columns.size()); ++c) {
+        QTableWidgetItem* it = table->item(r, c + 1);
+        if (!it) continue;
+        t.rows[r].values[c] = t.columns[c].kind == "suppress"
+                                  ? (it->checkState() == Qt::Checked ? "Suppressed" : "Unsuppressed")
+                                  : it->text().trimmed().toStdString();
+      }
+    }
+    return t;
+  };
+  auto store = [this, fill](const doc::ConfigTable& t) {
+    if (auto err = session_.setConfigurations(t); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    (*fill)();
+  };
+  *fill = [this, table] {
+    auto& doc = session_.document();
+    const QSignalBlocker block(table);
+    const doc::ConfigTable t = doc.configurations();
+    table->clear();
+    table->setColumnCount(static_cast<int>(t.columns.size()) + 1);
+    table->setRowCount(static_cast<int>(t.rows.size()));
+    QStringList headers{tr("Configuration")};
+    for (const auto& c : t.columns) {
+      if (c.kind == "parameter") {
+        headers << qs(c.target);
+      } else {
+        int id = 0;
+        try {
+          id = std::stoi(c.target);
+        } catch (...) {
+        }
+        const auto f = doc.feature(id);
+        headers << tr("Suppress %1").arg(f ? qs(f->name) : qs(c.target));
+      }
+    }
+    table->setHorizontalHeaderLabels(headers);
+    for (int r = 0; r < static_cast<int>(t.rows.size()); ++r) {
+      const bool active = t.rows[r].name == t.active;
+      auto* name = new QTableWidgetItem(qs(t.rows[r].name));
+      if (active) {
+        QFont f = name->font();
+        f.setBold(true);
+        name->setFont(f);
+        name->setToolTip(tr("The active configuration"));
+      }
+      table->setItem(r, 0, name);
+      table->setVerticalHeaderItem(r, new QTableWidgetItem(active ? QStringLiteral("✓") : QString()));
+      for (int c = 0; c < static_cast<int>(t.columns.size()); ++c) {
+        auto* it = new QTableWidgetItem;
+        if (t.columns[c].kind == "suppress") {
+          it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+          it->setCheckState(t.rows[r].values[c] == "Suppressed" ? Qt::Checked : Qt::Unchecked);
+          it->setText(tr("Suppressed"));
+        } else {
+          it->setText(qs(t.rows[r].values[c]));
+        }
+        table->setItem(r, c + 1, it);
+      }
+    }
+    table->resizeColumnsToContents();
+  };
+  (*fill)();
+
+  connect(table, &QTableWidget::itemChanged, d, [read, store] { store(read()); });
+  connect(addRow, &QPushButton::clicked, d, [this, read, store] {
+    auto& doc = session_.document();
+    doc::ConfigTable t = read();
+    // A new row starts as the design is now.
+    doc::ConfigRow row;
+    for (int n = static_cast<int>(t.rows.size()) + 1;; ++n) {
+      row.name = "Configuration" + std::to_string(n);
+      if (std::none_of(t.rows.begin(), t.rows.end(), [&](const doc::ConfigRow& r) { return r.name == row.name; })) break;
+    }
+    for (const auto& c : t.columns) {
+      if (c.kind == "parameter") {
+        const auto p = doc.userParameter(c.target);
+        row.values.push_back(p ? p->expression : std::string());
+      } else {
+        int id = 0;
+        try {
+          id = std::stoi(c.target);
+        } catch (...) {
+        }
+        const auto f = doc.feature(id);
+        row.values.push_back(f && f->suppressed ? "Suppressed" : "Unsuppressed");
+      }
+    }
+    t.rows.push_back(row);
+    store(t);
+  });
+  connect(removeRow, &QPushButton::clicked, d, [table, read, store] {
+    doc::ConfigTable t = read();
+    const int r = table->currentRow();
+    if (r < 0 || r >= static_cast<int>(t.rows.size())) return;
+    t.rows.erase(t.rows.begin() + r);
+    store(t);
+  });
+  auto addColumn = [this, d, read, store](bool suppress) {
+    auto& doc = session_.document();
+    doc::ConfigTable t = read();
+    QStringList choices;
+    std::vector<std::string> targets;
+    if (suppress) {
+      for (const auto& f : doc.features()) {
+        const std::string id = std::to_string(f.id);
+        if (std::none_of(t.columns.begin(), t.columns.end(), [&](const doc::ConfigColumn& c) {
+              return c.kind == "suppress" && c.target == id;
+            })) {
+          choices << qs(f.name);
+          targets.push_back(id);
+        }
+      }
+    } else {
+      for (const auto& p : doc.userParameters())
+        if (std::none_of(t.columns.begin(), t.columns.end(), [&](const doc::ConfigColumn& c) {
+              return c.kind == "parameter" && c.target == p.name;
+            })) {
+          choices << qs(p.name);
+          targets.push_back(p.name);
+        }
+    }
+    if (choices.isEmpty()) {
+      statusBar()->showMessage(suppress ? tr("Every feature already has a column.")
+                                        : tr("No user parameter to add: make one in Change Parameters."),
+                               5000);
+      return;
+    }
+    bool ok = false;
+    const QString pick = QInputDialog::getItem(d, suppress ? tr("Add Suppression") : tr("Add Parameter"),
+                                               suppress ? tr("Feature:") : tr("Parameter:"), choices, 0, false, &ok);
+    if (!ok) return;
+    const std::string target = targets[static_cast<size_t>(choices.indexOf(pick))];
+    std::string now;
+    if (suppress) {
+      const auto f = doc.feature(std::stoi(target));
+      now = f && f->suppressed ? "Suppressed" : "Unsuppressed";
+    } else {
+      now = doc.userParameter(target)->expression;
+    }
+    t.columns.push_back({suppress ? "suppress" : "parameter", target});
+    for (auto& r : t.rows) r.values.push_back(now);
+    store(t);
+  };
+  connect(addParam, &QPushButton::clicked, d, [addColumn] { addColumn(false); });
+  connect(addSuppress, &QPushButton::clicked, d, [addColumn] { addColumn(true); });
+  connect(removeCol, &QPushButton::clicked, d, [table, read, store] {
+    doc::ConfigTable t = read();
+    const int c = table->currentColumn() - 1;
+    if (c < 0 || c >= static_cast<int>(t.columns.size())) return;
+    t.columns.erase(t.columns.begin() + c);
+    for (auto& r : t.rows) r.values.erase(r.values.begin() + c);
+    store(t);
+  });
+  auto activateRow = [this, table, fill](int r) {
+    QTableWidgetItem* it = r >= 0 ? table->item(r, 0) : nullptr;
+    if (!it) return;
+    if (auto err = session_.activateConfiguration(it->text().toStdString()); !err.empty())
+      statusBar()->showMessage(qs(err), 6000);
+    else
+      statusBar()->showMessage(tr("Configuration %1 is active.").arg(it->text()), 4000);
+    (*fill)();
+  };
+  connect(activate, &QPushButton::clicked, d, [table, activateRow] { activateRow(table->currentRow()); });
+  connect(table->verticalHeader(), &QHeaderView::sectionDoubleClicked, d, activateRow);
+  // Undo / redo and other edits: the table shows the design's.
+  const int listener = session_.addListener([fill] { (*fill)(); });
+  connect(d, &QObject::destroyed, this, [this, listener] { session_.removeListener(listener); });
+  d->show();
+  return d;
+}
+
 void MainWindow::driveJoints() {
   if (editor_ || active_) {
     statusBar()->showMessage(tr("Finish the current command first."), 3000);

@@ -162,6 +162,23 @@ struct TimelineGroup {
   std::vector<int> features; // feature ids, in timeline order
 };
 
+// Configurations (CONFIGURE panel): design variants in a table. Each column
+// is a user parameter (its expression per row) or a feature's suppression
+// ("Suppressed" / "Unsuppressed" per row, the feature by id).
+struct ConfigColumn {
+  std::string kind;     // "parameter" or "suppress"
+  std::string target;   // the parameter's name, or the feature's id
+};
+struct ConfigRow {
+  std::string name;
+  std::vector<std::string> values;   // one per column
+};
+struct ConfigTable {
+  std::vector<ConfigColumn> columns;
+  std::vector<ConfigRow> rows;
+  std::string active;   // the row last activated
+};
+
 class Document final : public CommandContext {
 public:
   Document();  // new, empty document
@@ -190,6 +207,8 @@ public:
   // Named views, in the order made. Names are unique.
   // Timeline groups; ids of deleted features are left out when read.
   std::vector<TimelineGroup> timelineGroups() const;
+  ConfigTable configurations() const;
+  void setConfigurations(const ConfigTable& t);
   void setTimelineGroups(const std::vector<TimelineGroup>& groups);
   std::vector<NamedView> namedViews() const;
   void addNamedView(const NamedView& v);

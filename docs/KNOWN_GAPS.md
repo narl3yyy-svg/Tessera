@@ -186,3 +186,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 - Views: Front, Top, Right and Isometric only (no base view from another direction, section, detail, break or auxiliary views); the isometric view shows visible edges only. Views move freely (they are not kept aligned with their parent view).
 - Dimensions: linear (horizontal / vertical), aligned, and diameter; no radius, angle, ordinate or baseline dimensions, no tolerances, centre marks, notes, balloons, parts lists or GD&T. Hand-placed dimensions are kept when the options change but are lost when the window closes.
 - DXF holds lines, circles, arcs and text (curves other than circles are written as short lines).
+
+## Configurations
+
+- One table per design. Columns are user parameters and feature suppression; not yet appearances, materials, feature values without a parameter, or sketch dimensions. Activating a row changes the design itself (there are no per-configuration exports or a configured Browser).

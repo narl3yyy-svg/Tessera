@@ -1,6 +1,8 @@
 #include "CommandDialog.h"
 #include "MainWindow.h"
 #include "DrawingWindow.h"
+#include <QPushButton>
+#include <QTableWidget>
 #include "MarkingMenu.h"
 #include "ParametersDialog.h"
 #include "SketchEditor.h"
@@ -233,6 +235,33 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   fs->accept();
   QApplication::processEvents();
   if (std::abs(volume() - (8 - (1 - pi / 4) * (0.01 + 0.16) * 2)) > 1e-6) return fail("fillet sets volume");
+
+  // Configurations: the table window activates a row.
+  s.newDocument();
+  if (!s.run("tsr.parameters.addUser", {{"name", std::string("len")}, {"expression", std::string("20 mm")},
+                                        {"unit", std::string("mm")}, {"comment", std::string()}}).empty())
+    return fail("configurations parameter");
+  {
+    tsr::Inputs bi{{"length", std::string("len")}, {"width", 1.0}, {"height", 1.0}};
+    if (!s.run("tsr.primitive.box", bi).empty()) return fail("configurations box");
+  }
+  {
+    tsr::doc::ConfigTable t;
+    t.columns.push_back({"parameter", "len"});
+    t.rows.push_back({"Small", {"20 mm"}});
+    t.rows.push_back({"Big", {"50 mm"}});
+    if (!s.setConfigurations(t).empty()) return fail("set configurations");
+  }
+  auto* cd = w.openConfigurations();
+  auto* table = cd ? cd->findChild<QTableWidget*>(QStringLiteral("configurationsTable")) : nullptr;
+  if (!table || table->rowCount() != 2 || table->columnCount() != 2) return fail("configurations table");
+  table->setCurrentCell(1, 0);
+  if (auto* b = cd->findChild<QPushButton*>(QStringLiteral("activateConfiguration"))) b->click();
+  QApplication::processEvents();
+  if (std::abs(volume() - 5.0) > 1e-9 || s.document().configurations().active != "Big")
+    return fail("activating a configuration");
+  cd->close();
+  QApplication::processEvents();
 
   // Parameters: expressions typed into a panel's fields, Change Parameters
   // driving the model, and a sketch dimension given as an expression.

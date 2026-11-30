@@ -48,6 +48,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_fillet_sets.py)
   add_test(NAME api_ground_components
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_ground_components.py)
+  add_test(NAME api_configurations
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_configurations.py)
   add_test(NAME api_surface
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface.py)
   add_test(NAME api_sheet_metal

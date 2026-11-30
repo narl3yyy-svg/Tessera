@@ -47,6 +47,7 @@ constexpr int kComponentsTag = 8;
 constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
+constexpr int kConfigurationsTag = 15;   // name: JSON of the ConfigTable
 constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
 constexpr int kTimelineGroupsTag = 13;   // name: JSON [{"name", "features": [ids]}]
 constexpr int kBodyLooksTag = 12;   // "color:<body>" = #rrggbb, "material:<body>" = name
@@ -199,6 +200,38 @@ void Document::initLayout() {
   doc_->Main().FindChild(kNamedViewsTag, true);
   doc_->Main().FindChild(kFavoritesTag, true);
   doc_->Main().FindChild(kBodyLooksTag, true);
+}
+
+ConfigTable Document::configurations() const {
+  ConfigTable t;
+  const TDF_Label l = doc_->Main().FindChild(kConfigurationsTag, false);
+  Handle(TDataStd_Name) js;
+  if (l.IsNull() || !l.FindAttribute(TDataStd_Name::GetID(), js)) return t;
+  try {
+    const auto j = nlohmann::json::parse(utf8(js->Get()));
+    for (const auto& c : j.value("columns", nlohmann::json::array()))
+      t.columns.push_back({c.value("kind", std::string()), c.value("target", std::string())});
+    for (const auto& r : j.value("rows", nlohmann::json::array())) {
+      ConfigRow row{r.value("name", std::string()), r.value("values", std::vector<std::string>())};
+      row.values.resize(t.columns.size());
+      t.rows.push_back(std::move(row));
+    }
+    t.active = j.value("active", std::string());
+  } catch (const std::exception&) {
+    return {};
+  }
+  return t;
+}
+
+void Document::setConfigurations(const ConfigTable& t) {
+  requireTransaction("setConfigurations");
+  nlohmann::json j;
+  j["columns"] = nlohmann::json::array();
+  for (const auto& c : t.columns) j["columns"].push_back({{"kind", c.kind}, {"target", c.target}});
+  j["rows"] = nlohmann::json::array();
+  for (const auto& r : t.rows) j["rows"].push_back({{"name", r.name}, {"values", r.values}});
+  j["active"] = t.active;
+  TDataStd_Name::Set(doc_->Main().FindChild(kConfigurationsTag, true), ext(j.dump()));
 }
 
 bool Document::isGrounded(const std::string& component) const {

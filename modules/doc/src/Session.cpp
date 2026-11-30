@@ -258,6 +258,54 @@ std::string Session::setGrounded(const std::string& component, bool grounded) {
   return err;
 }
 
+std::string Session::setConfigurations(const ConfigTable& t) {
+  std::vector<std::string> names;
+  for (const auto& r : t.rows) {
+    if (r.name.empty()) return "a configuration needs a name";
+    if (std::find(names.begin(), names.end(), r.name) != names.end())
+      return "there are two configurations named '" + r.name + "'";
+    names.push_back(r.name);
+  }
+  for (const auto& c : t.columns) {
+    if (c.kind == "parameter" && !doc_->userParameter(c.target)) return "there is no user parameter '" + c.target + "'";
+    if (c.kind == "suppress") {
+      int id = 0;
+      try {
+        id = std::stoi(c.target);
+      } catch (...) {
+      }
+      if (!doc_->feature(id)) return "a suppression column names a feature that does not exist";
+    }
+    if (c.kind != "parameter" && c.kind != "suppress") return "unknown column kind '" + c.kind + "'";
+  }
+  auto err = plainEdit(*doc_, "Configurations", [&] { doc_->setConfigurations(t); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::activateConfiguration(const std::string& row) {
+  ConfigTable t = doc_->configurations();
+  const auto it = std::find_if(t.rows.begin(), t.rows.end(), [&](const ConfigRow& r) { return r.name == row; });
+  if (it == t.rows.end()) return "there is no configuration named '" + row + "'";
+  t.active = row;
+  auto err = historyEdit(*doc_, commands_, "Activate Configuration", [&] {
+    for (size_t i = 0; i < t.columns.size() && i < it->values.size(); ++i) {
+      const auto& c = t.columns[i];
+      const std::string& v = it->values[i];
+      if (c.kind == "parameter") {
+        const auto p = doc_->userParameter(c.target);
+        if (!p) throw DocumentError("there is no user parameter '" + c.target + "'");
+        if (!v.empty() && v != p->expression) doc_->setUserParameter(c.target, v, p->comment);
+      } else if (c.kind == "suppress") {
+        doc_->setFeatureSuppressed(std::stoi(c.target), v == "Suppressed");
+      }
+    }
+    doc_->setConfigurations(t);
+  });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::addNamedView(const NamedView& v) {
   auto err = plainEdit(*doc_, "New Named View", [&] { doc_->addNamedView(v); });
   if (err.empty()) notifyChanged();
