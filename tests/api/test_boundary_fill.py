@@ -93,8 +93,17 @@ cells = tsr.boundary_fill_cells("Body1;" + plate, plane)
 inner = [c for c in cells if abs(c["volume"] - 2 * math.pi) < 1e-6]
 assert len(inner) == 1, cells
 refused("Plane", tools="Body1;" + plate, withPlane=True, cells=inner[0]["ref"])
+tube_vol = vol("Body1")
 cmd("tsr.feature.boundaryFill", tools="Body1;" + plate, withPlane=True, plane=plane, cells=inner[0]["ref"], operation="Join")
 near(vol("Body1"), 8 * math.pi)
+# Intersect: the first tool keeps only what lies in the cells - here the
+# part of the tube below the plane (its own cell), which is all of it.
+own = [c for c in cells if abs(c["volume"] - tube_vol) < 1e-6]
+assert len(own) == 1, (cells, tube_vol)
+f = tsr.features()[-1]
+tsr.edit_feature(f["id"], operation="Intersect", cells=own[0]["ref"] + ";" + inner[0]["ref"])
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+near(vol("Body1"), tube_vol)
 # Surface bodies as tools: an open tube and two patches enclose a 40 x 30 x 10 mm box.
 import json
 tsr.new_document()

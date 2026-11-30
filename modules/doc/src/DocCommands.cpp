@@ -3630,8 +3630,9 @@ public:
          .defaultValue = std::string{}},
         {.id = "removeTools", .label = "Remove Tools", .tooltip = "Remove the tool bodies afterwards (New Body), or the "
          "tools other than the first (Join, Cut).", .type = InputType::Bool, .defaultValue = true},
-        choice("operation", "Operation", {"New Body", "Join", "Cut"},
-               "New Body: the cells become a body. Join / Cut: joined to or cut from the first tool body.")};
+        choice("operation", "Operation", {"New Body", "Join", "Cut", "Intersect"},
+               "New Body: the cells become a body. Join / Cut / Intersect: joined to, cut from, or kept of the "
+               "first tool body.")};
   }
   const CommandDef& def() const override { return def_; }
   // Only input checks here: the tools are found in apply(), where (on
@@ -3679,11 +3680,12 @@ public:
     const std::string target = tools.front();
     if (remove)
       for (size_t i = 1; i < tools.size(); ++i) doc.removeBody(tools[i]);
-    doc.noteTool(fill, op == "Join" ? "join" : "cut", target);
+    doc.noteTool(fill, op == "Join" ? "join" : op == "Intersect" ? "intersect" : "cut", target);
+    const auto kind = op == "Join" ? kernel::BooleanOp::Join
+                      : op == "Intersect" ? kernel::BooleanOp::Intersect
+                                          : kernel::BooleanOp::Cut;
     try {
-      storeBodies(doc, target,
-                  kernel::boolean(op == "Join" ? kernel::BooleanOp::Join : kernel::BooleanOp::Cut, doc.body(target)->shape, fill),
-                  false);
+      storeBodies(doc, target, kernel::boolean(kind, doc.body(target)->shape, fill), false);
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     }

@@ -122,7 +122,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Boundary Fill
 
 - Cells are ticked in the panel's list only; they are not shown or clickable in the canvas.
-- Tools are bodies (solids or surfaces) and at most one plane. Operations: New Body, Join and Cut (Join and Cut act on the first tool picked); no Intersect or New Component.
+- Tools are bodies (solids or surfaces) and at most one plane. Operations: New Body, Join, Cut and Intersect (Join, Cut and Intersect act on the first tool picked); no New Component.
 
 ## Move/Copy
 
@@ -144,7 +144,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Appearance
 
-- Swatches are colours (paints and the physical materials' looks) with a finish (satin, matte, glossy, metallic); no textures, no In This Design list. Swatches are clicked onto bodies and faces rather than dragged.
+- Swatches are colours (paints and the physical materials' looks) with a finish (satin, matte, glossy, metallic), and image textures on whole bodies (see Textures); no In This Design list. Swatches are clicked onto bodies and faces rather than dragged.
 
 ## Fillet
 
