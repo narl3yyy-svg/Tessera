@@ -1,0 +1,18 @@
+# Live: Edit Canvas > Calibrate, two clicks 20 mm apart on the image, "40 mm":
+# the canvas doubles to 200 mm, scaled about the first click.
+waitfor tsr.feature.extrude
+wait 600
+brclick Canvas1
+wait 300
+waitfor browserEditCanvas
+click browserEditCanvas
+waitfor canvasCalibrate
+click canvasCalibrate
+wait 400
+wclick 10 0 0
+wait 300
+wclick 30 0 0
+wait 600
+type 40 mm
+key Return
+wait 800

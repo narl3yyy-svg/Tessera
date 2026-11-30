@@ -1637,8 +1637,9 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
     });
   }
   if (const QString canvas = it->data(0, kCanvasRole).toString(); !canvas.isEmpty()) {
-    m.addAction(icon(QStringLiteral("image")), tr("Edit Canvas"), this, [this, canvas] { editCanvas(canvas); })
-        ->setEnabled(!active_ && !editor_);
+    QAction* edit = m.addAction(icon(QStringLiteral("image")), tr("Edit Canvas"), this, [this, canvas] { editCanvas(canvas); });
+    edit->setObjectName(QStringLiteral("browserEditCanvas"));
+    edit->setEnabled(!active_ && !editor_);
     m.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), this, [this, canvas] {
       if (auto err = session_.removeCanvas(canvas.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
     })->setEnabled(!active_ && !editor_);
