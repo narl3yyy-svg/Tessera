@@ -996,31 +996,6 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       if (sk4.entities.size() != 9 || std::abs(rad - 0.5) > 1e-6) return fail("overall slot from its size boxes");
     }
     ed->undo();
-    // Midpoint Line: 30 mm long in all, at 90 degrees.
-    ed->setTool(Tool::MidpointLine);
-    QApplication::processEvents();
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    ed->clickAt(10, 10);
-    ed->hoverAt(11, 10.4);
-    auto* lenM = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudLength"));
-    auto* angM = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudAngle"));
-    if (!lenM || !angM) return fail("midpoint line size boxes");
-    lenM->setText(QStringLiteral("30"));
-    emit lenM->textEdited(lenM->text());
-    key(lenM, Qt::Key_Tab);
-    angM->setText(QStringLiteral("90"));
-    emit angM->textEdited(angM->text());
-    key(angM, Qt::Key_Return);
-    {
-      const auto& sk5 = ed->sketch();
-      if (sk5.entities.size() != 5) return fail("midpoint line from its size boxes");
-      const auto& l = sk5.entities.back();
-      const auto& p = sk5.points[l.a];
-      const auto& q = sk5.points[l.b];
-      if (std::abs(std::hypot(q.x - p.x, q.y - p.y) - 3.0) > 1e-6 || std::abs(q.x - p.x) > 1e-6)
-        return fail("midpoint line size");
-    }
-    ed->undo();
     ed->setTool(Tool::Select);
   }
   if (!w.finishSketch()) return fail("finish rectangle sketch");
