@@ -6203,14 +6203,15 @@ public:
                    {.id = "offset2", .label = "Offset (end)", .tooltip = "How far from the edge's end the flange stops.",
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
                     .visibleWhen = "width=Offsets"},
-                   choice("cornerRelief", "Corner", {"None", "Round", "Square", "Close"},
+                   choice("cornerRelief", "Corner", {"None", "Round", "Square", "Close", "Miter"},
                           "Where this flange meets an earlier one at a corner: cut a round or square relief through "
-                          "the corner so the bends do not tear, or Close it (this flange carried on past the "
-                          "corner by the bend radius and thickness)."),
-                   {.id = "reliefSize", .label = "Relief Size", .tooltip = "Across the relief. 0: twice the bend "
-                    "radius plus thickness (the whole bend).",
+                          "the corner so the bends do not tear, Close it (the flanges carried on past the corner "
+                          "until their bends and walls meet), or Miter it (closed, then a gap cut along the "
+                          "corner's diagonal: Corner Size wide, else the thickness)."),
+                   {.id = "reliefSize", .label = "Corner Size", .tooltip = "Across the relief (0: twice the bend "
+                    "radius plus thickness, the whole bend), or the miter's gap (0: the thickness).",
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
-                    .visibleWhen = "cornerRelief=Round|Square"}};
+                    .visibleWhen = "cornerRelief=Round|Square|Miter"}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -6275,17 +6276,48 @@ public:
       // corner, carried on past an end that meets an earlier flange.
       const bool partial = in.count("width") && getString(in, "width") == "Offsets";
       double o1 = partial ? getReal(in, "offset1") : 0.0, o2 = partial ? getReal(in, "offset2") : 0.0;
-      if (in.count("cornerRelief") && getString(in, "cornerRelief") == "Close") {
+      // Close / Miter: at each end that meets an earlier flange's end, this
+      // flange carried on past the corner, and the earlier one's last r of
+      // bend and wall copied on past its end, so the walls meet.
+      struct Closing {
+        gp_Pnt q;        // the corner
+        gp_Dir along1;   // the earlier flange's edge, from the corner
+        gp_Dir along2;   // this flange's edge, from the corner
+      };
+      std::vector<Closing> closings;
+      const std::string corner = in.count("cornerRelief") ? getString(in, "cornerRelief") : "None";
+      if (corner == "Close" || corner == "Miter") {
         BRepAdaptor_Curve ec(TopoDS::Edge(edge));
         const gp_Pnt q0 = ec.Value(ec.FirstParameter()), q1 = ec.Value(ec.LastParameter());
-        auto meets = [&](const gp_Pnt& q) {
-          for (const Json& f : js.value("flangeEdges", Json::array()))
-            for (const char* key : {"a", "b"})
-              if (q.XYZ().IsEqual(xyzOf(f[key]), 1e-6)) return true;
+        auto meets = [&](const gp_Pnt& q, const gp_Pnt& other) -> bool {
+          for (const Json& f : js.value("flangeEdges", Json::array())) {
+            const gp_Pnt fa(xyzOf(f["a"])), fb(xyzOf(f["b"]));
+            const gp_Pnt far = q.Distance(fa) < 1e-6 ? fb : q.Distance(fb) < 1e-6 ? fa : q;
+            if (far.Distance(q) < 1e-9) continue;
+            closings.push_back({q, gp_Dir(gp_Vec(q, far)), gp_Dir(gp_Vec(q, other))});
+            return true;
+          }
           return false;
         };
-        if (std::abs(o1) < 1e-12 && meets(q0)) o1 = -(r + t);
-        if (std::abs(o2) < 1e-12 && meets(q1)) o2 = -(r + t);
+        if (std::abs(o1) < 1e-12 && meets(q0, q1)) o1 = -(r + t);
+        if (std::abs(o2) < 1e-12 && meets(q1, q0)) o2 = -(r + t);
+      }
+      // The earlier flanges' last r, taken before this one is added.
+      std::vector<std::pair<TopoDS_Shape, gp_Vec>> fillers;
+      for (const auto& c : closings) {
+        const gp_Dir out1 = gp_Dir(-gp_Vec(c.along2));   // away from the base, square-ish to the earlier edge
+        gp_Dir n = gp_Dir(gp_Vec(c.along1).Crossed(gp_Vec(out1)));
+        const double big = 1000.0;
+        // A box from the corner: r along the earlier edge, out past it, both ways along n.
+        gp_Dir y = n.Crossed(c.along1);
+        if (gp_Vec(y).Dot(gp_Vec(out1)) < 0) n.Reverse(), y = n.Crossed(c.along1);
+        const TopoDS_Shape box =
+            BRepPrimAPI_MakeBox(gp_Ax2(c.q.Translated(-gp_Vec(n) * big), n, c.along1), r, big, 2 * big).Shape();
+        try {
+          const TopoDS_Shape slice = kernel::boolean(kernel::BooleanOp::Intersect, shape, box);
+          fillers.push_back({slice, -gp_Vec(c.along1) * r});
+        } catch (const kernel::KernelError&) {
+        }
       }
       try {
         ef = kernel::edgeFlange(shape, edge, t, r, angle, height, getBool(in, "flip"), o1, o2);
@@ -6321,6 +6353,50 @@ public:
                                                          bendLength + height));
       } catch (const kernel::KernelError& e) {
         throw CommandError(e.what());
+      }
+      // Close / Miter: the earlier flanges carried on by r (folded and flat);
+      // Miter then cuts a gap along the corner's diagonal, outside the base.
+      for (size_t i = 0; i < closings.size(); ++i) {
+        const auto& c = closings[i];
+        try {
+          if (i < fillers.size()) {
+            gp_Trsf mv;
+            mv.SetTranslation(fillers[i].second);
+            shape = kernel::fuseSheet(shape, BRepBuilderAPI_Transform(fillers[i].first, mv, true).Shape());
+            // On the flat: the same slice of the earlier strip, laid flat with the parent wall.
+            const gp_Pnt fq = c.q.Transformed(parent);
+            const gp_Dir f1 = c.along1.Transformed(parent), fout = gp_Dir(-gp_Vec(c.along2)).Transformed(parent);
+            gp_Dir fn = gp_Dir(gp_Vec(f1).Crossed(gp_Vec(fout)));
+            const double big = 1000.0;
+            const TopoDS_Shape fbox =
+                BRepPrimAPI_MakeBox(gp_Ax2(fq.Translated(-gp_Vec(fn) * big), fn, f1), r, big, 2 * big).Shape();
+            try {
+              const TopoDS_Shape fslice = kernel::boolean(kernel::BooleanOp::Intersect, flat, fbox);
+              gp_Trsf fmv;
+              fmv.SetTranslation(-gp_Vec(f1) * r);
+              flat = kernel::fuseSheet(flat, BRepBuilderAPI_Transform(fslice, fmv, true).Shape());
+            } catch (const kernel::KernelError&) {
+            }
+          }
+          if (corner == "Miter") {
+            const double gap = getReal(in, "reliefSize") > 1e-9 ? getReal(in, "reliefSize") : t;
+            auto slot = [&](const gp_Pnt& q, const gp_Dir& u1, const gp_Dir& u2, const gp_Dir& up) {
+              const gp_Dir diag(-gp_Vec(u1) - gp_Vec(u2));
+              gp_Dir side = up.Crossed(diag);
+              const double big = 1000.0;
+              return BRepPrimAPI_MakeBox(
+                         gp_Ax2(q.Translated(-gp_Vec(side) * (gap / 2) - gp_Vec(up) * big), up, diag), big, gap, 2 * big)
+                  .Shape();
+            };
+            const gp_Dir up(gp_Vec(c.along1).Crossed(gp_Vec(c.along2)));
+            shape = kernel::boolean(kernel::BooleanOp::Cut, shape, slot(c.q, c.along1, c.along2, up));
+            flat = kernel::boolean(kernel::BooleanOp::Cut, flat,
+                                   slot(c.q.Transformed(parent), c.along1.Transformed(parent),
+                                        c.along2.Transformed(parent), up.Transformed(parent)));
+          }
+        } catch (const kernel::KernelError& e) {
+          throw CommandError(std::string("Corner: ") + e.what());
+        }
       }
       // The new wall's move to flat: unbend it, slide it past the bend, then
       // as its parent wall.

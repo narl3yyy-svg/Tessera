@@ -120,7 +120,7 @@ print("sheet metal: OK")
 
 # Corner relief: two flanges meeting at a corner; Round / Square cut through
 # the corner (bends and base, not the walls), folded and flat alike.
-def corner(relief, size=0.0):
+def corner(relief, size=0.0, flat=True):
     tsr.new_document()
     cmd("tsr.sketch.create", plane="XY", data=json.dumps({
         "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
@@ -131,6 +131,8 @@ def corner(relief, size=0.0):
     cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1;0,1.5,0.1", height=1.0,
         cornerRelief=relief, reliefSize=size)
     folded = vol("Body1")
+    if not flat:
+        return folded
     cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
     assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
     return folded, vol("Body2")
@@ -151,6 +153,35 @@ near(plain[1] - small[1], 3 * math.pi * 0.1 ** 2 / 4 * 0.1)
 # Corner Close: the second flange carried on past the corner by bend radius and
 # thickness, so the corner is shut; the flat strips do not overlap.
 closed = corner("Close")
-near(closed[0] - plain[0], 0.2 * (math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) + 0.1 * 1.0))
-near(closed[1] - plain[1], 0.1 * (math.pi / 2 * 0.15 + 1.0) * 0.2)
-print("corner close: OK")
+# Folded: the later flange's section 2 mm on, and the earlier one's 1 mm on
+# (where they overlap, in the bends, counted once).
+assert closed[0] - plain[0] > 0.2 * (math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) + 0.1 * 1.0) + 0.1 * 0.1 * 0.9, (closed, plain)
+assert closed[0] - plain[0] < 0.2 * (math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) + 0.1 * 1.0) + 0.1 * (math.pi / 4 * (0.2 ** 2 - 0.1 ** 2) + 0.1 * 1.0)
+# The walls meet: a probe in the old gap (between the earlier wall's end and
+# the later wall, at wall height) takes nothing out of the plain corner, and
+# something out of the closed one.
+def probe():
+    before = vol("Body1")
+    cmd("tsr.primitive.box", length=0.06, width=0.06, height=0.2, x=-0.08, y=-0.18, z=-0.6, operation="Cut")
+    took = before - vol("Body1")
+    tsr.undo()
+    return took
+corner("None", flat=False); assert probe() < 1e-9
+corner("Close", flat=False); assert probe() > 1e-4
+assert closed[1] > plain[1]
+# Miter: closed, then a 1 mm gap along the corner's diagonal.
+mit = corner("Miter")
+assert plain[0] < mit[0] < closed[0], (plain, mit, closed)
+assert mit[1] < closed[1]
+corner("Miter", flat=False); assert probe() > 1e-4      # off the diagonal: still closed
+m = tsr.mass_properties("Body1")
+assert m["solids"] == 1, m
+def probe_diag():   # on the corner's diagonal, where the walls cross
+    before = vol("Body1")
+    cmd("tsr.primitive.box", length=0.02, width=0.02, height=0.2, x=-0.16, y=-0.16, z=-0.6, operation="Cut")
+    took = before - vol("Body1")
+    tsr.undo()
+    return took
+assert probe_diag() < 1e-9                     # Miter: the gap
+corner("Close", flat=False); assert probe_diag() > 1e-6
+print("corner close / miter: OK")
