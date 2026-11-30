@@ -3791,20 +3791,33 @@ public:
          .tooltip = "Sketch names in order, separated by ';' (each sketch's largest profile). Empty: every sketch.",
          .type = InputType::String, .defaultValue = std::string{}, .optional = true},
         choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight sides between profiles."),
+        choice("guide", "Guide Type", {"None", "Centerline"},
+               "Centerline: the profiles are carried along a path drawn in another sketch."),
+        {.id = "centerline", .label = "Centerline", .tooltip = "The sketch whose curves form the centre line.",
+         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Centerline"},
     };
     addOperationInputs(def_);
     addParticipants(def_);
   }
+  static bool centered(const Inputs& in) { return in.count("guide") && getString(in, "guide") == "Centerline"; }
   const CommandDef& def() const override { return def_; }
   static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
     auto names = splitNames(getString(in, "sections"));
+    const std::string center = centered(in) ? getString(in, "centerline") : std::string{};
     if (names.empty())
-      for (const auto& s : doc.sketches()) names.push_back(s.name);
+      for (const auto& s : doc.sketches())
+        if (s.name != center) names.push_back(s.name);
     return names;
   }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
     const auto names = sectionNames(doc, in);
+    if (centered(in)) {
+      const std::string c = getString(in, "centerline");
+      if (!doc.sketch(c)) return "Centerline: pick the sketch with the centre line";
+      if (std::find(names.begin(), names.end(), c) != names.end())
+        return "Centerline: it must not be one of the profiles";
+    }
     if (names.size() < 2) return "Profiles: a loft needs at least two sketches";
     for (const auto& n : names)
       if (!doc.sketch(n)) return "Profiles: '" + n + "' is not a sketch";
@@ -3838,6 +3851,16 @@ public:
           continue;
         }
         throw CommandError(n + " has no closed profile (a point can be only the first or last profile)");
+      }
+      if (centered(in)) {
+        const auto path = doc.sketch(getString(in, "centerline"));
+        if (!path) throw CommandError("Centerline: pick the sketch with the centre line");
+        const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(path->data),
+                                                   doc.planeFrame(path->plane, path->offset), false);
+        std::vector<TopoDS_Shape> edges;
+        for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
+        applyOperation(doc, in, kernel::loftAlong(sections, edges), "Loft");
+        return;
       }
       applyOperation(doc, in, kernel::loft(sections, getString(in, "transition") == "Ruled"), "Loft");
     } catch (const kernel::KernelError& e) {

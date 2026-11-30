@@ -178,6 +178,9 @@ TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<Top
                    double twist = 0, double taper = 0, double distance = 1);
 // Lofts through closed sections (faces or wires), in order.
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled);
+// Loft with a centre line: the profiles (faces' outer wires, in order along
+// it) carried along the path's curves, the shape blending between them.
+TopoDS_Shape loftAlong(const std::vector<TopoDS_Shape>& sections, const std::vector<TopoDS_Shape>& pathEdges);
 
 // Extrude To Object: the faces (all in one plane, normal `dir`) extruded
 // until they reach the plane through `planeOrigin` with normal `planeNormal`

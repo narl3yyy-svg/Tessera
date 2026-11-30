@@ -1972,6 +1972,40 @@ TopoDS_Shape polygonToCircleLoft(const TopoDS_Wire& poly, const TopoDS_Edge& cir
 }
 } // namespace
 
+TopoDS_Shape loftAlong(const std::vector<TopoDS_Shape>& sections, const std::vector<TopoDS_Shape>& pathEdges) {
+  if (sections.size() < 2) throw KernelError("Loft: pick at least two profiles");
+  if (pathEdges.empty()) throw KernelError("Loft: the centre line has no curves");
+  Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
+  for (const auto& e : pathEdges) edges->Append(e);
+  Handle(TopTools_HSequenceOfShape) wires;
+  ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-6, false, wires);
+  if (wires.IsNull() || wires->Length() != 1) throw KernelError("Loft: the centre line must be one connected chain of curves");
+  TopoDS_Wire path = TopoDS::Wire(wires->Value(1));
+  for (const auto& s : sections)
+    if (s.ShapeType() != TopAbs_FACE) throw KernelError("Loft: with a centre line every profile must be a closed shape");
+  // Start the centre line at the end nearest the first profile.
+  {
+    TopoDS_Vertex v1, v2;
+    TopExp::Vertices(path, v1, v2);
+    if (!v1.IsNull() && !v2.IsNull()) {
+      GProp_GProps g;
+      BRepGProp::SurfaceProperties(sections.front(), g);
+      const gp_Pnt c = g.CentreOfMass();
+      if (c.Distance(BRep_Tool::Pnt(v2)) < c.Distance(BRep_Tool::Pnt(v1))) path = TopoDS::Wire(path.Reversed());
+    }
+  }
+  TopoDS_Shape r = guarded("Loft", [&]() -> TopoDS_Shape {
+    BRepOffsetAPI_MakePipeShell pipe(path);
+    pipe.SetMode(false);   // corrected Frenet
+    for (const auto& s : sections) pipe.Add(BRepTools::OuterWire(TopoDS::Face(s)), false, false);
+    pipe.Build();
+    if (!pipe.IsDone() || !pipe.MakeSolid()) return {};
+    return pipe.Shape();
+  });
+  if (!isValid(r)) throw KernelError("Loft: the profiles could not be carried along the centre line (do they sit on it, in order?)");
+  return r;
+}
+
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled) {
   if (sections.size() < 2) throw KernelError("Loft: pick at least two profiles");
   // Two sections, a polygon and a circle: the exact construction.
