@@ -950,6 +950,45 @@ std::unique_ptr<Command> makeCone() {
 // Revolve: profiles of a sketch turned about an axis.
 } // namespace
 
+// A straight body edge as an axis: the edge reference is looked for on every
+// body, the nearest wins (its name goes to `body`).
+std::string edgeAxisBody(const Document& doc, const std::string& ref) {
+  std::string best;
+  double bestD = 1e300;
+  for (const auto& b : doc.bodies()) {
+    try {
+      const auto edges = kernel::resolveEdges(b.shape, ref);
+      if (edges.empty()) continue;
+      std::vector<double> v;
+      std::stringstream ss(ref.substr(0, ref.find(';')));
+      for (std::string tok; std::getline(ss, tok, ',') && v.size() < 3;) v.push_back(std::stod(tok));
+      if (v.size() < 3) return b.name;   // a full signature: the first body that has it
+      BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(gp_Pnt(v[0], v[1], v[2])).Vertex(), edges.front());
+      if (d.IsDone() && d.Value() < bestD) {
+        bestD = d.Value();
+        best = b.name;
+      }
+    } catch (...) {
+    }
+  }
+  return best;
+}
+
+gp_Ax1 edgeAxis(const Document& doc, const std::string& body, const std::string& ref) {
+  const auto b = doc.body(body);
+  if (!b) throw CommandError("Axis edge: pick a straight edge of a body");
+  try {
+    const auto edges = kernel::resolveEdges(b->shape, ref);
+    if (edges.empty()) throw CommandError("Axis edge: pick a straight edge of a body");
+    BRepAdaptor_Curve c(TopoDS::Edge(edges.front()));
+    if (c.GetType() != GeomAbs_Line) throw CommandError("Axis edge: the edge must be straight");
+    const gp_Pnt a = c.Value(c.FirstParameter());
+    return gp_Ax1(a, c.Line().Direction());
+  } catch (const kernel::KernelError& e) {
+    throw CommandError(std::string("Axis edge: ") + e.what());
+  }
+}
+
 gp_Ax1 revolveAxis(const Document& doc, const std::string& sketchName, const std::string& axis,
                    const std::string& constructionAxis) {
   const auto rec = sketchFor(doc, sketchName);
@@ -1017,10 +1056,16 @@ public:
          .defaultValue = std::string{}, .optional = true},
         {.id = "profiles", .label = "Profiles", .tooltip = "Click regions of the sketch. None picked: all of them.",
          .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true},
-        choice("axis", "Axis", {"Sketch Y axis", "Sketch X axis", "Construction line", "X", "Y", "Z", "Construction axis"},
-               "Axis to turn about. Construction line: the sketch's first construction line."),
+        choice("axis", "Axis",
+               {"Sketch Y axis", "Sketch X axis", "Construction line", "X", "Y", "Z", "Construction axis", "Edge"},
+               "Axis to turn about. Construction line: the sketch's first construction line. Edge: a straight "
+               "edge of a body, clicked in the canvas."),
         {.id = "constructionAxis", .label = "Construction axis", .tooltip = "A construction axis (Construct panel).",
          .type = InputType::Axis, .defaultValue = std::string("Z"), .visibleWhen = "axis=Construction axis"},
+        {.id = "axisEdge", .label = "Axis edge", .tooltip = "Click a straight edge of a body.", .type = InputType::Edges,
+         .defaultValue = std::string{}, .optional = true, .visibleWhen = "axis=Edge"},
+        {.id = "axisBody", .label = "Axis body", .tooltip = {}, .type = InputType::String,
+         .defaultValue = std::string{}, .optional = true, .visibleWhen = "axisBody=-"},
         choice("direction", "Direction", {"One Side", "Symmetric"}, "Symmetric turns half the angle each way."),
         {.id = "angle", .label = "Angle", .tooltip = "360 deg for a full turn.", .type = InputType::Real,
          .defaultValue = 2 * 3.14159265358979323846, .unit = Unit::Degree},
@@ -1037,12 +1082,27 @@ public:
       return name.empty() ? "Sketch: there is no sketch to revolve; create one first"
                           : "Sketch: '" + name + "' does not exist";
     if (std::abs(getReal(in, "angle")) < 1e-9) return "Angle: must not be zero";
+    if (getString(in, "axis") == "Edge" && (!in.count("axisEdge") || getString(in, "axisEdge").empty()))
+      return "Axis edge: click a straight edge of a body";
     return validateOperation(in, doc);
   }
 
   void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
     if (getString(in, "sketch").empty())
-      if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
+      if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
+    if (getString(in, "axis") == "Edge" && in.count("axisEdge") && !getString(in, "axisEdge").empty()) {
+      const std::string ref = getString(in, "axisEdge");
+      std::string body = in.count("axisBody") ? getString(in, "axisBody") : std::string{};
+      if (body.empty() || !doc.body(body)) body = edgeAxisBody(doc, ref);
+      if (body.empty()) throw CommandError("Axis edge: no body has that edge");
+      in["axisBody"] = body;
+      try {
+        in["axisEdge"] = kernel::completeEdgeReferences(doc.body(body)->shape, ref);
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Axis edge: ") + e.what());
+      }
+    }
   }
 
   void apply(const Inputs& in, CommandContext& ctx) const override {
@@ -1061,8 +1121,10 @@ public:
     const auto faces = pickedFaces(sp, getString(in, "profiles"), rec->name);
 
     // Axis in world coordinates.
-    const gp_Ax1 ax = revolveAxis(doc, getString(in, "sketch"), getString(in, "axis"),
-                                  in.count("constructionAxis") ? getString(in, "constructionAxis") : std::string());
+    const gp_Ax1 ax = getString(in, "axis") == "Edge"
+                          ? edgeAxis(doc, getString(in, "axisBody"), getString(in, "axisEdge"))
+                          : revolveAxis(doc, getString(in, "sketch"), getString(in, "axis"),
+                                        in.count("constructionAxis") ? getString(in, "constructionAxis") : std::string());
     const gp_Pnt o = ax.Location();
     const gp_Dir d = ax.Direction();
     TopoDS_Shape tool;
