@@ -15,6 +15,14 @@
 #include "tsr/kernel/Kernel.h"
 #include "tsr/sketch/SketchGeometry.h"
 
+#include <TopoDS.hxx>
+
+#include <GProp_GProps.hxx>
+
+#include <BRepGProp.hxx>
+
+#include <BRepAdaptor_Surface.hxx>
+
 #include <QButtonGroup>
 #include <QGridLayout>
 #include <QPainter>
@@ -84,9 +92,6 @@ void MainWindow::buildUiCommands() {
                     const char* shortcut, std::function<void()> run) {
     uiCommands_.push_back({"Solid", panel, id, name, tip, icon, shortcut, static_cast<bool>(run), std::move(run)});
   };
-  auto planned = [&](const char* panel, const char* id, const char* name, const char* icon, const char* shortcut = "") {
-    add(panel, id, name, icon, "Planned: see docs/ROADMAP.md.", shortcut, nullptr);
-  };
   add("Modify", "ui.appearance", "Appearance", "appearance",
       "Colours bodies or single faces: pick a swatch, then click them.", "A",
       [this] { editAppearance(); });
@@ -144,7 +149,9 @@ void MainWindow::buildUiCommands() {
   add("Insert", "ui.canvas", "Canvas", "image",
       "Places a reference image (PNG, JPEG ...) on a plane to trace over; edit its size and place from the Browser.", "",
       [this] { insertCanvas(); });
-  planned("Insert", "ui.decal", "Decal", "image");
+  add("Insert", "ui.decal", "Decal", "image",
+      "Puts an image (a label, a logo) on a flat face: select the face first, then pick the image.", "",
+      [this] { insertDecal(); });
   add("Select", "ui.select", "Select", "select",
       "Click a face or edge; drag a window (left to right) or crossing (right to left) box; click and hold for "
       "everything under the cursor (Select Other). Esc clears.", "",
@@ -616,6 +623,68 @@ void MainWindow::insertCanvas() {
     return;
   }
   editCanvas(qs(session_.document().canvases().back().name));
+}
+
+// Decal: an image laid on a selected flat face, a hair in front of it, fully
+// opaque; afterwards it is a canvas like any other (Edit, hide, delete).
+void MainWindow::insertDecal() {
+  if (editor_ || active_) {
+    statusBar()->showMessage(tr("Finish the current command first."), 3000);
+    return;
+  }
+  TopoDS_Face face;
+  for (const auto& [body, shape] : viewport_->selectedSubShapes())
+    if (shape.ShapeType() == TopAbs_FACE) {
+      face = TopoDS::Face(shape);
+      break;
+    }
+  BRepAdaptor_Surface surf;
+  if (!face.IsNull()) surf.Initialize(face, true);
+  if (face.IsNull() || surf.GetType() != GeomAbs_Plane) {
+    statusBar()->showMessage(tr("Decal: select a flat face first, then choose Decal."), 5000);
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(this, tr("Insert Decal"), QString(),
+                                                    tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"));
+  if (path.isEmpty()) return;
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) {
+    statusBar()->showMessage(tr("Cannot read %1").arg(path), 5000);
+    return;
+  }
+  const QByteArray bytes = f.readAll();
+  if (QImage::fromData(bytes).isNull()) {
+    statusBar()->showMessage(tr("%1 is not an image Tessera can read.").arg(QFileInfo(path).fileName()), 5000);
+    return;
+  }
+  if (auto err = addDecal(face, bytes); !err.isEmpty()) {
+    statusBar()->showMessage(err, 5000);
+    return;
+  }
+  editCanvas(qs(session_.document().canvases().back().name));
+}
+
+QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
+  BRepAdaptor_Surface surf(face, true);
+  if (surf.GetType() != GeomAbs_Plane) return tr("Decal: the face must be flat");
+  gp_Dir n = surf.Plane().Axis().Direction();
+  if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(face, g);
+  // A hundredth of a millimetre in front of the face, so it shows over it.
+  const gp_Pnt c = g.CentreOfMass().Translated(gp_Vec(n) * 0.001);
+  const gp_Ax3 frame(c, n, surf.Plane().XAxis().Direction());
+  doc::Canvas canvas;
+  for (int i = 1;; ++i) {
+    canvas.name = "Decal" + std::to_string(i);
+    const auto all = session_.document().canvases();
+    if (std::none_of(all.begin(), all.end(), [&](const doc::Canvas& o) { return o.name == canvas.name; })) break;
+  }
+  canvas.plane = sketch::customPlaneSpec(frame);
+  canvas.width = std::max(0.1, 0.5 * std::sqrt(std::abs(g.Mass())));   // half the face's size to start
+  canvas.opacity = 1.0;
+  canvas.image = image.toBase64().toStdString();
+  return qs(session_.addCanvas(canvas));
 }
 
 // Edit Canvas: its place, size, turn, opacity and mirror, applied as typed.

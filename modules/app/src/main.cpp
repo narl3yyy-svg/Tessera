@@ -12,6 +12,10 @@
 #include "Theme.h"
 #include "Viewport.h"
 
+#include <QBuffer>
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
+#include <TopoDS.hxx>
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 
@@ -293,6 +297,28 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     cc->trigger();
   } else {
     return fail("component colours entry");
+  }
+
+  // INSERT > Decal: an image on a box's top face, a hair above it, kept as a canvas.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");
+  {
+    TopoDS_Face top;
+    for (TopExp_Explorer x(s.document().bodies().front().shape, TopAbs_FACE); x.More(); x.Next()) {
+      Bnd_Box bb;
+      BRepBndLib::Add(x.Current(), bb);
+      if (bb.CornerMin().Z() > 2 - 1e-3) top = TopoDS::Face(x.Current());
+    }
+    QImage img(8, 8, QImage::Format_RGB32);
+    img.fill(Qt::red);
+    QByteArray png;
+    QBuffer buf(&png);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    if (top.IsNull() || !w.addDecal(top, png).isEmpty()) return fail("decal");
+    const auto cv = s.document().canvases();
+    if (cv.size() != 1 || cv[0].name != "Decal1" || cv[0].opacity != 1.0) return fail("decal canvas");
+    if (std::abs(s.document().planeFrame(cv[0].plane).Location().Z() - 2.001) > 1e-9) return fail("decal height");
   }
 
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.

@@ -9,6 +9,7 @@
 #include <QPointer>
 
 #include <TopAbs_ShapeEnum.hxx>
+#include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Pln.hxx>
@@ -151,6 +152,9 @@ public:
   QDialog* openConfigurations();   // CONFIGURE > Configurations
   QDialog* openMotionLink();       // ASSEMBLE > Motion Link
   void insertCanvas();             // INSERT > Canvas
+  void insertDecal();              // INSERT > Decal (a flat face selected first)
+  // A decal (image) on a flat face; empty on success, else why not.
+  QString addDecal(const TopoDS_Face& face, const QByteArray& image);
   void editCanvas(const QString& name);
   // Autosave every few minutes (Preferences); offerRecovery: ask about copies
   // left by a Tessera that did not close.
