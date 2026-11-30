@@ -69,7 +69,7 @@ never needs the network.
 | Action | How |
 |---|---|
 | Orbit / pan / zoom | **Shift + middle drag** / **middle drag** / **wheel** (other schemes in *File → Preferences*, which also has Incremental Move: drag arrows and the move triad in round steps, and Y up as the default modeling orientation) |
-| Draw off the sketch plane | Sketch Palette > *3D Sketch*: clicks snap to body corners anywhere in space; double-click a point (Select) to type its height |
+| Draw off the sketch plane | Sketch Palette > *3D Sketch*: clicks snap to body corners anywhere in space; double-click a point (Select) to type its height, or click it and drag the move triad that comes up on it |
 | Sketch tools not on the ribbon | Click a panel title (*CREATE ▾*, *MODIFY ▾*, *CONSTRAINTS ▾*): its menu lists every tool in it, e.g. Ellipse, Conic Curve, the sketch patterns, Chamfer, Extend, Break, Move/Copy |
 | Standard views | Click the ViewCube (faces, edges, corners; drag it to orbit), or *Views* on the navigation bar; **F6** fits, **Home** resets |
 | Named views | Browser > *Named Views*: double-click TOP, FRONT, RIGHT, HOME or your own; right-click the folder > *New Named View* saves the current camera in the design |
@@ -113,7 +113,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 
 | Area | Planned |
 |---|---|
-| **Sketch** | 3D sketch: a move triad for points, constraints in space |
+| **Sketch** | 3D sketch: constraints in space |
 | **Modify** | Setback fillet corners |
 | **Sheet Metal** | Mitered corners (a gap between the walls) |
 | **Drawings** | Breaks placed by hand |

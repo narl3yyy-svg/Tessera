@@ -305,6 +305,30 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     (void)s.setSelectionSets({});
   }
 
+  // 3D Sketch: the move triad on a selected point moves it in space.
+  s.newDocument();
+  if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")},
+                                   {"data", std::string(R"({"points":[[0,0],[1,0],[2,1]],"entities":[)"
+                                                        R"({"type":"line","p":[1,2]}],"constraints":[]})")}})
+           .empty())
+    return fail("sketch for the 3D triad");
+  {
+    auto* se = w.editSketch(s.document().features().back().id);
+    if (!se) return fail("3D triad sketch");
+    se->set3D(true);
+    se->selectPoint(2);
+    w.updateSketchTriad();
+    if (!w.viewport()->triadShown()) return fail("3D sketch triad shown");
+    w.sketchTriadDrag({0.5, 0.0, 0.3, 0.0, 0.0, 0.0});
+    const auto& p = se->sketch().points[2];
+    if (std::abs(p.x - 2.5) > 1e-9 || std::abs(p.y - 1.0) > 1e-9 || std::abs(p.z - 0.3) > 1e-9)
+      return fail("3D sketch point moved by the triad");
+    se->selectPoint(-1);
+    w.updateSketchTriad();
+    if (w.viewport()->triadShown()) return fail("3D sketch triad cleared");
+    w.cancelSketch();
+  }
+
   // Fillet an edge through the dialog (edge picked as the canvas would).
   s.newDocument();
   if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");

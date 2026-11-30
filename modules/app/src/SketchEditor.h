@@ -99,6 +99,7 @@ public:
   // selected again (with the Select tool; returns how many there were).
   std::vector<int> selectedCurves() const;
   int selectCurves(const std::vector<int>& curves);
+  void selectPoint(int point);   // that point alone selected (Select tool)
   // Ctrl+C / Ctrl+V in the sketch: the selected curves copied, then a copy
   // put down centred on the cursor (and selected). Returns how many.
   int copySelection();
@@ -108,6 +109,11 @@ public:
   // space, so curves can leave the plane; double-click a point to set its height.
   void set3D(bool on);
   bool is3D() const { return sketch3d_; }
+  // 3D Sketch: the one point selected (none: -1), where it is in space, and
+  // moving it there (the move triad); `step` starts a new undo step.
+  int selectedPoint3D() const;
+  gp_Pnt pointInSpace(int point) const;
+  void movePointTo(int point, const gp_Pnt& world, bool step);
   void escape();
   // Enter: finishes a spline being drawn (Esc throws it away).
   void commitCurve();
@@ -144,6 +150,7 @@ public:
 signals:
   void changed();
   void toolChanged();
+  void redrawn();   // after the canvas is redrawn (the selection may have changed)
   void message(const QString& text);
 
 private:

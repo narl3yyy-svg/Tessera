@@ -348,6 +348,35 @@ int SketchEditor::selectAllCurves() {
   return static_cast<int>(selection_.size());
 }
 
+int SketchEditor::selectedPoint3D() const {
+  if (!sketch3d_ || selection_.size() != 1 || selection_[0].kind != Hit::Point || selection_[0].index <= 0) return -1;
+  return selection_[0].index < static_cast<int>(sk_.points.size()) ? selection_[0].index : -1;
+}
+
+gp_Pnt SketchEditor::pointInSpace(int point) const {
+  const auto& p = sk_.points[point];
+  return frame_.Location()
+      .Translated(gp_Vec(frame_.XDirection()) * p.x + gp_Vec(frame_.YDirection()) * p.y + gp_Vec(frame_.Direction()) * p.z);
+}
+
+void SketchEditor::movePointTo(int point, const gp_Pnt& world, bool step) {
+  if (point <= 0 || point >= static_cast<int>(sk_.points.size())) return;
+  if (step) checkpoint();
+  const gp_Vec d(frame_.Location(), world);
+  auto& p = sk_.points[point];
+  p.x = d.Dot(gp_Vec(frame_.XDirection()));
+  p.y = d.Dot(gp_Vec(frame_.YDirection()));
+  p.z = d.Dot(gp_Vec(frame_.Direction()));
+  solveAndShow();
+}
+
+void SketchEditor::selectPoint(int point) {
+  if (tool_ != Tool::Select) setTool(Tool::Select);
+  selection_.clear();
+  if (point >= 0 && point < static_cast<int>(sk_.points.size())) selection_.push_back(Hit{Hit::Point, point});
+  rebuild();
+}
+
 std::vector<int> SketchEditor::selectedCurves() const {
   std::vector<int> out;
   for (const auto& h : selection_)
@@ -4741,6 +4770,7 @@ void SketchEditor::rebuild() {
   if (!view_) return;
   const auto& ctx = view_->aisContext();
   if (ctx.IsNull()) return;
+  QTimer::singleShot(0, this, [this] { emit redrawn(); });
   for (auto& o : objects_) ctx->Remove(o, false);
   objects_.clear();
 

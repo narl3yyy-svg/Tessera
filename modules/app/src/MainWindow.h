@@ -5,6 +5,8 @@
 #include <QDialog>
 #include <QMainWindow>
 #include <nlohmann/json.hpp>
+#include <gp_Pnt.hxx>
+#include <array>
 #include <QUuid>
 #include <QMap>
 #include <QPointF>
@@ -134,6 +136,11 @@ public:
   // not), and a set selected again (how many items were found).
   QString createSelectionSet();   // in a sketch: its selected curves
   QString addSelectionSet(const nlohmann::json& items);
+  // 3D Sketch: the move triad on the one selected point; dragging it (the
+  // six triad values: x, y, z moves in cm, then angles, which do nothing)
+  // moves the point in space.
+  void updateSketchTriad();
+  void sketchTriadDrag(const QVector<double>& values);
   int selectSelectionSet(const QString& name);
   // What a selection set holds now: whole bodies (a component's: its bodies
   // as they are now) and faces / edges / vertices.
@@ -318,6 +325,11 @@ private:
   QAction* redo_ = nullptr;
   QPointer<CommandDialog> active_;
   QPointer<SketchEditor> editor_;
+  int sketchTriadPoint_ = -1;           // 3D Sketch: the point the triad moves
+  gp_Pnt sketchTriadStart_;             // where it was when the triad came up
+  std::array<double, 6> sketchTriadValues_{};
+  bool sketchTriadMoving_ = false;
+  qint64 sketchTriadLast_ = 0;          // when it was last dragged (a pause starts a new undo step)
   QWidget* sketchTab_ = nullptr;
   QPointer<SketchPalette> palette_;
   std::vector<std::pair<int, QAbstractButton*>> toolButtons_;

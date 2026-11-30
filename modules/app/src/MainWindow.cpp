@@ -364,6 +364,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   // Move/Copy's triad: a drag sets the values it changed; typing in its box
   // sets the value of the handle used last.
   connect(viewport_, &Viewport::triadDragged, this, [this](int, const QVector<double>& v) {
+    if (editor_ && sketchTriadPoint_ >= 0) return sketchTriadDrag(v);
     if (!active_ || active_->commandId() != QLatin1String(doc::kCmdMove)) return;
     for (int i = 0; i < 6 && i < v.size(); ++i) {
       const QString id = QString::fromLatin1(kMoveInputs[i]);
@@ -371,6 +372,17 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
   });
   connect(viewport_, &Viewport::triadTyped, this, [this](int handle, const QString& text) {
+    if (editor_ && sketchTriadPoint_ >= 0) {   // 3D Sketch: a typed move along X, Y or Z
+      if (handle < 0 || handle > 2) return;
+      try {
+        QVector<double> v(sketchTriadValues_.begin(), sketchTriadValues_.end());
+        v[handle] = session_.document().evaluate(text.toStdString(), Unit::Millimeter);
+        sketchTriadLast_ = 0;
+        sketchTriadDrag(v);
+      } catch (const std::exception&) {
+      }
+      return;
+    }
     if (!active_ || handle < 0 || handle > 5 || text.isEmpty()) return;
     try {
       (void)session_.document().evaluate(text.toStdString(), Unit::Millimeter);

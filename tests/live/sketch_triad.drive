@@ -1,0 +1,22 @@
+# Live: 3D Sketch's move triad. With 3D Sketch on, click a corner of the
+# rectangle (Select): the triad comes up on it; drag its Z arrow up and the
+# corner rises off the plane, the lines following it.
+waitfor tsr.feature.extrude
+wait 600
+bdclick Sketch1
+waitfor sketch.line
+wait 500
+bdclick Named_Views
+wait 300
+bdclick HOME              # an angled view: the Z arrow can be dragged
+wait 900
+check palette.3d
+wait 300
+click sketch.select
+sclick 40 30              # the far corner
+wait 600
+trdrag 2 0 -60            # the Z arrow, up
+wait 600
+shot /tmp/live_sketch_triad.png
+click palette.finish
+wait 600

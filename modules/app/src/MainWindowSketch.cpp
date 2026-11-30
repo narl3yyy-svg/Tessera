@@ -5,6 +5,8 @@
 #include "Icons.h"
 #include "MainWindow.h"
 
+#include <QDateTime>
+
 #include <QGuiApplication>
 #include <QMenu>
 #include <limits>
@@ -133,6 +135,7 @@ void MainWindow::enterSketchMode() {
     undo_->setEnabled(editor_ && editor_->canUndo());
     redo_->setEnabled(editor_ && editor_->canRedo());
   });
+  connect(editor_, &SketchEditor::redrawn, this, [this] { updateSketchTriad(); });
   sketchTab_ = buildSketchTab();
   ribbon_->insertTab(0, ribbonPage(sketchTab_), tr("SKETCH"));
   ribbon_->setCurrentIndex(0);
@@ -170,6 +173,8 @@ void MainWindow::enterSketchMode() {
 }
 
 void MainWindow::exitSketchMode() {
+  if (sketchTriadPoint_ >= 0) viewport_->clearTriad();
+  sketchTriadPoint_ = -1;
   for (QShortcut* s : sketchShortcuts_) s->setEnabled(false);
   for (QShortcut* g : globalShortcuts_) g->setEnabled(true);
   if (sketchTab_) {
@@ -827,6 +832,44 @@ void MainWindow::onProfileClicked(const QString& sketchName, int index) {
   } catch (const std::exception&) {
   }
   updateProfilePicking();
+}
+
+void MainWindow::updateSketchTriad() {
+  const int p = editor_ ? editor_->selectedPoint3D() : -1;
+  if (p < 0) {
+    if (sketchTriadPoint_ >= 0) viewport_->clearTriad();
+    sketchTriadPoint_ = -1;
+    return;
+  }
+  if (sketchTriadMoving_) return;
+  const gp_Pnt at = editor_->pointInSpace(p);
+  if (p == sketchTriadPoint_ && viewport_->triadShown()) {
+    const gp_Pnt expected(sketchTriadStart_.X() + sketchTriadValues_[0], sketchTriadStart_.Y() + sketchTriadValues_[1],
+                          sketchTriadStart_.Z() + sketchTriadValues_[2]);
+    if (expected.Distance(at) < 1e-9) return;   // where the triad left it
+  }
+  sketchTriadPoint_ = p;
+  sketchTriadStart_ = at;
+  sketchTriadValues_ = {};
+  QStringList texts;
+  for (int i = 0; i < 6; ++i) texts << (i < 3 ? QStringLiteral("0 mm") : QStringLiteral("0 deg"));
+  viewport_->setTriad(at, sketchTriadValues_, texts);
+}
+
+void MainWindow::sketchTriadDrag(const QVector<double>& values) {
+  if (!editor_ || sketchTriadPoint_ < 0 || editor_->selectedPoint3D() != sketchTriadPoint_) return;
+  for (int i = 0; i < 3 && i < values.size(); ++i) sketchTriadValues_[i] = values[i];
+  const gp_Pnt to(sketchTriadStart_.X() + sketchTriadValues_[0], sketchTriadStart_.Y() + sketchTriadValues_[1],
+                  sketchTriadStart_.Z() + sketchTriadValues_[2]);
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  sketchTriadMoving_ = true;
+  editor_->movePointTo(sketchTriadPoint_, to, now - sketchTriadLast_ > 500);
+  sketchTriadLast_ = now;
+  QStringList texts;
+  for (int i = 0; i < 6; ++i)
+    texts << (i < 3 ? QStringLiteral("%1 mm").arg(sketchTriadValues_[i] * 10, 0, 'g', 6) : QStringLiteral("0 deg"));
+  viewport_->setTriad(to, sketchTriadValues_, texts);
+  sketchTriadMoving_ = false;
 }
 
 } // namespace tsr::app
