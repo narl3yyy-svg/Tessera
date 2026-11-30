@@ -107,3 +107,32 @@ except RuntimeError as err:
 else:
     raise AssertionError("extruded to a surface that is not in the way")
 print("extrude participants and to face: OK")
+
+# Revolve (also Sweep and Loft) take Participant Bodies too: a tube about X
+# cuts only the bodies ticked.
+import json
+import math
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=1.0, height=1.0)
+cmd("tsr.primitive.box", length=2.0, width=1.0, height=1.0, x=3.0)
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [-0.5, 0.25], [6, 0.25], [6, 0.75], [-0.5, 0.75]],
+    "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]},
+                 {"type": "line", "p": [3, 4]}, {"type": "line", "p": [4, 1]}],
+    "constraints": []}))
+cmd("tsr.feature.revolve", axis="X", operation="Cut", participants="Body1")
+quarter = math.pi * (0.75 ** 2 - 0.25 ** 2) / 4 * 2
+import adsk.core
+import adsk.fusion
+bodies = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).rootComponent.bRepBodies
+
+
+def total():
+    return sum(bodies.item(i).volume for i in range(bodies.count))
+
+
+assert abs(total() - (4 - quarter)) < 1e-6, total()        # Body1 cut (into two pieces), Body2 whole
+assert abs(tsr.mass_properties("Body2")["volume"] - 2) < 1e-9
+tsr.edit_feature(tsr.features()[-1]["id"], participants="Body1;Body2")
+assert abs(total() - (4 - 2 * quarter)) < 1e-6, total()
+print("participants (revolve): OK")

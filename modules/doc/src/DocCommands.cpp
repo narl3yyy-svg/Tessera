@@ -215,6 +215,14 @@ void addOperationInputs(CommandDef& d) {
                               .type = InputType::Body, .defaultValue = std::string{}, .optional = true});
 }
 
+// Participant Bodies, as in the familiar panel: the bodies a Join, Cut or
+// Intersect acts on (ticked in a list). Empty: the target body.
+void addParticipants(CommandDef& d) {
+  d.inputs.push_back({.id = "participants", .label = "Participant Bodies",
+                      .tooltip = "The bodies this joins, cuts or intersects.", .type = InputType::Bodies,
+                      .defaultValue = std::string{}, .optional = true, .visibleWhen = "operation=Join|Cut|Intersect"});
+}
+
 std::string validateOperation(const Inputs& in, const Document& doc) {
   if (getString(in, "operation") == "New Body") return {};
   const std::string target = getString(in, "target");
@@ -1018,6 +1026,7 @@ public:
          .defaultValue = 2 * 3.14159265358979323846, .unit = Unit::Degree},
     };
     addOperationInputs(def_);
+    addParticipants(def_);
   }
   const CommandDef& def() const override { return def_; }
 
@@ -2999,6 +3008,7 @@ public:
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true},
     };
     addOperationInputs(def_);
+    addParticipants(def_);
   }
   const CommandDef& def() const override { return def_; }
 
@@ -3644,6 +3654,7 @@ public:
         choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight sides between profiles."),
     };
     addOperationInputs(def_);
+    addParticipants(def_);
   }
   const CommandDef& def() const override { return def_; }
   static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
