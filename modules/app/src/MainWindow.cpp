@@ -34,6 +34,9 @@
 #include <QActionGroup>
 #include <QCursor>
 #include <QSettings>
+#include <QClipboard>
+#include "tsr/kernel/Io.h"
+#include <QMimeData>
 #include <QFileSystemWatcher>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
@@ -1137,6 +1140,75 @@ void MainWindow::buildShortcuts() {
       const QString id = qs(c->def().id);
       add(QKeySequence(qs(c->def().shortcut)), [this, id] { startCommand(id); });
     }
+  // Copy / paste bodies (text fields keep their own Ctrl+C / Ctrl+V).
+  add(QKeySequence::Copy, [this] {
+    if (editor_ || active_) return;
+    if (auto err = copyBodies(viewport_->selectedBodies()); !err.isEmpty()) statusBar()->showMessage(err, 4000);
+  });
+  add(QKeySequence::Paste, [this] {
+    if (editor_ || active_) return;
+    if (auto err = pasteBodies(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
+  });
+}
+
+// The clipboard's bodies: their names in this design (pasted here they are
+// copied with Move/Copy) and their shapes (pasted into another design).
+static const char* kBodiesMime = "application/x-tessera-bodies";
+
+QString MainWindow::copyBodies(QStringList names) {
+  names.removeDuplicates();
+  const auto& doc = session_.document();
+  BRep_Builder bb;
+  TopoDS_Compound all;
+  bb.MakeCompound(all);
+  nlohmann::json list = nlohmann::json::array();
+  for (const QString& n : names)
+    if (const auto b = doc.body(n.toStdString())) {
+      bb.Add(all, b->shape);
+      list.push_back(b->name);
+    }
+  if (list.empty()) return tr("Select bodies to copy first.");
+  // This window and this design (a new or opened design is another one).
+  const QString design = clipboardDesign_ + QStringLiteral("|%1").arg(reinterpret_cast<quintptr>(&doc));
+  const nlohmann::json j{{"design", design.toStdString()}, {"bodies", list}, {"brep", kernel::toBrep(all)}};
+  auto* mime = new QMimeData;
+  mime->setData(QString::fromLatin1(kBodiesMime), QByteArray::fromStdString(j.dump()));
+  mime->setText(tr("%n Tessera body(ies)", nullptr, static_cast<int>(list.size())));
+  QGuiApplication::clipboard()->setMimeData(mime);
+  statusBar()->showMessage(tr("Copied %n body(ies).", nullptr, static_cast<int>(list.size())), 3000);
+  return {};
+}
+
+QString MainWindow::pasteBodies() {
+  const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
+  if (!mime || !mime->hasFormat(QString::fromLatin1(kBodiesMime))) return tr("Nothing to paste: copy bodies first (Ctrl+C).");
+  nlohmann::json j;
+  try {
+    j = nlohmann::json::parse(mime->data(QString::fromLatin1(kBodiesMime)).toStdString());
+  } catch (const std::exception&) {
+    return tr("The clipboard's bodies cannot be read.");
+  }
+  QStringList names;
+  for (const auto& n : j.value("bodies", nlohmann::json::array())) names << qs(n.get<std::string>());
+  const QString design = clipboardDesign_ + QStringLiteral("|%1").arg(reinterpret_cast<quintptr>(&session_.document()));
+  const bool here = qs(j.value("design", std::string())) == design &&
+                    std::all_of(names.begin(), names.end(), [this](const QString& n) {
+                      return session_.document().body(n.toStdString()).has_value();
+                    });
+  if (here) {
+    // In this design: a copy placed with Move/Copy's triad.
+    auto* dlg = startCommand(QString::fromLatin1(doc::kCmdMove));
+    if (!dlg) return tr("Finish the current command first.");
+    dlg->setTools(names.join(QLatin1Char(';')));
+    dlg->setInputForTest(QStringLiteral("copy"), true);
+    statusBar()->showMessage(tr("Place the copy with the triad, then OK."), 4000);
+    return {};
+  }
+  // From another design: its shapes come in as an Insert.
+  tsr::Inputs in;
+  in["source"] = std::string("Clipboard");
+  in["brep"] = j.value("brep", std::string());
+  return qs(session_.run(doc::kCmdInsert, in));
 }
 
 bool MainWindow::ctrlFilter(QEvent* e) {

@@ -4,6 +4,7 @@
 
 #include <QDialog>
 #include <QMainWindow>
+#include <QUuid>
 #include <QMap>
 #include <QPointF>
 #include <QVector>
@@ -163,6 +164,9 @@ public:
   // shown that way again when it is opened.
   void keepViewState();
   void applyViewState();
+  // Copy / paste bodies (Ctrl+C / Ctrl+V); empty on success, else why not.
+  QString copyBodies(QStringList names);
+  QString pasteBodies();
 private:
   void print3d();
   void insertFile();
@@ -356,6 +360,9 @@ private:
   QLabel* unitsLabel_ = nullptr;
   QFileSystemWatcher* insertWatcher_ = nullptr;   // the files Insert features came from
   void watchInsertedFiles();
+  // Which design a clipboard copy came from (this window's own, per newly
+  // opened design).
+  QString clipboardDesign_ = QUuid::createUuid().toString();
 };
 
 } // namespace tsr::app

@@ -348,6 +348,23 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("selection set of a component");
   (void)s.setSelectionSets({});
 
+  // Copy and paste: in the same design a copy placed with Move/Copy; into
+  // another design the bodies come in as an Insert.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty()) return fail("copy box");
+  if (!w.copyBodies({QStringLiteral("Body1")}).isEmpty() || !w.pasteBodies().isEmpty()) return fail("copy / paste");
+  if (auto* mv = w.findChild<tsr::app::CommandDialog*>(QString::fromLatin1(tsr::doc::kCmdMove))) {
+    if (mv->currentTools() != QLatin1String("Body1")) return fail("pasted bodies");
+    mv->setInputForTest(QStringLiteral("z"), 20.0);
+    mv->accept();
+    QApplication::processEvents();
+  } else {
+    return fail("paste opens Move/Copy");
+  }
+  if (s.document().bodies().size() != 2) return fail("paste made no copy");
+  s.newDocument();
+  if (!w.pasteBodies().isEmpty() || s.document().bodies().size() != 1) return fail("paste into another design");
+
   // A hidden body stays hidden when the design is saved and opened again.
   {
     QTemporaryDir tmpView;
