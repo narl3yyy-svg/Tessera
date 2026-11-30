@@ -1300,6 +1300,15 @@ QDialog* MainWindow::openConfigurations() {
         const Command* cmd = f ? session_.commands().find(f->commandId) : nullptr;
         const InputDef* d = cmd && colon != std::string::npos ? cmd->def().input(c.target.substr(colon + 1)) : nullptr;
         headers << tr("%1 %2").arg(f ? qs(f->name) : qs(c.target), d ? qs(d->label) : QString());
+      } else if (c.kind == "dimension") {
+        const auto colon = c.target.find(':');
+        int id = 0;
+        try {
+          id = std::stoi(c.target.substr(0, colon));
+        } catch (...) {
+        }
+        const auto f = doc.feature(id);
+        headers << tr("%1 %2").arg(f ? qs(f->name) : QString(), colon == std::string::npos ? qs(c.target) : qs(c.target.substr(colon + 1)));
       } else {
         int id = 0;
         try {
@@ -1358,7 +1367,7 @@ QDialog* MainWindow::openConfigurations() {
       } else if (c.kind == "appearance") {
         const auto b = doc.body(c.target);
         row.values.push_back(b ? b->color : std::string());
-      } else if (c.kind == "feature") {
+      } else if (c.kind == "feature" || c.kind == "dimension") {
         row.values.push_back(featureValueText(c.target));
       } else {
         int id = 0;
@@ -1479,6 +1488,30 @@ QDialog* MainWindow::openConfigurations() {
     if (!cmd) return;
     QStringList labels;
     std::vector<std::string> inputs;
+    // A sketch: its named dimensions (d1, d2 ...).
+    if (f->commandId == doc::kCmdSketch) {
+      for (const auto& m : doc.modelParameters()) {
+        const std::string target = std::to_string(id) + ":" + m.name;
+        if (m.owner != f->name || !m.input.empty() ||
+            std::any_of(t.columns.begin(), t.columns.end(),
+                        [&](const doc::ConfigColumn& c) { return c.kind == "dimension" && c.target == target; }))
+          continue;
+        labels << qs(m.name);
+        inputs.push_back(m.name);
+      }
+      if (labels.isEmpty()) {
+        statusBar()->showMessage(tr("That sketch has no named dimension."), 5000);
+        return;
+      }
+      const QString dp = QInputDialog::getItem(d, tr("Add Feature Value"), tr("Dimension:"), labels, 0, false, &ok);
+      if (!ok) return;
+      const std::string target = std::to_string(id) + ":" + inputs[static_cast<size_t>(labels.indexOf(dp))];
+      t.columns.push_back({"dimension", target});
+      const std::string now = featureValueText(target);
+      for (auto& r : t.rows) r.values.push_back(now);
+      store(t);
+      return;
+    }
     for (const auto& in : cmd->def().inputs) {
       const bool kindOk = in.type == InputType::Real || in.type == InputType::Integer || in.type == InputType::Bool ||
                           in.type == InputType::Choice;
@@ -2154,6 +2187,13 @@ std::string MainWindow::featureValueText(const std::string& target) const {
   }
   const std::string input = target.substr(colon + 1);
   const auto f = session_.document().feature(id);
+  // A sketch dimension: its expression, or its value.
+  if (f && f->commandId == doc::kCmdSketch) {
+    for (const auto& m : session_.document().modelParameters())
+      if (m.owner == f->name && m.input.empty() && m.name == input)
+        return m.expression.empty() ? formatQuantity(m.value, m.unit) : m.expression;
+    return {};
+  }
   const Command* cmd = f ? session_.commands().find(f->commandId) : nullptr;
   const InputDef* d = cmd ? cmd->def().input(input) : nullptr;
   if (!d) return {};

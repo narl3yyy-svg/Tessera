@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <cstdio>
 #include <sstream>
 #include <map>
@@ -67,6 +68,20 @@ std::string historyEdit(Document& doc, const CommandRegistry& reg, const char* n
   }
   doc.commitTransaction();
   return {};
+}
+
+// The named dimension of a sketch feature's data, if it has one.
+std::optional<nlohmann::json> sketchDimensionJson(const Feature& f, const std::string& name) {
+  const auto it = f.inputs.find("data");
+  const auto* text = it == f.inputs.end() ? nullptr : std::get_if<std::string>(&it->second);
+  if (!text) return std::nullopt;
+  try {
+    const auto data = nlohmann::json::parse(*text);
+    for (const auto& jc : data.value("constraints", nlohmann::json::array()))
+      if (jc.value("name", std::string()) == name) return std::optional<nlohmann::json>(std::in_place, jc);
+  } catch (const std::exception&) {
+  }
+  return std::nullopt;
 }
 
 } // namespace
@@ -473,8 +488,21 @@ std::string Session::setConfigurations(const ConfigTable& t) {
       if (!cmd || !cmd->def().input(c.target.substr(colon + 1)))
         return "'" + f->name + "' has no value '" + c.target.substr(colon + 1) + "'";
     }
+    if (c.kind == "dimension") {
+      // "<sketch feature id>:<dimension name>": a sketch dimension per row.
+      const auto colon = c.target.find(':');
+      int id = 0;
+      try {
+        id = std::stoi(c.target.substr(0, colon));
+      } catch (...) {
+      }
+      const auto f = colon == std::string::npos ? std::nullopt : doc_->feature(id);
+      if (!f || f->commandId != kCmdSketch) return "a dimension column names a sketch that does not exist";
+      if (!sketchDimensionJson(*f, c.target.substr(colon + 1)))
+        return "'" + f->name + "' has no dimension '" + c.target.substr(colon + 1) + "'";
+    }
     if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material" && c.kind != "appearance" &&
-        c.kind != "feature")
+        c.kind != "feature" && c.kind != "dimension")
       return "unknown column kind '" + c.kind + "'";
   }
   for (size_t i = 0; i < t.columns.size(); ++i)
@@ -511,6 +539,22 @@ std::string Session::activateConfiguration(const std::string& row) {
         if (doc_->body(c.target)) doc_->setBodyMaterial(c.target, v);
       } else if (c.kind == "appearance") {
         if (doc_->body(c.target)) doc_->setBodyColor(c.target, v);
+      } else if (c.kind == "dimension" && !v.empty()) {
+        const auto colon = c.target.find(':');
+        const int id = std::stoi(c.target.substr(0, colon));
+        const auto f = doc_->feature(id);
+        if (!f) throw DocumentError("a dimension column names a sketch that no longer exists");
+        Inputs in = f->inputs;
+        auto data = nlohmann::json::parse(std::get<std::string>(in["data"]));
+        bool found = false;
+        for (auto& jc : data["constraints"])
+          if (jc.value("name", std::string()) == c.target.substr(colon + 1)) {
+            jc["expr"] = v;   // evaluated as the sketch replays
+            found = true;
+          }
+        if (!found) throw DocumentError("the sketch no longer has dimension '" + c.target.substr(colon + 1) + "'");
+        in["data"] = data.dump();
+        doc_->setFeatureInputs(id, in);
       } else if (c.kind == "feature" && !v.empty()) {
         const auto colon = c.target.find(':');
         const int id = std::stoi(c.target.substr(0, colon));

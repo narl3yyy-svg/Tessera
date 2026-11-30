@@ -40,7 +40,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study ✅ (steps of joint values in time, played; kept with the design) · Contact Sets ✅ (Drive Joints stops where ticked components would overlap)
 
-**Configure**: Configurations ✅ (parameters, feature values, suppression, materials and appearances per row; activate)
+**Configure**: Configurations ✅ (parameters, feature values, sketch dimensions, suppression, materials and appearances per row; activate)
 
 **Construct**: Offset Plane ✅ · Plane at Angle ✅ · Midplane ✅ · Plane Along Path ✅ (edges or a sketch curve; proportional or physical) · axes and points picked in the canvas ✅ · Tangent Plane ✅ (cylinders, cones) · Plane through three points ✅ · Plane through two edges ✅ · Plane tangent to face at point ✅ · Axis perpendicular at point ✅ · Axis ✅ (cylinder/cone/torus, edge, two points, two planes) · Point ✅ (vertex, two edges, three planes, centre, edge and plane)
 

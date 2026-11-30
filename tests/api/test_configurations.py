@@ -1,3 +1,4 @@
+import json
 # Configurations: a table of design variants (parameter values and feature
 # suppression per row); activating a row sets the design to it, undoably.
 import tsr
@@ -92,4 +93,29 @@ for bad in ("%d:nothing" % box, "999:height"):
         raise AssertionError("accepted " + bad)
     except RuntimeError:
         pass
+# A sketch dimension column: the profile's width per row.
+tsr.new_document()
+rect = {"points": [[0, 0], [0, 0], [4, 0], [4, 3], [0, 3]],
+        "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]},
+                     {"type": "line", "p": [3, 4]}, {"type": "line", "p": [4, 1]}],
+        "constraints": [{"type": "fix", "p": [1], "v": 0.0, "v2": 0.0},
+                        {"type": "horizontal", "e": [0]}, {"type": "vertical", "e": [1]},
+                        {"type": "horizontal", "e": [2]}, {"type": "vertical", "e": [3]},
+                        {"type": "distance", "e": [0], "v": 4.0, "name": "d1"},
+                        {"type": "distance", "e": [1], "v": 3.0, "name": "d2"}]}
+tsr.run_command("tsr.sketch.create", plane="XY", data=json.dumps(rect))
+sk = tsr.features()[-1]["id"]
+tsr.run_command("tsr.feature.extrude", distance=1.0)
+assert abs(tsr.mass_properties("Body1")["volume"] - 12) < 1e-9
+tsr.set_configurations({"columns": [{"kind": "dimension", "target": "%d:d1" % sk}],
+                        "rows": [{"name": "Wide", "values": ["60 mm"]}, {"name": "Narrow", "values": ["20 mm"]}]})
+tsr.activate_configuration("Wide")
+assert abs(tsr.mass_properties("Body1")["volume"] - 18) < 1e-9, tsr.mass_properties("Body1")
+tsr.activate_configuration("Narrow")
+assert abs(tsr.mass_properties("Body1")["volume"] - 6) < 1e-9
+try:
+    tsr.set_configurations({"columns": [{"kind": "dimension", "target": "%d:d9" % sk}], "rows": []})
+    raise AssertionError("accepted a missing dimension")
+except RuntimeError as e:
+    assert "d9" in str(e), e
 print("configurations: OK")
