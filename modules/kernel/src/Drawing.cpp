@@ -119,6 +119,7 @@ Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
   const gp_Dir up = n.Crossed(r);
   const gp_Pnt o(planePoint.x, planePoint.y, planePoint.z);
   std::vector<std::vector<std::vector<std::pair<double, double>>>> cuts;
+  std::vector<int> cutBodies;
   try {
     Bnd_Box all;
     for (const auto& s : shapes)
@@ -128,7 +129,8 @@ Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
     // The box on the viewer's side of the plane.
     const gp_Ax2 frame(o.Translated(gp_Vec(r) * (half ? 0.0 : -size) + gp_Vec(up) * -size), n, r);
     const TopoDS_Shape away = BRepPrimAPI_MakeBox(frame, half ? size : 2 * size, 2 * size, size).Shape();
-    for (const auto& s : shapes) {
+    for (size_t si = 0; si < shapes.size(); ++si) {
+      const TopoDS_Shape& s = shapes[si];
       if (s.IsNull()) continue;
       BRepAlgoAPI_Cut cut(s, away);
       if (!cut.IsDone()) throw KernelError("Section view: the kernel could not cut a body");
@@ -160,7 +162,10 @@ Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
           }
           if (loop.size() >= 3) loops.push_back(std::move(loop));
         }
-        if (!loops.empty()) cuts.push_back(std::move(loops));
+        if (!loops.empty()) {
+          cuts.push_back(std::move(loops));
+          cutBodies.push_back(static_cast<int>(si));
+        }
       }
     }
   } catch (const Standard_Failure& e) {
@@ -168,6 +173,7 @@ Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
   }
   Projection2D p = projectView(kept, towardViewer, right, withHidden, deflection);
   p.cutFaces = std::move(cuts);
+  p.cutBodies = std::move(cutBodies);
   return p;
 }
 

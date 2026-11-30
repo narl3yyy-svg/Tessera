@@ -252,7 +252,7 @@ if(TSR_WITH_QT)
   set_tests_properties(gui_drawing PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   # Drawing of an assembly: a parts list (item, part, quantity, material) and balloons.
   add_test(NAME gui_drawing_parts
-           COMMAND bash -c "$<TARGET_FILE:tessera> --script ${CMAKE_CURRENT_SOURCE_DIR}/gui/assembly_model.py --drawing ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts | grep -q 'parts=2' && grep -q Aluminum ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf && grep -q Block ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf")
+           COMMAND bash -c "$<TARGET_FILE:tessera> --script ${CMAKE_CURRENT_SOURCE_DIR}/gui/assembly_model.py --drawing ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts | grep 'parts=2' | grep -q 'hatchdirs=2' && grep -q Aluminum ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf && grep -q Block ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf")
   set_tests_properties(gui_drawing_parts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   if(XVFB_RUN)
     # Live tests: the real app on Xvfb driven by real X11 mouse/keyboard input

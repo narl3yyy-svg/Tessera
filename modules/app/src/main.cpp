@@ -1538,6 +1538,7 @@ int main(int argc, char** argv) {
         d->setDetailRectangular(false);
       }
       const int hatches = d->hatchCount();
+      const int hatchDirs = d->hatchDirections();
       // Section Line: clicked 10 mm right of the Front view's middle, the
       // vertical cut moves there (and back to the middle).
       {
@@ -1665,8 +1666,8 @@ int main(int argc, char** argv) {
       second->close();
       QApplication::processEvents();
       const bool several = two && window.drawings().size() == 2 && window.drawings()[0].first == drawingName;
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d drawings=%d\n",
-                  views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d hatchdirs=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d drawings=%d\n",
+                  views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches, hatchDirs,
                   detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);

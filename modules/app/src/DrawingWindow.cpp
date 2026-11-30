@@ -23,6 +23,7 @@
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
 #include <QGraphicsView>
+#include <set>
 #include <QInputDialog>
 #include <QCloseEvent>
 #include <QJsonArray>
@@ -238,10 +239,11 @@ std::vector<std::vector<std::pair<double, double>>> clipToSquare(const std::vect
 
 // 45 degree hatch lines filling closed loops (even-odd: holes stay empty),
 // `gap` apart; everything in sheet mm.
-std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loops, double gap) {
+std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loops, double gap,
+                                               double angle = std::numbers::pi / 4) {
   std::vector<std::pair<QPointF, QPointF>> out;
-  const double c = std::cos(std::numbers::pi / 4), sn = std::sin(std::numbers::pi / 4);
-  // Turned by -45 degrees, the hatch lines are horizontal.
+  const double c = std::cos(angle), sn = std::sin(angle);
+  // Turned by -angle, the hatch lines are horizontal.
   auto turn = [&](QPointF p) { return QPointF(p.x() * c + p.y() * sn, -p.x() * sn + p.y() * c); };
   auto back = [&](QPointF p) { return QPointF(p.x() * c - p.y() * sn, p.x() * sn + p.y() * c); };
   std::vector<QPolygonF> t;
@@ -958,6 +960,21 @@ int DrawingWindow::hatchCount() const {
   return n;
 }
 
+int DrawingWindow::hatchDirections() const {
+  std::set<int> dirs;
+  for (QGraphicsItem* it : scene_->items())
+    if (it->data(kLayer).toString() == QLatin1String("HATCH"))
+      if (auto* pi = dynamic_cast<QGraphicsPathItem*>(it)) {
+        const QPainterPath& path = pi->path();
+        for (int i = 0; i + 1 < path.elementCount(); i += 2) {
+          const auto a = path.elementAt(i), b = path.elementAt(i + 1);
+          const double deg = std::atan2(b.y - a.y, b.x - a.x) * 180 / std::numbers::pi;
+          dirs.insert(static_cast<int>(std::lround(std::fmod(deg + 360, 180))) % 180);
+        }
+      }
+  return static_cast<int>(dirs.size());
+}
+
 int DrawingWindow::centreMarkCount() const {
   int n = 0;
   for (QGraphicsItem* it : scene_->items())
@@ -1284,15 +1301,20 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
     }
   };
   // Cut faces of a section view, hatched.
-  for (const auto& face : p.cutFaces) {
+  // Each body its own hatching, as parts side by side are drawn: 45 deg,
+  // 135 deg, then those again more closely spaced.
+  for (size_t fi = 0; fi < p.cutFaces.size(); ++fi) {
+    const auto& face = p.cutFaces[fi];
     std::vector<QPolygonF> loops;
     for (const auto& loop : face) {
       QPolygonF q;
       for (const auto& [x, y] : loop) q << local(x, y);
       loops.push_back(q);
     }
+    const int body = fi < p.cutBodies.size() ? p.cutBodies[fi] : 0;
+    const double angle = (body % 2 == 0 ? 1 : 3) * std::numbers::pi / 4, gap = (body / 2) % 2 == 0 ? 2.0 : 1.2;
     QPainterPath lines;
-    for (const auto& [a, b] : hatch(loops, 2.0)) {
+    for (const auto& [a, b] : hatch(loops, gap, angle)) {
       lines.moveTo(a);
       lines.lineTo(b);
     }

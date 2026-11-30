@@ -494,6 +494,7 @@ struct Projection2D {
   std::vector<Polyline2D> visible, tangent, hidden;   // tangent: smooth edges between faces
   // Section views: each cut face as closed loops (outer and holes), to hatch.
   std::vector<std::vector<std::vector<std::pair<double, double>>>> cutFaces;
+  std::vector<int> cutBodies;   // which of the shapes each cut face belongs to
   std::array<double, 4> box{0, 0, 0, 0};               // xmin, ymin, xmax, ymax
 };
 // The bodies seen from `towardViewer` (pointing at the viewer) with `right`

@@ -89,6 +89,7 @@ public:
   int partsListRows() const { return partRows_; }
   // Hatch lines drawn in the section view.
   int hatchCount() const;
+  int hatchDirections() const;   // how many directions the hatch lines run in
   // Centre marks drawn (one per whole circle seen square on).
   int centreMarkCount() const;
   // Symbols drawn from notes "surface:<value>" and "weld:<size>[|<tail>]".
