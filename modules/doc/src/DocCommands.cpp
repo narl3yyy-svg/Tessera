@@ -4302,6 +4302,11 @@ public:
                                   "Point: each curve laid on the faces at its nearest points.");
       splitType.visibleWhen = "tool=Sketch";
       def_.inputs.push_back(splitType);
+      def_.inputs.push_back({.id = "curves", .label = "Curves",
+                             .tooltip = "Only these curves of the sketch, by number (1 the first drawn), e.g. 1,3. "
+                                        "Empty: all of them.",
+                             .type = InputType::String, .defaultValue = std::string{}, .optional = true,
+                             .visibleWhen = "tool=Sketch"});
       def_.inputs.push_back({.id = "toolBody", .label = "Tool body", .tooltip = "The body whose faces split them.",
                              .type = InputType::Body, .defaultValue = std::string{}, .optional = true,
                              .visibleWhen = "tool=Body"});
@@ -4354,7 +4359,29 @@ public:
         const auto rec = sketchFor(doc, getString(in, "sketch"));
         if (!rec) throw CommandError("Sketch: there is no sketch to split with");
         const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
-        const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(rec->data), frame);
+        sketch::Sketch sk = sketch::Sketch::fromJson(rec->data);
+        // Only the curves asked for: the others taken out of a copy.
+        if (in.count("curves") && !getString(in, "curves").empty()) {
+          std::set<int> keep;
+          std::stringstream ss(getString(in, "curves"));
+          std::string tok;
+          while (std::getline(ss, tok, ',')) {
+            try {
+              const int k = std::stoi(tok);
+              if (k < 1 || k > static_cast<int>(sk.entities.size()))
+                throw CommandError("Curves: the sketch has " + std::to_string(sk.entities.size()) + " curve(s), not " +
+                                   std::to_string(k));
+              keep.insert(k - 1);
+            } catch (const std::invalid_argument&) {
+              throw CommandError("Curves: numbers separated by commas, e.g. 1,3");
+            }
+          }
+          std::vector<int> drop;
+          for (int i = 0; i < static_cast<int>(sk.entities.size()); ++i)
+            if (!keep.count(i)) drop.push_back(i);
+          sk.removeEntities(drop);
+        }
+        const TopoDS_Shape curves = sketch::curves(sk, frame);
         const gp_Dir n = frame.Direction();
         if (in.count("splitType") && getString(in, "splitType") == "Closest Point")
           doc.replaceBody(name, kernel::splitFacesByCurvesClosest(shape, faces, curves));

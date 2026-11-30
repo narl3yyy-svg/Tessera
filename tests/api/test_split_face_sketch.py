@@ -61,4 +61,19 @@ assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
 after = tsr.mass_properties("Body1")
 assert after["faces"] > before["faces"], (before, after)
 assert abs(after["volume"] - before["volume"]) < 1e-9
+# Only chosen curves: of two lines across a box's top, the second alone.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=3.0, height=2.0)
+n0 = tsr.mass_properties("Body1")["faces"]
+two = {"points": [[0, 0], [1, -1], [1, 4], [3, -1], [3, 4]],
+       "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [3, 4]}]}
+cmd("tsr.sketch.create", plane="XY", offset=5.0, data=json.dumps(two))
+cmd("tsr.feature.splitFace", body="Body1", faces="2,1.5,2", tool="Sketch", curves="2")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert tsr.mass_properties("Body1")["faces"] == n0 + 1, tsr.mass_properties("Body1")
+try:
+    cmd("tsr.feature.splitFace", body="Body1", faces="0.5,1.5,2", tool="Sketch", curves="5")
+    raise AssertionError("a fifth curve accepted")
+except RuntimeError as e:
+    assert "2 curve(s)" in str(e), e
 print("split face by sketch: OK")
