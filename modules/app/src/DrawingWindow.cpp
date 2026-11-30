@@ -354,6 +354,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     userDims_.clear();
     rebuild();
   });
+  bar->addAction(tr("Clear Notes"), this, [this] {
+    notes_.clear();
+    rebuild();
+  });
   bar->addSeparator();
   bar->addAction(tr("Export PDF…"), this, [this] {
     const QString f = QFileDialog::getSaveFileName(this, tr("Export PDF"), title_->text() + QStringLiteral(".pdf"),
