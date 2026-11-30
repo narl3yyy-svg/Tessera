@@ -92,3 +92,18 @@ except RuntimeError as e:
 else:
     raise AssertionError("patterned a disc's top face with a hole wall")
 print("face pattern: OK")
+
+# Tangent Chain: a boss with rounded top edges; the top face alone, with its
+# chain (the rounds and the sides they run into), is the whole boss.
+tsr.new_document()
+cmd("tsr.primitive.box", length=10.0, width=4.0, height=1.0)
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(square(1, 1, 2, 2)))
+cmd("tsr.feature.extrude", distance=1.0, operation="Join", target="Body1")
+cmd("tsr.feature.fillet", body="Body1", edges="1.5,1,2;1.5,2,2;1,1.5,2;2,1.5,2", radius=0.2)
+one = vol() - 40.0
+cmd("tsr.feature.rectangularPattern", patternType="Faces", body="Body1", faces="1.5,1.5,2", faceChain=True,
+    distanceType="Spacing", quantity1=2, distance1=3.0)
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+near(vol(), 40.0 + 2 * one, 1e-5)
+print("face pattern chain: OK")
+

@@ -2295,6 +2295,11 @@ InputDef patternFacesInput() {
                   .type = InputType::Faces, .defaultValue = std::string{}, .optional = true,
                   .visibleWhen = "patternType=Faces"};
 }
+InputDef patternFaceChainInput() {
+  return InputDef{.id = "faceChain", .label = "Tangent Chain", .tooltip = "Also take the faces joined smoothly to the "
+                  "picked ones (the fillets round a pocket ...).", .type = InputType::Bool, .defaultValue = false,
+                  .visibleWhen = "patternType=Faces"};
+}
 InputDef featuresInput() {
   return InputDef{.id = "features", .label = "Features", .tooltip = "Click features in the timeline.",
                   .type = InputType::Features, .defaultValue = std::string{}, .optional = true,
@@ -2337,7 +2342,9 @@ TopoDS_Shape facesTool(const Document& doc, const Inputs& in, bool& added) {
   const auto b = doc.body(name);
   if (!b) throw CommandError("Body: '" + name + "' does not exist");
   try {
-    return kernel::faceFeature(b->shape, kernel::resolveFaces(b->shape, getString(in, "faces")), added);
+    auto faces = kernel::resolveFaces(b->shape, getString(in, "faces"));
+    if (in.count("faceChain") && getBool(in, "faceChain")) faces = kernel::tangentFaces(b->shape, faces);
+    return kernel::faceFeature(b->shape, faces, added);
   } catch (const kernel::KernelError& e) {
     throw CommandError(e.what());
   }
@@ -2496,7 +2503,7 @@ public:
     body.visibleWhen = "patternType=Bodies|Faces";
     InputDef op = choice("operation", "Operation", {"New Body", "Join"}, "Join merges the mirror image with the original.");
     op.visibleWhen = "patternType=Bodies";
-    def_.inputs = {type, feats, patternFacesInput(), body, planeChoice("Mirror plane (origin plane, moved by Offset)."),
+    def_.inputs = {type, feats, patternFacesInput(), patternFaceChainInput(), body, planeChoice("Mirror plane (origin plane, moved by Offset)."),
                    planeOffset(), op};
   }
   const CommandDef& def() const override { return def_; }
@@ -2550,7 +2557,7 @@ public:
     };
     InputDef body = bodyInput();
     body.visibleWhen = "patternType=Bodies|Faces";
-    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), body,
+    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    direction("direction1", "Direction 1", "X"),
                    choice("distanceType", "Distance Type", {"Extent", "Spacing"},
                           "Extent: the distance covers all copies. Spacing: the distance between neighbours."),
@@ -2601,7 +2608,7 @@ public:
               "pattern-circ", "Create");
     InputDef body = bodyInput();
     body.visibleWhen = "patternType=Bodies|Faces";
-    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), body,
+    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    InputDef{.id = "axis", .label = "Axis", .tooltip = "A world axis (through the origin) or a construction axis.",
                             .type = InputType::Axis, .defaultValue = std::string("Z")},
                    InputDef{.id = "quantity", .label = "Quantity", .tooltip = "Including the original.",
@@ -2654,7 +2661,7 @@ public:
               "pattern-path", "Create");
     InputDef body = bodyInput();
     body.visibleWhen = "patternType=Bodies|Faces";
-    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), body,
+    def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    InputDef{.id = "path", .label = "Path", .tooltip = "A sketch whose open curves form the path.",
                             .type = InputType::Sketch, .defaultValue = std::string{}},
                    InputDef{.id = "quantity", .label = "Quantity", .tooltip = "Including the original.",
