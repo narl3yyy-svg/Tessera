@@ -85,4 +85,18 @@ assert abs(lo[0] - 1.0) < 1e-6 and abs(hi[0] - 1.1) < 1e-6, (lo, hi)
 # The axis square to the top face through the same vertex: straight up.
 cmd("tsr.construct.axisNormalAtPoint", body="Body1", faces="0,0,2", vertices="1,0,2")
 assert [f["name"] for f in tsr.features()][-1] == "Axis1"
+# ... or through a spot on a face where it was clicked (no vertex there):
+# square to a cylinder's side, out through (0, 1, 1.5).
+tsr.new_document()
+cmd("tsr.primitive.cylinder", diameter=2.0, height=2.0)
+cmd("tsr.construct.axisNormalAtPoint", body="Body1", faces="1,0,1", at="0,1,1.5")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+name, p, d = tsr.construction()["axes"][-1]
+assert all(abs(a - b) < 1e-6 for a, b in zip(p, (0, 1, 1.5))), p
+assert all(abs(a - b) < 1e-6 for a, b in zip(d, (0, 1, 0))), d
+try:
+    cmd("tsr.construct.axisNormalAtPoint", body="Body1", faces="1,0,1")
+    raise AssertionError("an axis with no vertex and no spot")
+except RuntimeError as e:
+    assert "click the face" in str(e), e
 print("construct planes 2: OK")

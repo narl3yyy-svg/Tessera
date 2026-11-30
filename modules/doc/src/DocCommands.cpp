@@ -3044,7 +3044,18 @@ public:
       case Kind::PointVertex: def_.inputs.insert(def_.inputs.end(), {bodyInput(), vertices()}); break;
       case Kind::PlaneTwoEdges: def_.inputs.insert(def_.inputs.end(), {bodyInput(), edges()}); break;
       case Kind::PlaneFacePoint:
-      case Kind::AxisNormalAtPoint: def_.inputs.insert(def_.inputs.end(), {bodyInput(), faces(), vertices()}); break;
+      case Kind::AxisNormalAtPoint: {
+        // A vertex on the face, or (none) the spot where the face was clicked.
+        InputDef v = vertices();
+        v.optional = true;
+        v.tooltip = "A vertex on the face; none: where the face was clicked.";
+        def_.inputs.insert(def_.inputs.end(),
+                           {bodyInput(), faces(), v,
+                            {.id = "at", .label = "At", .tooltip = "x,y,z (cm): where on the face (set by the click).",
+                             .type = InputType::String, .defaultValue = std::string{}, .optional = true,
+                             .visibleWhen = "at=-"}});
+        break;
+      }
       case Kind::PlaneTangent:
         def_.inputs.insert(def_.inputs.end(),
                            {bodyInput(), faces(), planeChoice("Reference: the plane's normal sets where angle 0 is."),
@@ -3301,7 +3312,16 @@ private:
     } catch (const kernel::KernelError& err) {
       throw CommandError(std::string("Face: ") + err.what());
     }
-    const gp_Pnt v = verticesOf(doc, in, 1).front();
+    gp_Pnt v;
+    const std::string at = in.count("at") ? getString(in, "at") : std::string();
+    if (kind_ == Kind::AxisNormalAtPoint && (!in.count("vertices") || getString(in, "vertices").empty())) {
+      double x = 0, y = 0, z = 0;
+      if (at.empty() || std::sscanf(at.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3)
+        throw CommandError("Vertices: pick a vertex on the face, or click the face where the axis goes");
+      v = gp_Pnt(x, y, z);
+    } else {
+      v = verticesOf(doc, in, 1).front();
+    }
     const TopoDS_Face face = TopoDS::Face(f);
     const Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
     GeomAPI_ProjectPointOnSurf proj(v, surf);

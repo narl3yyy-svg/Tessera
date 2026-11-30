@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 
 #include <QDateTime>
+#include <QCursor>
 #include <BRepAdaptor_Surface.hxx>
 
 #include <QGuiApplication>
@@ -628,6 +629,11 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
     }
     return;
   }
+  // Axis Perpendicular at Point: where the face was clicked is where the axis goes.
+  if (edge.ShapeType() == TopAbs_FACE && active_->commandId() == QLatin1String(doc::kCmdAxisNormalAtPoint))
+    if (const auto at = viewport_->pointAt(viewport_->mapFromGlobal(QCursor::pos())))
+      active_->setInputForTest(QStringLiteral("at"),
+                               QStringLiteral("%1,%2,%3").arg(at->X(), 0, 'g', 12).arg(at->Y(), 0, 'g', 12).arg(at->Z(), 0, 'g', 12));
   if (edge.ShapeType() == TopAbs_FACE && active_->hasAxisInput() && !active_->hasEdgesInput() &&
       !active_->hasJointOriginInput() && !active_->hasFacesInput()) {
     // An axis field: a round face's axis.
