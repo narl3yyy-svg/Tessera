@@ -155,7 +155,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Split Face
 
-- Splitting tools: a plane or a whole sketch (its curves, Along Vector, the sketch's normal). Not yet: single picked curves, other bodies' faces as tools, Closest Point, Extend Splitting Tool. A curve that crosses a face only part way leaves that face whole.
+- Splitting tools: a plane, a whole sketch (its curves, Along Vector, the sketch's normal) or another body (a solid or a surface). Not yet: single picked curves, Closest Point, Extend Splitting Tool. A curve that crosses a face only part way leaves that face whole.
 
 ## Draft
 

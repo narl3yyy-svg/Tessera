@@ -312,6 +312,9 @@ TopoDS_Shape splitFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape
 // Split Face with sketch curves: the curves swept along `dir` (both ways,
 // past the body) cut the picked faces where they cross them (Along Vector).
 // Curves that cross a face only part way leave it whole.
+// Split Face by another body (a solid or a surface): cut where its faces
+// cross the picked faces.
+TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool);
 TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& curves,
                                 Vec3 dir);
 

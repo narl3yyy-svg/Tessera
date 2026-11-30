@@ -4086,14 +4086,18 @@ public:
     } else if (kind == Kind::Split) {
       // The familiar Splitting Tool: a plane, or a sketch's curves projected
       // along the sketch's normal (Along Vector).
-      def_.inputs.push_back(choice("tool", "Splitting Tool", {"Plane", "Sketch"},
-                                   "Plane: cut where it crosses. Sketch: its curves, along the sketch's normal."));
+      def_.inputs.push_back(choice("tool", "Splitting Tool", {"Plane", "Sketch", "Body"},
+                                   "Plane: cut where it crosses. Sketch: its curves, along the sketch's normal. Body: "
+                                   "where another body (a solid or a surface) crosses the faces."));
       InputDef plane = planeChoice("The splitting plane.");
       plane.visibleWhen = "tool=Plane";
       def_.inputs.push_back(plane);
       def_.inputs.push_back({.id = "sketch", .label = "Sketch", .tooltip = "Its curves split the faces.",
                              .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true,
                              .visibleWhen = "tool=Sketch"});
+      def_.inputs.push_back({.id = "toolBody", .label = "Tool body", .tooltip = "The body whose faces split them.",
+                             .type = InputType::Body, .defaultValue = std::string{}, .optional = true,
+                             .visibleWhen = "tool=Body"});
     } else if (kind == Kind::Draft) {
       def_.inputs.push_back(planeChoice("Pull direction (its normal) and neutral plane (where faces keep their size)."));
       // The familiar Direction: One Side, Two Sides (an angle each side of
@@ -4139,6 +4143,11 @@ public:
         const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(rec->data), frame);
         const gp_Dir n = frame.Direction();
         doc.replaceBody(name, kernel::splitFacesByCurves(shape, faces, curves, {n.X(), n.Y(), n.Z()}));
+      } else if (kind_ == Kind::Split && in.count("tool") && getString(in, "tool") == "Body") {
+        const auto t = doc.body(in.count("toolBody") ? getString(in, "toolBody") : std::string());
+        if (!t) throw CommandError("Tool body: choose the body to split with");
+        if (t->name == name) throw CommandError("Tool body: must be another body");
+        doc.replaceBody(name, kernel::splitFacesByBody(shape, faces, t->shape));
       } else if (kind_ == Kind::Split) {
         const gp_Ax3 f = planeOf(doc, in, "plane", "-");
         const gp_Dir n = f.Direction();

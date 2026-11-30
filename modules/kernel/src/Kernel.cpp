@@ -2778,6 +2778,33 @@ TopoDS_Shape draftTwoSides(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
   return result;
 }
 
+TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool) {
+  if (faces.empty()) throw KernelError("Split Face: select the faces to split");
+  if (tool.IsNull()) throw KernelError("Split Face: pick the body to split with");
+  int cuts = 0;
+  TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
+    BRepFeat_SplitShape split(body);
+    for (const auto& f : faces) {
+      BRepAlgoAPI_Section sec(f, tool, false);
+      sec.Approximation(true);
+      sec.ComputePCurveOn1(true);
+      sec.Build();
+      if (!sec.IsDone()) continue;
+      for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {
+        split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(f));
+        ++cuts;
+      }
+    }
+    if (cuts == 0) return body;
+    split.Build();
+    if (!split.IsDone()) return TopoDS_Shape();
+    return split.Shape();
+  });
+  if (cuts == 0) throw KernelError("Split Face: that body does not cross those faces");
+  if (!isValid(result)) throw KernelError("Split Face: the faces could not be split where that body crosses them");
+  return result;
+}
+
 TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& curves,
                                 Vec3 dirv) {
   if (faces.empty()) throw KernelError("Split Face: select the faces to split");
