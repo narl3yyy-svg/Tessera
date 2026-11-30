@@ -216,6 +216,25 @@ TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary) {
   });
 }
 
+TopoDS_Shape patchTangent(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges) {
+  return guarded("Patch", [&] {
+    if (edges.empty()) throw KernelError("Patch: click the edges round the opening");
+    TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+    TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+    // More iterations and a higher degree than the defaults: the tangency to
+    // the faces round the opening is what this patch is for.
+    BRepOffsetAPI_MakeFilling fill(3, 25, 8, false, 1e-5, 1e-4, 1e-3, 0.1, 12, 16);
+    for (const auto& e : edges) {
+      const int i = edgeFaces.FindIndex(e);
+      if (i == 0 || edgeFaces(i).IsEmpty()) throw KernelError("Patch: an edge is not on the body");
+      fill.Add(TopoDS::Edge(e), TopoDS::Face(edgeFaces(i).First()), GeomAbs_G1);
+    }
+    fill.Build();
+    if (!fill.IsDone()) throw KernelError("Patch: the kernel could not fill this loop smoothly");
+    return fill.Shape();
+  });
+}
+
 TopoDS_Shape offsetSurface(const std::vector<TopoDS_Shape>& faces, double distance) {
   return guarded("Offset", [&] {
     if (faces.empty()) throw KernelError("Offset: click the faces to offset");

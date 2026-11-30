@@ -5029,8 +5029,12 @@ public:
                    bodyInput(), {.id = "edges", .label = "Edges", .tooltip = "Click the edges round the opening.",
                                  .type = InputType::Edges, .defaultValue = std::string{}, .optional = true,
                                  .visibleWhen = "source=Edges"},
-                   sketchInput(), profilesInput()};
+                   sketchInput(), profilesInput(),
+                   choice("continuity", "Continuity", {"Connected", "Tangent"},
+                          "Connected: the patch only touches the faces round the opening. Tangent: it meets them "
+                          "smoothly (Edges only).")};
     def_.inputs[1].visibleWhen = "source=Edges";
+    def_.inputs[5].visibleWhen = "source=Edges";
     def_.inputs[3].visibleWhen = "source=Sketch";
     def_.inputs[4].visibleWhen = "source=Sketch";
     def_.inputs[4].tooltip = "Click the regions to fill. None picked: all of them.";
@@ -5070,8 +5074,10 @@ public:
         storeSurface(doc, kernel::patch(pickedFaces(sp, getString(in, "profiles"), rec->name)), "Patch");
         return;
       }
-      const auto edges = kernel::resolveEdges(doc.body(bodyName(in, doc))->shape, getString(in, "edges"));
-      storeSurface(doc, kernel::patch(edges), "Patch");
+      const TopoDS_Shape body = doc.body(bodyName(in, doc))->shape;
+      const auto edges = kernel::resolveEdges(body, getString(in, "edges"));
+      const bool tangent = in.count("continuity") && getString(in, "continuity") == "Tangent";
+      storeSurface(doc, tangent ? kernel::patchTangent(body, edges) : kernel::patch(edges), "Patch");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     } catch (const sketch::SketchError& e) {

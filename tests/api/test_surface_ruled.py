@@ -112,4 +112,15 @@ cmd("tsr.surface.revolve", axis="Y", angle="180 deg")
 near(mp("Body1")["area"], 2 * math.pi, 1e-4)
 cmd("tsr.surface.untrim", body="Body1", loops="All")
 near(mp("Body1")["area"], 4 * math.pi, 1e-3)
+# Patch, Tangent: the top of a cone wall (radius 10 to 20 mm) closed so it
+# carries on the cone's slope, dipping into a bowl instead of a flat disc.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XZ", data=json.dumps({
+    "points": [[0, 0], [1, 0], [2, 1]], "entities": [{"type": "line", "p": [1, 2]}], "constraints": []}))
+cmd("tsr.surface.revolve", axis="Z")
+cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1")
+near(mp("Body2")["area"], math.pi * 4, 1e-6)
+cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1", continuity="Tangent")
+assert mp("Body3")["area"] > math.pi * 4 * 1.1, mp("Body3")
+assert tsr.bounding_box("Body3")[0][2] < 0.5, tsr.bounding_box("Body3")
 print("surface ruled: OK")

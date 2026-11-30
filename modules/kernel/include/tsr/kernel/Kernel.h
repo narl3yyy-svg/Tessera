@@ -342,6 +342,9 @@ TopoDS_Shape surfaceLoft(const std::vector<TopoDS_Shape>& sections, bool ruled, 
 TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges);
 // A face filling one closed loop of edges (flat when the loop is flat).
 TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary);
+// Edges of `body` round an opening filled so the patch meets the faces next
+// to them smoothly (tangent, G1) instead of just touching them.
+TopoDS_Shape patchTangent(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges);
 // Faces offset along their normals (a copy; the originals stay).
 TopoDS_Shape offsetSurface(const std::vector<TopoDS_Shape>& faces, double distance);
 // Sews surface bodies along shared edges; a watertight result becomes a solid
