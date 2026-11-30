@@ -72,6 +72,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_loft_centerline.py)
   add_test(NAME api_contour_flange
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_contour_flange.py)
+  add_test(NAME api_motion_study
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_motion_study.py)
   add_test(NAME api_surface_ruled
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface_ruled.py)
   add_test(NAME api_sheet_metal

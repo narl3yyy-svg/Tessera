@@ -48,6 +48,7 @@ constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
 constexpr int kDrawingTag = 17;   // name: JSON of the drawing
+constexpr int kMotionStudyTag = 18;   // name: JSON of the motion study
 constexpr int kCanvasesTag = 16;   // one child per canvas: Name + NamedData
 constexpr int kConfigurationsTag = 15;   // name: JSON of the ConfigTable
 constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
@@ -260,6 +261,20 @@ std::string Document::drawing() const {
 void Document::setDrawing(const std::string& json) {
   requireTransaction("setDrawing");
   const TDF_Label l = doc_->Main().FindChild(kDrawingTag, true);
+  if (json.empty()) l.ForgetAllAttributes(true);
+  else TDataStd_Name::Set(l, ext(json));
+}
+
+std::string Document::motionStudy() const {
+  const TDF_Label l = doc_->Main().FindChild(kMotionStudyTag, false);
+  Handle(TDataStd_Name) js;
+  if (l.IsNull() || !l.FindAttribute(TDataStd_Name::GetID(), js)) return {};
+  return utf8(js->Get());
+}
+
+void Document::setMotionStudy(const std::string& json) {
+  requireTransaction("setMotionStudy");
+  const TDF_Label l = doc_->Main().FindChild(kMotionStudyTag, true);
   if (json.empty()) l.ForgetAllAttributes(true);
   else TDataStd_Name::Set(l, ext(json));
 }

@@ -1,6 +1,8 @@
 #include "tsr/doc/Session.h"
 #include "tsr/doc/DocCommands.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <map>
 
@@ -263,6 +265,78 @@ std::string Session::setDrawing(const std::string& json) {
   auto err = plainEdit(*doc_, "Drawing", [&] { doc_->setDrawing(json); });
   if (err.empty()) notifyChanged();
   return err;
+}
+
+std::string Session::setMotionStudy(const std::string& json) {
+  if (!json.empty()) {
+    try {
+      const auto j = nlohmann::json::parse(json);
+      const auto joints = j.value("joints", nlohmann::json::array());
+      for (const auto& id : joints) {
+        const auto f = doc_->feature(id.get<int>());
+        if (!f || (f->commandId != kCmdJoint && f->commandId != kCmdAsBuiltJoint))
+          return "motion study: feature " + std::to_string(id.get<int>()) + " is not a joint";
+      }
+      double last = -1;
+      for (const auto& st : j.value("steps", nlohmann::json::array())) {
+        const double t = st.value("t", 0.0);
+        if (t < last || t < 0 || t > 1) return "motion study: the steps' times must rise from 0 to 1";
+        last = t;
+        if (st.value("values", nlohmann::json::array()).size() != joints.size())
+          return "motion study: each step needs a value for every joint";
+      }
+    } catch (const std::exception& e) {
+      return std::string("motion study: ") + e.what();
+    }
+  }
+  if (doc_->motionStudy() == json) return {};
+  auto err = plainEdit(*doc_, "Motion Study", [&] { doc_->setMotionStudy(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::vector<Body> Session::motionStudyFrame(double t, const std::string& study) {
+  const std::string text = study.empty() ? doc_->motionStudy() : study;
+  if (text.empty()) throw DocumentError("there is no motion study");
+  if (doc_->hasOpenTransaction()) throw DocumentError("finish the current command first");
+  const auto j = nlohmann::json::parse(text);
+  const auto joints = j.value("joints", nlohmann::json::array());
+  const auto steps = j.value("steps", nlohmann::json::array());
+  if (steps.empty() || joints.empty()) return doc_->bodies();
+  t = std::clamp(t, 0.0, 1.0);
+  std::vector<double> values(joints.size());
+  for (size_t k = 0; k < joints.size(); ++k) {
+    // The steps either side of t, straight between them.
+    size_t i = 0;
+    while (i + 1 < steps.size() && steps[i + 1].value("t", 0.0) <= t) ++i;
+    const double t0 = steps[i].value("t", 0.0);
+    const double v0 = steps[i]["values"][k].get<double>();
+    if (i + 1 >= steps.size() || t <= t0) {
+      values[k] = v0;
+      continue;
+    }
+    const double t1 = steps[i + 1].value("t", 1.0), v1 = steps[i + 1]["values"][k].get<double>();
+    values[k] = t1 > t0 ? v0 + (v1 - v0) * (t - t0) / (t1 - t0) : v1;
+  }
+  // Applied, recomputed and read, then taken back.
+  doc_->openTransaction("Motion Study frame");
+  std::vector<Body> out;
+  try {
+    for (size_t k = 0; k < joints.size(); ++k) {
+      const auto f = doc_->feature(joints[k].get<int>());
+      if (!f) continue;
+      Inputs in = f->inputs;
+      in[jointMotionInput(*f)] = values[k];
+      doc_->setFeatureInputs(f->id, in);
+    }
+    doc_->recompute(commands_);
+    out = doc_->bodies();
+  } catch (...) {
+    doc_->abortTransaction();
+    throw;
+  }
+  doc_->abortTransaction();
+  return out;
 }
 
 std::string Session::setConfigurations(const ConfigTable& t) {

@@ -38,7 +38,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ · Bend · Unfold / Refold · Corner relief
 
-**Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study · Contact Sets
+**Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study ✅ (steps of joint values in time, played; kept with the design) · Contact Sets
 
 **Configure**: Configurations ✅ (parameters and suppression per row; activate)
 

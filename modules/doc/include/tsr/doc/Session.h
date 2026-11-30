@@ -83,6 +83,14 @@ public:
   std::string setConfigurations(const ConfigTable& t);
   // Keeps the drawing's state with the design (one undo step; nothing when unchanged).
   std::string setDrawing(const std::string& json);
+  // The motion study kept with the design (checked: joints exist, steps in
+  // time order); one undo step.
+  std::string setMotionStudy(const std::string& json);
+  // The bodies as they stand `t` (0..1) of the way through the motion study:
+  // each joint's value interpolated between the steps either side. The design
+  // itself is not changed. Throws DocumentError.
+  // `study`: a study to use instead of the one kept (the same JSON).
+  std::vector<Body> motionStudyFrame(double t, const std::string& study = {});
   std::string activateConfiguration(const std::string& row);
   // Motion Link: joint 2's motion follows joint 1's (amount1 of joint 1 moves
   // joint 2 by amount2, e.g. "360 deg" and "10 mm"), as an expression of joint

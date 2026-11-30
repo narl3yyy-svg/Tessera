@@ -208,6 +208,26 @@ void bindTsr(py::module_& m) {
   }, py::arg("component"), py::arg("grounded") = true, "Ground or unground a component (joints then move the other part).");
   m.def("is_grounded", [](const std::string& component) { return activeSession().document().isGrounded(component); },
         py::arg("component"));
+  m.def("motion_study", [] { return activeSession().document().motionStudy(); },
+        "The motion study kept with the design, as JSON (empty: none).");
+  m.def("set_motion_study", [](const std::string& json) {
+    if (auto err = activeSession().setMotionStudy(json); !err.empty()) throw std::runtime_error(err);
+  });
+  m.def("motion_frame", [](double t) {
+    std::vector<tsr::doc::Body> bodies;
+    try {
+      bodies = activeSession().motionStudyFrame(t);
+    } catch (const std::exception& e) {
+      throw std::runtime_error(e.what());
+    }
+    py::dict out;
+    for (const auto& b : bodies) {
+      const auto box = tsr::kernel::boundingBox(b.shape);
+      out[py::str(b.display)] = py::make_tuple(py::make_tuple(box.min.x, box.min.y, box.min.z),
+                                               py::make_tuple(box.max.x, box.max.y, box.max.z));
+    }
+    return out;
+  }, "Bounding boxes of the bodies t (0..1) of the way through the motion study (the design is not changed).");
   m.def("drawing", [] { return activeSession().document().drawing(); },
         "The drawing kept with the design, as JSON (empty: none).");
   m.def("set_drawing", [](const std::string& json) {

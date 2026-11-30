@@ -16,6 +16,8 @@
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
 #include <TopoDS.hxx>
+#include <QSlider>
+#include <QDialog>
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 
@@ -319,6 +321,36 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     const auto cv = s.document().canvases();
     if (cv.size() != 1 || cv[0].name != "Decal1" || cv[0].opacity != 1.0) return fail("decal canvas");
     if (std::abs(s.document().planeFrame(cv[0].plane).Location().Z() - 2.001) > 1e-9) return fail("decal height");
+  }
+
+  // ASSEMBLE > Motion Study: the panel's table, scrubbing, and OK keeping it with the design.
+  s.newDocument();
+  {
+    using P = std::vector<std::pair<std::string, tsr::Value>>;
+    auto run = [&](const char* id, const P& in) {
+      tsr::Inputs inputs;
+      for (const auto& [k, v] : in) inputs[k] = v;
+      return s.run(id, inputs).empty();
+    };
+    if (!run("tsr.primitive.box", {{"length", 4.0}, {"width", 4.0}, {"height", 1.0}}) ||
+        !run("tsr.primitive.box", {{"length", 1.0}, {"width", 2.0}, {"height", 3.0}, {"x", 10.0}, {"y", 10.0}}) ||
+        !run("tsr.assemble.newComponent", {{"name", std::string("Plate")}, {"bodies", std::string("Body1")}}) ||
+        !run("tsr.assemble.newComponent", {{"name", std::string("Block")}, {"bodies", std::string("Body2")}}) ||
+        !run("tsr.assemble.joint", {{"origin1", std::string("Body2|face|10.5,11,0")},
+                                    {"origin2", std::string("Body1|face|2,2,1")}, {"type", std::string("Slider")}}))
+      return fail("motion study setup");
+    QDialog* ms = w.openMotionStudy();
+    auto* table = ms ? ms->findChild<QTableWidget*>(QStringLiteral("motionStudyTable")) : nullptr;
+    if (!table || table->rowCount() != 2 || table->columnCount() != 2) return fail("motion study table");
+    table->item(1, 1)->setText(QStringLiteral("10"));   // 10 mm by the end
+    if (auto* scrub = ms->findChild<QSlider*>(QStringLiteral("motionStudyScrub"))) scrub->setValue(500);
+    else return fail("motion study scrub");
+    if (auto* ok = ms->findChild<QPushButton*>(QStringLiteral("motionStudyOk"))) ok->click();
+    QApplication::processEvents();
+    if (s.document().motionStudy().empty()) return fail("motion study not kept");
+    // Playing it did not move the design: the block still stands on the plate.
+    if (std::abs(tsr::kernel::boundingBox(s.document().bodies()[1].shape).min.z - 1.0) > 1e-9)
+      return fail("motion study moved the design");
   }
 
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.

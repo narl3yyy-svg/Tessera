@@ -15,6 +15,8 @@
 #include "tsr/kernel/Kernel.h"
 #include "tsr/sketch/SketchGeometry.h"
 
+#include <nlohmann/json.hpp>
+
 #include <TopoDS.hxx>
 
 #include <GProp_GProps.hxx>
@@ -52,6 +54,7 @@
 #include <QTimer>
 #include <QStatusBar>
 #include <QTableWidget>
+#include <QElapsedTimer>
 #include <QHeaderView>
 #include <QVBoxLayout>
 
@@ -106,6 +109,9 @@ void MainWindow::buildUiCommands() {
       [this] { showParameters(); });
   add("Assemble", "ui.driveJoints", "Drive Joints", "motion", "Moves a joint through its range; Play animates it.", "",
       [this] { driveJoints(); });
+  add("Assemble", "ui.motionStudy", "Motion Study", "motion",
+      "Joint values at steps in time, played as an animation (kept with the design).", "",
+      [this] { openMotionStudy(); });
   add("Assemble", "ui.motionLink", "Motion Link", "motion",
       "Links two joints: moving one moves the other (e.g. 360 deg of a turn slides a rack 10 mm).", "",
       [this] { openMotionLink(); });
@@ -740,6 +746,212 @@ void MainWindow::editCanvas(const QString& name) {
 }
 
 // ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
+// Motion Study: a table of steps (time, then each joint's value), a scrub
+// slider and Play; OK keeps the study with the design. Playing shows frames
+// worked out from the design without changing it.
+QDialog* MainWindow::openMotionStudy() {
+  if (editor_ || active_) {
+    statusBar()->showMessage(tr("Finish the current command first."), 3000);
+    return nullptr;
+  }
+  std::vector<doc::Feature> joints;
+  for (const auto& f : session_.document().features())
+    if ((f.commandId == doc::kCmdJoint || f.commandId == doc::kCmdAsBuiltJoint) && !f.suppressed) {
+      const auto t = f.inputs.find("type");
+      if (t != f.inputs.end() && std::get<std::string>(t->second) == "Rigid") continue;
+      joints.push_back(f);
+    }
+  if (joints.empty()) {
+    statusBar()->showMessage(tr("Motion Study: there is no joint that moves (Assemble > Joint)."), 4000);
+    return nullptr;
+  }
+  const Unit u = lengthUnit();
+  auto isSlide = [](const doc::Feature& f) { return doc::Session::jointMotionInput(f) == "slide"; };
+  auto shown = [&](const doc::Feature& f, double internal) {
+    return isSlide(f) ? fromInternal(internal, u) : internal * 180.0 / M_PI;
+  };
+  auto stored = [&](const doc::Feature& f, double display) {
+    return isSlide(f) ? toInternal(display, u) : display * M_PI / 180.0;
+  };
+  auto current = [&](const doc::Feature& f) {
+    const auto it = f.inputs.find(doc::Session::jointMotionInput(f));
+    return it != f.inputs.end() && std::holds_alternative<double>(it->second) ? std::get<double>(it->second) : 0.0;
+  };
+
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("motionStudyDialog"));
+  d->setWindowTitle(tr("Motion Study"));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  auto* lay = new QVBoxLayout(d);
+  auto* table = new QTableWidget(0, static_cast<int>(joints.size()) + 1);
+  table->setObjectName(QStringLiteral("motionStudyTable"));
+  QStringList headers{tr("Time (%)")};
+  for (const auto& j : joints)
+    headers << QStringLiteral("%1 (%2)").arg(qs(j.name), isSlide(j) ? QString::fromUtf8(std::string(unitSymbol(u)).c_str()) : QStringLiteral("deg"));
+  table->setHorizontalHeaderLabels(headers);
+  table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+  auto addRow = [table](double t, const std::vector<double>& values) {
+    const int r = table->rowCount();
+    table->insertRow(r);
+    table->setItem(r, 0, new QTableWidgetItem(QString::number(t * 100, 'g', 6)));
+    for (size_t k = 0; k < values.size(); ++k)
+      table->setItem(r, static_cast<int>(k) + 1, new QTableWidgetItem(QString::number(values[k], 'g', 8)));
+  };
+  // The study kept with the design (for these joints), or two steps at the joints' values.
+  double duration = 4;
+  bool loaded = false;
+  try {
+    const auto j = nlohmann::json::parse(session_.document().motionStudy());
+    duration = j.value("duration", 4.0);
+    const auto ids = j.value("joints", nlohmann::json::array());
+    std::vector<int> column;   // study joint -> table column (-1: not shown)
+    for (const auto& id : ids) {
+      int c = -1;
+      for (size_t k = 0; k < joints.size(); ++k)
+        if (joints[k].id == id.get<int>()) c = static_cast<int>(k);
+      column.push_back(c);
+    }
+    for (const auto& st : j.value("steps", nlohmann::json::array())) {
+      std::vector<double> values;
+      for (const auto& jf : joints) values.push_back(shown(jf, current(jf)));
+      const auto vs = st.value("values", nlohmann::json::array());
+      for (size_t k = 0; k < column.size() && k < vs.size(); ++k)
+        if (column[k] >= 0) values[column[k]] = shown(joints[column[k]], vs[k].get<double>());
+      addRow(st.value("t", 0.0), values);
+      loaded = true;
+    }
+  } catch (const std::exception&) {
+  }
+  if (!loaded) {
+    std::vector<double> values;
+    for (const auto& jf : joints) values.push_back(shown(jf, current(jf)));
+    addRow(0, values);
+    addRow(1, values);
+  }
+  lay->addWidget(table);
+  auto* rows = new QHBoxLayout;
+  auto* addStep = new QPushButton(tr("Add Step"));
+  auto* removeStep = new QPushButton(tr("Remove Step"));
+  rows->addWidget(addStep);
+  rows->addWidget(removeStep);
+  rows->addStretch();
+  rows->addWidget(new QLabel(tr("Duration")));
+  auto* dur = new QDoubleSpinBox;
+  dur->setObjectName(QStringLiteral("motionStudyDuration"));
+  dur->setRange(0.1, 600);
+  dur->setSuffix(QStringLiteral(" s"));
+  dur->setValue(duration);
+  rows->addWidget(dur);
+  lay->addLayout(rows);
+  auto* scrub = new QSlider(Qt::Horizontal);
+  scrub->setObjectName(QStringLiteral("motionStudyScrub"));
+  scrub->setRange(0, 1000);
+  auto* play = new QPushButton(tr("Play"));
+  play->setObjectName(QStringLiteral("motionStudyPlay"));
+  play->setCheckable(true);
+  auto* playRow = new QHBoxLayout;
+  playRow->addWidget(play);
+  playRow->addWidget(scrub, 1);
+  lay->addLayout(playRow);
+  auto* status = new QLabel;
+  lay->addWidget(status);
+  auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  buttons->button(QDialogButtonBox::Ok)->setObjectName(QStringLiteral("motionStudyOk"));
+  lay->addWidget(buttons);
+
+  // The table as the JSON the design keeps (internal units), or why not.
+  auto study = [=]() -> std::pair<std::string, QString> {
+    nlohmann::json j;
+    j["duration"] = dur->value();
+    j["joints"] = nlohmann::json::array();
+    for (const auto& jf : joints) j["joints"].push_back(jf.id);
+    std::vector<std::pair<double, std::vector<double>>> steps;
+    for (int r = 0; r < table->rowCount(); ++r) {
+      bool ok = false;
+      const double t = table->item(r, 0) ? table->item(r, 0)->text().toDouble(&ok) / 100 : 0;
+      if (!ok) return {{}, tr("Step %1: the time is not a number").arg(r + 1)};
+      std::vector<double> values;
+      for (size_t k = 0; k < joints.size(); ++k) {
+        const auto* it = table->item(r, static_cast<int>(k) + 1);
+        bool okv = false;
+        const double v = it ? it->text().toDouble(&okv) : 0;
+        if (!okv) return {{}, tr("Step %1: a value is not a number").arg(r + 1)};
+        values.push_back(stored(joints[k], v));
+      }
+      steps.emplace_back(std::clamp(t, 0.0, 1.0), values);
+    }
+    std::stable_sort(steps.begin(), steps.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    j["steps"] = nlohmann::json::array();
+    for (const auto& [t, v] : steps) j["steps"].push_back({{"t", t}, {"values", v}});
+    return {j.dump(), {}};
+  };
+  // Shows the frame at `t` (0..1): the study as typed, applied without keeping it.
+  auto show = [this, study, status](double t) {
+    const auto [json, err] = study();
+    if (!err.isEmpty()) {
+      status->setText(err);
+      return;
+    }
+    try {
+      viewport_->setBodies(session_.motionStudyFrame(t, json));
+      status->setText(tr("%1 %").arg(t * 100, 0, 'f', 1));
+    } catch (const std::exception& e) {
+      status->setText(QString::fromUtf8(e.what()));
+    }
+  };
+  connect(addStep, &QPushButton::clicked, d, [=] {
+    std::vector<double> values;
+    const int last = table->rowCount() - 1;
+    for (size_t k = 0; k < joints.size(); ++k)
+      values.push_back(last >= 0 && table->item(last, static_cast<int>(k) + 1)
+                           ? table->item(last, static_cast<int>(k) + 1)->text().toDouble()
+                           : 0.0);
+    addRow(1, values);
+  });
+  connect(removeStep, &QPushButton::clicked, d, [table] {
+    if (table->rowCount() > 1) table->removeRow(table->currentRow() >= 0 ? table->currentRow() : table->rowCount() - 1);
+  });
+  connect(scrub, &QSlider::valueChanged, d, [show](int v) { show(v / 1000.0); });
+  auto* timer = new QTimer(d);
+  timer->setInterval(40);
+  auto clock = std::make_shared<QElapsedTimer>();
+  connect(play, &QPushButton::toggled, d, [timer, clock, play](bool on) {
+    play->setText(on ? QObject::tr("Stop") : QObject::tr("Play"));
+    if (on) {
+      clock->start();
+      timer->start();
+    } else {
+      timer->stop();
+    }
+  });
+  connect(timer, &QTimer::timeout, d, [scrub, dur, clock, play] {
+    const double t = clock->elapsed() / 1000.0 / dur->value();
+    if (t >= 1) {
+      scrub->setValue(1000);
+      play->setChecked(false);
+      return;
+    }
+    scrub->setValue(static_cast<int>(t * 1000));
+  });
+  connect(buttons, &QDialogButtonBox::accepted, d, [this, d, study, status] {
+    const auto [json, err] = study();
+    if (!err.isEmpty()) {
+      status->setText(err);
+      return;
+    }
+    if (auto e = session_.setMotionStudy(json); !e.empty()) {
+      status->setText(qs(e));
+      return;
+    }
+    d->accept();
+  });
+  connect(buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+  connect(d, &QDialog::finished, this, [this] { refresh(); });   // the model as it is again
+  d->resize(560, 360);
+  d->show();
+  return d;
+}
+
 QDialog* MainWindow::openMotionLink() {
   std::vector<std::pair<int, QString>> joints;
   for (const auto& f : session_.document().features())

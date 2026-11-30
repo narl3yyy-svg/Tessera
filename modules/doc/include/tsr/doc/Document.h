@@ -225,6 +225,11 @@ public:
   // title block and hand-placed dimensions) as JSON; empty: none yet.
   std::string drawing() const;
   void setDrawing(const std::string& json);
+  // The motion study (ASSEMBLE): {"duration": s, "joints": [feature ids],
+  // "steps": [{"t": 0..1, "values": [internal units, one per joint]}]};
+  // empty: none.
+  std::string motionStudy() const;
+  void setMotionStudy(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);
