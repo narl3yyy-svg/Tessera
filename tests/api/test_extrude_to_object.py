@@ -62,4 +62,28 @@ try:
     raise AssertionError("a body out of the way was accepted")
 except RuntimeError as e:
     assert "does not reach" in str(e), e
+# Extend Faces: a box's bottom face (z = 5) as the object. A square under it
+# stops there either way; one sticking out past the face reaches the face's
+# plane only with Extend Faces on.
+import json
+tsr.new_document()
+tsr.run_command("tsr.primitive.box", length=4.0, width=4.0, height=1.0, z=5.0)
+def square(x0):
+    tsr.run_command("tsr.sketch.create", plane="XY", data=json.dumps({
+        "points": [[0, 0], [x0, 1], [x0 + 1, 1], [x0 + 1, 2], [x0, 2]],
+        "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]},
+                     {"type": "line", "p": [3, 4]}, {"type": "line", "p": [4, 1]}], "constraints": []}))
+square(1.0)
+tsr.run_command("tsr.feature.extrude", sketch="Sketch1", extent="To Object", toObject="face:Body1|2,2,5",
+                extendFaces=False, operation="New Body")
+assert abs(tsr.mass_properties("Body2")["volume"] - 5.0) < 1e-6, tsr.mass_properties("Body2")
+square(3.5)
+tsr.run_command("tsr.feature.extrude", sketch="Sketch2", extent="To Object", toObject="face:Body1|2,2,5",
+                operation="New Body")
+assert abs(tsr.mass_properties("Body3")["volume"] - 5.0) < 1e-6
+try:
+    tsr.edit_feature(tsr.features()[-1]["id"], extendFaces=False)
+    raise AssertionError("a face that does not cover the profile stopped it")
+except RuntimeError as e:
+    assert "Extend Faces" in str(e), e
 print("extrude to body: OK")

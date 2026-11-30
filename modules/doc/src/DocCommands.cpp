@@ -706,6 +706,9 @@ public:
                "past its edges)."),
         {.id = "toObject", .label = "Object", .tooltip = "The plane or face to extrude up to: click it.",
          .type = InputType::Plane, .defaultValue = std::string{}, .optional = true, .visibleWhen = "extent=To Object"},
+        {.id = "extendFaces", .label = "Extend Faces", .tooltip = "On: a face's surface is carried on past its edges. "
+         "Off: only the face itself stops the profile.", .type = InputType::Bool, .defaultValue = true,
+         .visibleWhen = "extent=To Object"},
         {.id = "distance", .label = "Distance", .tooltip = "Negative extrudes the other way.",
          .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter, .visibleWhen = "extent=Distance"},
         {.id = "distance2", .label = "Distance (side 2)", .tooltip = "Two Sides only.", .type = InputType::Real,
@@ -898,7 +901,8 @@ public:
       try {
         const auto picked = kernel::resolveFaces(body->shape, spec.substr(bar + 1));
         if (picked.empty()) throw CommandError("Object: the face no longer exists");
-        tool = kernel::extrudeToFace(faces, {n.X(), n.Y(), n.Z()}, picked.front());
+        tool = kernel::extrudeToFace(faces, {n.X(), n.Y(), n.Z()}, picked.front(),
+                                     !in.count("extendFaces") || getBool(in, "extendFaces"));
       } catch (const kernel::KernelError& e) {
         throw CommandError(e.what());
       }

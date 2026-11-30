@@ -263,7 +263,10 @@ TopoDS_Shape faceFeature(const TopoDS_Shape& body, const std::vector<TopoDS_Shap
 // meet the face's surface, extended past the face's edges (a cylinder all
 // the way round and along, a plane without end, a free-form face grown at
 // its sides). Throws KernelError when the surface is not in the way.
-TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dir, const TopoDS_Shape& face);
+// `extend` false: only the face itself stops the profiles (it must cover
+// them all the way across).
+TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dir, const TopoDS_Shape& face,
+                           bool extend = true);
 
 // Replace Face: the body grown out through `faces` (or trimmed back) to the
 // surface of `target`, extended past its edges, as the familiar tool does.

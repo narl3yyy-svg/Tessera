@@ -2375,7 +2375,7 @@ static TopoDS_Face extendedFace(const TopoDS_Face& tf, double reach) {
   return big;
 }
 
-TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dirv, const TopoDS_Shape& target) {
+TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dirv, const TopoDS_Shape& target, bool extend) {
   if (faces.empty()) throw KernelError("Extrude: no profile");
   if (target.IsNull() || target.ShapeType() != TopAbs_FACE) throw KernelError("Extrude: pick the face to extrude up to");
   const gp_Dir dir(dirv.x, dirv.y, dirv.z);
@@ -2383,8 +2383,8 @@ TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dirv, co
   BRepBndLib::Add(target, box);
   for (const auto& f : faces) BRepBndLib::Add(f, box);
   const double reach = 2 * std::sqrt(box.SquareExtent()) + 1;
-  // The face's surface, extended past its edges.
-  const TopoDS_Face big = extendedFace(TopoDS::Face(target), reach);
+  // The face's surface, extended past its edges (or the face as it is).
+  const TopoDS_Face big = extend ? extendedFace(TopoDS::Face(target), reach) : TopoDS::Face(target);
   TopoDS_Shape result = guarded("Extrude", [&]() -> TopoDS_Shape {
     TopoDS_Compound prisms;
     BRep_Builder bb;
@@ -2418,7 +2418,9 @@ TopoDS_Shape extrudeToFace(const std::vector<TopoDS_Shape>& faces, Vec3 dirv, co
       kept += massProperties(x.Current()).volume;
     }
     if (kept < 1e-12) return TopoDS_Shape();
-    if (kept > full * (1 - 1e-9)) throw KernelError("Extrude: that face's surface is not in the way of the profile");
+    if (kept > full * (1 - 1e-9))
+      throw KernelError(extend ? "Extrude: that face's surface is not in the way of the profile"
+                               : "Extrude: that face does not cover the profile (turn Extend Faces on)");
     return out;
   });
   return result;
