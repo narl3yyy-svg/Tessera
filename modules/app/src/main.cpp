@@ -292,6 +292,14 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       return fail("joint origin not placed");
   }
 
+  // Configurations: a feature value cell shows the value in its unit.
+  {
+    const auto& fs = s.document().features();
+    const auto box = std::find_if(fs.begin(), fs.end(), [](const auto& f) { return f.commandId == "tsr.primitive.box"; });
+    if (box == fs.end() || w.featureValueText(std::to_string(box->id) + ":height").find("mm") == std::string::npos)
+      return fail("configuration feature value text");
+  }
+
   // Move/Copy: vertex clicks go to Pivot in Free Move, to Points in Point to Point.
   if (auto* mv = w.startCommand(QString::fromLatin1(tsr::doc::kCmdMove))) {
     const bool pivot = mv->verticesId() == "pivot";

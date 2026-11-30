@@ -75,4 +75,21 @@ try:
     raise AssertionError("a bad appearance was accepted")
 except RuntimeError as e:
     assert "appearance" in str(e), e
+# A feature value column: the box's height per row (an expression), and a
+# fillet's radius; no user parameter needed.
+tsr.new_document()
+tsr.run_command("tsr.primitive.box", length=1.0, width=1.0, height=1.0)
+box = tsr.features()[-1]["id"]
+tsr.set_configurations({"columns": [{"kind": "feature", "target": "%d:height" % box}],
+                        "rows": [{"name": "Short", "values": ["10 mm"]}, {"name": "Tall", "values": ["2 * 15 mm"]}]})
+tsr.activate_configuration("Tall")
+assert abs(tsr.mass_properties("Body1")["volume"] - 3.0) < 1e-9, tsr.mass_properties("Body1")
+tsr.activate_configuration("Short")
+assert abs(tsr.mass_properties("Body1")["volume"] - 1.0) < 1e-9
+for bad in ("%d:nothing" % box, "999:height"):
+    try:
+        tsr.set_configurations({"columns": [{"kind": "feature", "target": bad}], "rows": [{"name": "X", "values": ["1"]}]})
+        raise AssertionError("accepted " + bad)
+    except RuntimeError:
+        pass
 print("configurations: OK")

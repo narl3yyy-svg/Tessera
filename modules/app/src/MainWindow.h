@@ -146,6 +146,8 @@ private:
   void chooseUnits(const QPoint& globalPos);
   void exportDesign();
 public:
+  // A feature value as a configuration cell shows it ("<id>:<input>" -> "10 mm").
+  std::string featureValueText(const std::string& target) const;
   DrawingWindow* openDrawing();   // File > New Drawing from Design
 private:
   void print3d();

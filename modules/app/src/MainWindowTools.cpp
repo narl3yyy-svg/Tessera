@@ -1245,6 +1245,8 @@ QDialog* MainWindow::openConfigurations() {
   QPushButton* addSuppress = button(tr("Add Suppression…"));
   QPushButton* addMaterial = button(tr("Add Material…"));
   QPushButton* addAppearance = button(tr("Add Appearance…"));
+  QPushButton* addFeatureValue = button(tr("Add Feature Value…"));
+  addFeatureValue->setToolTip(tr("A column for one value of a feature (a distance, a count, a choice), typed per row."));
   addAppearance->setToolTip(tr("A column of body colours: #rrggbb, optionally ;matte, ;glossy or ;metal."));
   QPushButton* removeCol = button(tr("Remove Column"));
   buttons->addStretch();
@@ -1287,6 +1289,17 @@ QDialog* MainWindow::openConfigurations() {
       } else if (c.kind == "material" || c.kind == "appearance") {
         const auto b = doc.body(c.target);
         headers << (c.kind == "material" ? tr("Material %1") : tr("Appearance %1")).arg(b ? qs(b->display) : qs(c.target));
+      } else if (c.kind == "feature") {
+        const auto colon = c.target.find(':');
+        int id = 0;
+        try {
+          id = std::stoi(c.target.substr(0, colon));
+        } catch (...) {
+        }
+        const auto f = doc.feature(id);
+        const Command* cmd = f ? session_.commands().find(f->commandId) : nullptr;
+        const InputDef* d = cmd && colon != std::string::npos ? cmd->def().input(c.target.substr(colon + 1)) : nullptr;
+        headers << tr("%1 %2").arg(f ? qs(f->name) : qs(c.target), d ? qs(d->label) : QString());
       } else {
         int id = 0;
         try {
@@ -1345,6 +1358,8 @@ QDialog* MainWindow::openConfigurations() {
       } else if (c.kind == "appearance") {
         const auto b = doc.body(c.target);
         row.values.push_back(b ? b->color : std::string());
+      } else if (c.kind == "feature") {
+        row.values.push_back(featureValueText(c.target));
       } else {
         int id = 0;
         try {
@@ -1442,6 +1457,51 @@ QDialog* MainWindow::openConfigurations() {
   };
   connect(addMaterial, &QPushButton::clicked, d, [addBodyColumn] { addBodyColumn("material"); });
   connect(addAppearance, &QPushButton::clicked, d, [addBodyColumn] { addBodyColumn("appearance"); });
+  connect(addFeatureValue, &QPushButton::clicked, d, [this, d, read, store] {
+    auto& doc = session_.document();
+    doc::ConfigTable t = read();
+    QStringList features;
+    std::vector<int> ids;
+    for (const auto& f : doc.features()) {
+      features << qs(f.name);
+      ids.push_back(f.id);
+    }
+    if (features.isEmpty()) {
+      statusBar()->showMessage(tr("There is no feature yet."), 5000);
+      return;
+    }
+    bool ok = false;
+    const QString fp = QInputDialog::getItem(d, tr("Add Feature Value"), tr("Feature:"), features, 0, false, &ok);
+    if (!ok) return;
+    const int id = ids[static_cast<size_t>(features.indexOf(fp))];
+    const auto f = doc.feature(id);
+    const Command* cmd = f ? session_.commands().find(f->commandId) : nullptr;
+    if (!cmd) return;
+    QStringList labels;
+    std::vector<std::string> inputs;
+    for (const auto& in : cmd->def().inputs) {
+      const bool kindOk = in.type == InputType::Real || in.type == InputType::Integer || in.type == InputType::Bool ||
+                          in.type == InputType::Choice;
+      const std::string target = std::to_string(id) + ":" + in.id;
+      if (!kindOk || (!in.visibleWhen.empty() && in.visibleWhen.find("=-") != std::string::npos)) continue;
+      if (std::any_of(t.columns.begin(), t.columns.end(),
+                      [&](const doc::ConfigColumn& c) { return c.kind == "feature" && c.target == target; }))
+        continue;
+      labels << qs(in.label);
+      inputs.push_back(in.id);
+    }
+    if (labels.isEmpty()) {
+      statusBar()->showMessage(tr("That feature has no value to add."), 5000);
+      return;
+    }
+    const QString vp = QInputDialog::getItem(d, tr("Add Feature Value"), tr("Value:"), labels, 0, false, &ok);
+    if (!ok) return;
+    const std::string target = std::to_string(id) + ":" + inputs[static_cast<size_t>(labels.indexOf(vp))];
+    t.columns.push_back({"feature", target});
+    const std::string now = featureValueText(target);
+    for (auto& r : t.rows) r.values.push_back(now);
+    store(t);
+  });
   connect(removeCol, &QPushButton::clicked, d, [table, read, store] {
     doc::ConfigTable t = read();
     const int c = table->currentColumn() - 1;
@@ -2080,6 +2140,34 @@ void MainWindow::captureImage() {
 
 // ---------------------------------------------------------------------------
 // Preferences (navigation, camera, theme, grid)
+
+// A feature's value as a configuration cell shows it: its expression, or the
+// value in its unit ("12 mm"), a choice, or true / false.
+std::string MainWindow::featureValueText(const std::string& target) const {
+  const auto colon = target.find(':');
+  if (colon == std::string::npos) return {};
+  int id = 0;
+  try {
+    id = std::stoi(target.substr(0, colon));
+  } catch (...) {
+    return {};
+  }
+  const std::string input = target.substr(colon + 1);
+  const auto f = session_.document().feature(id);
+  const Command* cmd = f ? session_.commands().find(f->commandId) : nullptr;
+  const InputDef* d = cmd ? cmd->def().input(input) : nullptr;
+  if (!d) return {};
+  if (auto it = f->inputs.find("=" + input); it != f->inputs.end())
+    if (const auto* s = std::get_if<std::string>(&it->second)) return *s;
+  const auto it = f->inputs.find(input);
+  const Value v = it != f->inputs.end() ? it->second : d->defaultValue;
+  if (const auto* x = std::get_if<double>(&v)) return d->type == InputType::Integer ? std::to_string(std::lround(*x))
+                                                                                    : formatQuantity(*x, d->unit);
+  if (const auto* b = std::get_if<bool>(&v)) return *b ? "true" : "false";
+  if (const auto* s = std::get_if<std::string>(&v)) return *s;
+  if (const auto* i = std::get_if<std::int64_t>(&v)) return std::to_string(*i);
+  return {};
+}
 
 void MainWindow::applyPreferences() {
   QSettings s;

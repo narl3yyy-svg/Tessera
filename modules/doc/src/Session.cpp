@@ -459,7 +459,22 @@ std::string Session::setConfigurations(const ConfigTable& t) {
     }
     if (c.kind == "material" && !doc_->body(c.target)) return "there is no body '" + c.target + "'";
     if (c.kind == "appearance" && !doc_->body(c.target)) return "there is no body '" + c.target + "'";
-    if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material" && c.kind != "appearance")
+    if (c.kind == "feature") {
+      // "<feature id>:<input id>": one value of a feature, typed per row.
+      const auto colon = c.target.find(':');
+      int id = 0;
+      try {
+        id = std::stoi(c.target.substr(0, colon));
+      } catch (...) {
+      }
+      const auto f = colon == std::string::npos ? std::nullopt : doc_->feature(id);
+      if (!f) return "a feature column names a feature that does not exist";
+      const Command* cmd = commands_.find(f->commandId);
+      if (!cmd || !cmd->def().input(c.target.substr(colon + 1)))
+        return "'" + f->name + "' has no value '" + c.target.substr(colon + 1) + "'";
+    }
+    if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material" && c.kind != "appearance" &&
+        c.kind != "feature")
       return "unknown column kind '" + c.kind + "'";
   }
   for (size_t i = 0; i < t.columns.size(); ++i)
@@ -496,6 +511,23 @@ std::string Session::activateConfiguration(const std::string& row) {
         if (doc_->body(c.target)) doc_->setBodyMaterial(c.target, v);
       } else if (c.kind == "appearance") {
         if (doc_->body(c.target)) doc_->setBodyColor(c.target, v);
+      } else if (c.kind == "feature" && !v.empty()) {
+        const auto colon = c.target.find(':');
+        const int id = std::stoi(c.target.substr(0, colon));
+        const std::string input = c.target.substr(colon + 1);
+        const auto f = doc_->feature(id);
+        const Command* cmd = f ? commands_.find(f->commandId) : nullptr;
+        const InputDef* d = cmd ? cmd->def().input(input) : nullptr;
+        if (!d) throw DocumentError("a feature column names a value that no longer exists");
+        Inputs in = f->inputs;
+        if (d->type == InputType::Real || d->type == InputType::Integer) {
+          in["=" + input] = v;   // an expression: evaluated as the feature replays
+        } else if (d->type == InputType::Bool) {
+          in[input] = v == "true" || v == "True" || v == "1" || v == "Yes";
+        } else {
+          in[input] = v;
+        }
+        doc_->setFeatureInputs(id, in);
       }
     }
     doc_->setConfigurations(t);
