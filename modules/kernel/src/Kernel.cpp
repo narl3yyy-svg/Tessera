@@ -1500,9 +1500,58 @@ TopoDS_Shape sweepWire(const TopoDS_Wire& path, const TopoDS_Wire& profile) {
   if (!pipe.IsDone() || !pipe.MakeSolid()) return {};
   return pipe.Shape();
 }
+// A profile carried along the path as a loft through copies of it: each copy
+// moved with the path's frame (turned the least from one to the next), turned
+// about the path by its share of `twist` and scaled about the path.
+TopoDS_Shape sweepSections(const TopoDS_Wire& path, const TopoDS_Wire& profile, double twist, double scaleEnd,
+                           double distance) {
+  BRepAdaptor_CompCurve c(path);
+  const double u0 = c.FirstParameter(), u1 = c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * distance;
+  const int n = std::clamp(static_cast<int>(std::ceil(std::abs(twist) / (std::numbers::pi / 12))) + 1, 9, 97);
+  BRepOffsetAPI_ThruSections loft(true, false, 1e-6);
+  loft.CheckCompatibility(false);
+  gp_Pnt p0;
+  gp_Vec t0;
+  c.D1(u0, p0, t0);
+  if (t0.Magnitude() < 1e-12) return {};
+  gp_Dir tPrev(t0);
+  // A normal for the start frame: any direction square to the tangent.
+  gp_Dir nPrev = std::abs(tPrev.Z()) < 0.9 ? tPrev.Crossed(gp::DZ()) : tPrev.Crossed(gp::DX());
+  const gp_Ax3 start(p0, tPrev, nPrev);
+  for (int i = 0; i < n; ++i) {
+    const double s = static_cast<double>(i) / (n - 1);
+    const double u = u0 + (u1 - u0) * s;
+    gp_Pnt p;
+    gp_Vec tv;
+    c.D1(u, p, tv);
+    if (tv.Magnitude() < 1e-12) continue;
+    const gp_Dir t(tv);
+    // Turn the previous frame the least way onto the new tangent.
+    if (!t.IsParallel(tPrev, 1e-12)) {
+      const gp_Dir axis = tPrev.Crossed(t);
+      const double ang = tPrev.Angle(t);
+      nPrev = nPrev.Rotated(gp_Ax1(gp::Origin(), axis), ang);
+    }
+    tPrev = t;
+    const gp_Ax3 here(p, t, nPrev);
+    gp_Trsf move;
+    move.SetDisplacement(start, here);
+    gp_Trsf turn;
+    turn.SetRotation(gp_Ax1(p, t), twist * s);
+    gp_Trsf grow;
+    grow.SetScale(p, 1 + (scaleEnd - 1) * s);
+    const gp_Trsf all = grow * turn * move;
+    loft.AddWire(TopoDS::Wire(BRepBuilderAPI_Transform(profile, all, true).Shape()));
+  }
+  loft.Build();
+  if (!loft.IsDone()) return {};
+  return loft.Shape();
+}
+
 } // namespace
 
-TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges) {
+TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges, double twist,
+                   double taper, double distance) {
   if (faces.empty()) throw KernelError("Sweep: no profile selected");
   if (pathEdges.empty()) throw KernelError("Sweep: the path has no curves");
   Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
@@ -1522,18 +1571,40 @@ TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<Top
       if (c.Distance(BRep_Tool::Pnt(v2)) < c.Distance(BRep_Tool::Pnt(v1))) path = TopoDS::Wire(path.Reversed());
     }
   }
+  if (distance <= 1e-9 || distance > 1 + 1e-9) throw KernelError("Sweep: the distance must be more than 0 and at most 1");
+  if (std::abs(taper) >= std::numbers::pi / 2 - 1e-6) throw KernelError("Sweep: the taper angle must be under 90 deg");
+  const bool plain = std::abs(twist) < 1e-12 && std::abs(taper) < 1e-12 && distance > 1 - 1e-12;
+  double pathLength = 0;
+  if (!plain) {
+    GProp_GProps g;
+    BRepGProp::LinearProperties(path, g);
+    pathLength = g.Mass() * distance;
+  }
   TopoDS_Shape result;
   for (const auto& fs : faces) {
     const TopoDS_Face& f = TopoDS::Face(fs);
+    // Taper: the outline moves out by length * tan(angle) by the end; as a
+    // scale about the path, using the profile's equivalent radius.
+    double scaleEnd = 1;
+    if (std::abs(taper) > 1e-12) {
+      GProp_GProps g;
+      BRepGProp::SurfaceProperties(f, g);
+      const double r = std::sqrt(std::abs(g.Mass()) / std::numbers::pi);
+      scaleEnd = 1 + pathLength * std::tan(taper) / std::max(r, 1e-9);
+      if (scaleEnd <= 0.01) throw KernelError("Sweep: the taper closes the profile before the end of the path");
+    }
+    auto one = [&](const TopoDS_Wire& w) {
+      return plain ? sweepWire(path, w) : sweepSections(path, w, twist, scaleEnd, distance);
+    };
     TopoDS_Shape s = guarded("Sweep", [&]() -> TopoDS_Shape {
       const TopoDS_Wire outer = BRepTools::OuterWire(f);
-      TopoDS_Shape solid = sweepWire(path, outer);
+      TopoDS_Shape solid = one(outer);
       if (solid.IsNull()) return solid;
       // Holes in the profile are swept too and taken away.
       for (TopExp_Explorer w(f, TopAbs_WIRE); w.More(); w.Next()) {
         const TopoDS_Wire inner = TopoDS::Wire(w.Current());
         if (inner.IsSame(outer)) continue;
-        const TopoDS_Shape hole = sweepWire(path, inner);
+        const TopoDS_Shape hole = one(inner);
         if (!hole.IsNull()) solid = boolean(BooleanOp::Cut, solid, hole);
       }
       return solid;

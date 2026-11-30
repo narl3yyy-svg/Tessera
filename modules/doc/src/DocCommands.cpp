@@ -3068,6 +3068,12 @@ public:
          .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true},
         {.id = "path", .label = "Path sketch", .tooltip = "Sketch whose curves form the path. Empty: the latest sketch.",
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true},
+        {.id = "distance", .label = "Distance", .tooltip = "How much of the path to sweep along (0 - 1).",
+         .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = 1.0, .minExclusive = true},
+        {.id = "taper", .label = "Taper Angle", .tooltip = "The profile grows (positive) or shrinks along the path.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
+        {.id = "twist", .label = "Twist Angle", .tooltip = "How far the profile turns about the path by its end.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
     };
     addOperationInputs(def_);
     addParticipants(def_);
@@ -3114,7 +3120,9 @@ public:
       const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(path->data), pf, false);
       std::vector<TopoDS_Shape> edges;
       for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
-      applyOperation(doc, in, kernel::sweep(faces, edges), "Sweep");
+      auto real = [&](const char* id, double d) { return in.count(id) ? getReal(in, id) : d; };
+      applyOperation(doc, in, kernel::sweep(faces, edges, real("twist", 0), real("taper", 0), real("distance", 1)),
+                     "Sweep");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     } catch (const sketch::SketchError& e) {

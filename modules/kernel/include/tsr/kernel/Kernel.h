@@ -168,7 +168,11 @@ TopoDS_Shape extrudeEx(const std::vector<TopoDS_Shape>& faces, Vec3 dir, double 
                        double startOffset);
 
 // Sweeps planar faces along a path (connected edges, in any order).
-TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges);
+// `twist`: radians the profile turns about the path by its end; `taper`:
+// radians its outline leans out (in) along the path; `distance`: the share of
+// the path swept (0 - 1).
+TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
+                   double twist = 0, double taper = 0, double distance = 1);
 // Lofts through closed sections (faces or wires), in order.
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled);
 
