@@ -17,11 +17,11 @@ Each phase ends with something usable; nothing below is promised by date.
 | P5 | **Parameters and expressions**: `d1 = width/2 + 3 mm`, parameter table, every input accepts expressions | **done** (sketch dimensions and feature values are named model parameters; rename, favourites, filter) |
 | P6 | **Components and assemblies**: components, joints (rigid, revolute, slider, ...), motion, interference | |
 | P7 | **Import/export**: STEP, IGES, STL, 3MF, OBJ, DXF; 3D-print export | |
-| P8 | **Drawings**: 2D drawings from the model with views, sections, dimensions, PDF/DXF output | **partly done** (standard and isometric views, title block, dimensions, PDF / DXF; no sections or details) |
+| P8 | **Drawings**: 2D drawings from the model with views, sections, dimensions, PDF/DXF output | **partly done** (standard and isometric views, section A-A, detail view, title block, dimensions, PDF / DXF) |
 | P9 | **Inspect and appearance**: measure, section analysis, materials and appearances, physical properties | |
 | P10 | **Scripting parity**: the `adsk.core` / `adsk.fusion` API surface needed to run typical Fusion add-ins | |
 | P13 | **Surface and sheet metal**: SURFACE tab (extrude, revolve, sweep, loft, patch, offset, stitch, unstitch, trim, extend, ruled, untrim, reverse normal), SHEET METAL tab (flange with rules, edge flange, flat pattern) | **done** |
-| later | Drawing sections, details, annotations | |
+| later | Drawing annotations (notes, GD&T, parts lists), drawings saved with the design | |
 
 Not planned: cloud storage/collaboration (designs are local files), anything that copies Autodesk branding,
 icons, file formats that are not publicly documented, or product names.

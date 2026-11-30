@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QDate>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -113,6 +114,105 @@ void arrow(QPainterPath& p, QPointF tip, QPointF dir) {
   p.closeSubpath();
 }
 
+// Section directions: the parent view the cut is drawn on, and the section
+// view's own direction (pointing at the viewer) and right.
+struct SectionDir {
+  const char* parent;
+  kernel::Vec3 toward, right;
+};
+const SectionDir kSections[] = {
+    {"front", {0, 0, 0}, {0, 0, 0}},   // 0: none
+    {"front", {1, 0, 0}, {0, 1, 0}},   // vertical cut on Front, seen from the right
+    {"front", {0, 0, 1}, {1, 0, 0}},   // horizontal cut on Front, seen from above
+    {"top", {0, -1, 0}, {1, 0, 0}},    // horizontal cut on Top, seen from the front
+};
+
+const Dir* dirOf(const QString& key) {
+  for (const Dir& d : kDirs)
+    if (key == QLatin1String(d.key)) return &d;
+  return nullptr;
+}
+
+double dot(kernel::Vec3 a, kernel::Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+kernel::Vec3 cross(kernel::Vec3 a, kernel::Vec3 b) {
+  return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+// The parts of a polyline inside a circle.
+std::vector<std::vector<std::pair<double, double>>> clipToCircle(const std::vector<std::pair<double, double>>& pts,
+                                                                  double cx, double cy, double r) {
+  std::vector<std::vector<std::pair<double, double>>> out;
+  std::vector<std::pair<double, double>> cur;
+  auto inside = [&](double x, double y) { return std::hypot(x - cx, y - cy) <= r; };
+  for (size_t i = 1; i < pts.size(); ++i) {
+    const auto [ax, ay] = pts[i - 1];
+    const auto [bx, by] = pts[i];
+    const double dx = bx - ax, dy = by - ay;
+    const double A = dx * dx + dy * dy, B = 2 * (dx * (ax - cx) + dy * (ay - cy));
+    const double C = (ax - cx) * (ax - cx) + (ay - cy) * (ay - cy) - r * r;
+    double t0 = 0, t1 = 1;
+    if (A < 1e-24) {
+      if (!inside(ax, ay)) continue;
+    } else {
+      const double disc = B * B - 4 * A * C;
+      if (disc <= 0) {
+        if (!cur.empty()) out.push_back(std::move(cur)), cur.clear();
+        continue;
+      }
+      const double sq = std::sqrt(disc);
+      t0 = std::max(0.0, (-B - sq) / (2 * A));
+      t1 = std::min(1.0, (-B + sq) / (2 * A));
+      if (t0 >= t1) {
+        if (!cur.empty()) out.push_back(std::move(cur)), cur.clear();
+        continue;
+      }
+    }
+    const std::pair<double, double> p0{ax + dx * t0, ay + dy * t0}, p1{ax + dx * t1, ay + dy * t1};
+    if (cur.empty() || t0 > 1e-12) {
+      if (!cur.empty()) out.push_back(std::move(cur)), cur.clear();
+      cur.push_back(p0);
+    }
+    cur.push_back(p1);
+    if (t1 < 1 - 1e-12) out.push_back(std::move(cur)), cur.clear();
+  }
+  if (cur.size() >= 2) out.push_back(std::move(cur));
+  std::erase_if(out, [](const auto& l) { return l.size() < 2; });
+  return out;
+}
+
+// 45 degree hatch lines filling closed loops (even-odd: holes stay empty),
+// `gap` apart; everything in sheet mm.
+std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loops, double gap) {
+  std::vector<std::pair<QPointF, QPointF>> out;
+  const double c = std::cos(std::numbers::pi / 4), sn = std::sin(std::numbers::pi / 4);
+  // Turned by -45 degrees, the hatch lines are horizontal.
+  auto turn = [&](QPointF p) { return QPointF(p.x() * c + p.y() * sn, -p.x() * sn + p.y() * c); };
+  auto back = [&](QPointF p) { return QPointF(p.x() * c - p.y() * sn, p.x() * sn + p.y() * c); };
+  std::vector<QPolygonF> t;
+  double y0 = 1e300, y1 = -1e300;
+  for (const auto& l : loops) {
+    QPolygonF q;
+    for (const QPointF& p : l) {
+      q << turn(p);
+      y0 = std::min(y0, q.back().y());
+      y1 = std::max(y1, q.back().y());
+    }
+    t.push_back(q);
+  }
+  for (double y = std::floor(y0 / gap) * gap + gap / 2; y < y1; y += gap) {
+    std::vector<double> xs;
+    for (const auto& q : t)
+      for (int i = 0; i < q.size(); ++i) {
+        const QPointF a = q[i], b = q[(i + 1) % q.size()];
+        if ((a.y() <= y) == (b.y() <= y)) continue;
+        xs.push_back(a.x() + (y - a.y()) / (b.y() - a.y()) * (b.x() - a.x()));
+      }
+    std::sort(xs.begin(), xs.end());
+    for (size_t i = 0; i + 1 < xs.size(); i += 2) out.emplace_back(back(QPointF(xs[i], y)), back(QPointF(xs[i + 1], y)));
+  }
+  return out;
+}
+
 }  // namespace
 
 DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, const QString& unit, QWidget* parent)
@@ -163,6 +263,23 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   hidden_ = check(tr("Hidden lines"), true);
   tangent_ = check(tr("Tangent edges"), true);
   dims_ = check(tr("Overall dimensions"), true);
+  section_ = new QComboBox;
+  section_->setObjectName(QStringLiteral("section"));
+  section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
+                      tr("Front, horizontal cut (seen from above)"), tr("Top, horizontal cut (seen from the front)")});
+  form->addRow(tr("Section A-A"), section_);
+  sectionAt_ = new QDoubleSpinBox;
+  sectionAt_->setObjectName(QStringLiteral("sectionAt"));
+  sectionAt_->setRange(-1e6, 1e6);
+  sectionAt_->setDecimals(3);
+  sectionAt_->setSuffix(QStringLiteral(" ") + unit);
+  sectionAt_->setToolTip(tr("Where the cut is, from the middle of the model."));
+  form->addRow(tr("Cut at"), sectionAt_);
+  detailScale_ = new QComboBox;
+  detailScale_->addItems({QStringLiteral("2×"), QStringLiteral("3×"), QStringLiteral("4×"), QStringLiteral("5×"),
+                          QStringLiteral("10×")});
+  detailScale_->setToolTip(tr("How much larger the detail view is than its parent view."));
+  form->addRow(tr("Detail B enlargement"), detailScale_);
   title_ = new QLineEdit(title);
   number_ = new QLineEdit;
   author_ = new QLineEdit(qEnvironmentVariable("USER"));
@@ -180,6 +297,19 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
 
   for (QComboBox* c : {sheet_, angle_, scaleBox_})
     connect(c, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
+  connect(section_, &QComboBox::currentIndexChanged, this, [this] {
+    projections_.erase(QStringLiteral("section"));
+    rebuild();
+  });
+  connect(sectionAt_, &QDoubleSpinBox::editingFinished, this, [this] {
+    projections_.erase(QStringLiteral("section"));
+    rebuild();
+  });
+  connect(detailScale_, &QComboBox::currentIndexChanged, this, [this] {
+    static const int f[] = {2, 3, 4, 5, 10};
+    if (detail_) detail_->factor = f[std::clamp(detailScale_->currentIndex(), 0, 4)];
+    rebuild();
+  });
   for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
@@ -189,7 +319,9 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   auto* tools = new QActionGroup(this);
   QAction* sel = bar->addAction(tr("Select"));
   QAction* dim = bar->addAction(tr("Dimension (D)"));
-  for (QAction* a : {sel, dim}) {
+  QAction* det = bar->addAction(tr("Detail View"));
+  det->setToolTip(tr("Click the middle of the detail on a view, then how far it reaches."));
+  for (QAction* a : {sel, dim, det}) {
     a->setCheckable(true);
     tools->addAction(a);
   }
@@ -197,6 +329,12 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   dim->setShortcut(QKeySequence(Qt::Key_D));
   connect(sel, &QAction::triggered, this, [this] { setTool(Tool::Select); });
   connect(dim, &QAction::triggered, this, [this] { setTool(Tool::Dimension); });
+  connect(det, &QAction::triggered, this, [this] { setTool(Tool::Detail); });
+  bar->addAction(tr("Remove Detail"), this, [this] {
+    detail_.reset();
+    std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
+    rebuild();
+  });
   bar->addSeparator();
   bar->addAction(tr("Fit (F6)"), QKeySequence(Qt::Key_F6), this,
                  [this] { view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio); });
@@ -238,6 +376,25 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
   std::vector<TopoDS_Shape> shapes;
   for (const auto& b : bodies_) shapes.push_back(b.shape);
   kernel::Projection2D p;
+  if (key == QLatin1String("section")) {
+    const SectionDir& sd = kSections[std::clamp(section_->currentIndex(), 0, 3)];
+    kernel::Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    for (const auto& s : shapes) {
+      const auto b = kernel::boundingBox(s);
+      lo = {std::min(lo.x, b.min.x), std::min(lo.y, b.min.y), std::min(lo.z, b.min.z)};
+      hi = {std::max(hi.x, b.max.x), std::max(hi.y, b.max.y), std::max(hi.z, b.max.z)};
+    }
+    const double off = sectionAt_->value() * unitCm();
+    const kernel::Vec3 at{(lo.x + hi.x) / 2 + sd.toward.x * off, (lo.y + hi.y) / 2 + sd.toward.y * off,
+                          (lo.z + hi.z) / 2 + sd.toward.z * off};
+    try {
+      p = kernel::sectionView(shapes, sd.toward, sd.right, at, true);
+    } catch (const kernel::KernelError& e) {
+      statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
+    }
+    sectionPoint_ = at;
+    return projections_.emplace(key, std::move(p)).first->second;
+  }
   for (const Dir& d : kDirs)
     if (key == QLatin1String(d.key)) {
       try {
@@ -253,12 +410,50 @@ void DrawingWindow::setTool(Tool t) {
   tool_ = t;
   picks_.clear();
   pendingCircle_.reset();
+  detailCentre_.reset();
   view_->setDragMode(t == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
   view_->viewport()->setCursor(t == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
-  hint_->setText(t == Tool::Select
-                     ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
+  hint_->setText(t == Tool::Select ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
+                 : t == Tool::Detail
+                     ? tr("Click the middle of the detail on a front, top or right view, then how far it reaches.")
                      : tr("Click two points of a view (corners, ends, circle centres), then where the dimension goes; "
                           "hold Shift for an aligned one. Click a circle for its diameter. Esc stops."));
+}
+
+double DrawingWindow::unitCm() const {
+  if (unit_ == QLatin1String("mm")) return 0.1;
+  if (unit_ == QLatin1String("m")) return 100;
+  if (unit_ == QLatin1String("in")) return 2.54;
+  return 1;
+}
+
+void DrawingWindow::setSection(int kind, double offset) {
+  QSignalBlocker b1(section_), b2(sectionAt_);
+  section_->setCurrentIndex(std::clamp(kind, 0, 3));
+  sectionAt_->setValue(offset / unitCm());
+  projections_.erase(QStringLiteral("section"));
+  rebuild();
+}
+
+bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge, int factor) {
+  for (const auto& v : views_)
+    if (v.key == view && dirOf(view) && view != QLatin1String("iso")) {
+      const double r = std::hypot(edge.x() - centre.x(), edge.y() - centre.y()) / v.k;
+      if (r < 1e-9) return false;
+      detail_ = Detail{view, QPointF(centre.x() / v.k + v.cx, -centre.y() / v.k + v.cy), r, factor};
+      std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
+      rebuild();
+      return true;
+    }
+  return false;
+}
+
+int DrawingWindow::hatchCount() const {
+  int n = 0;
+  for (QGraphicsItem* it : scene_->items())
+    if (it->data(kLayer).toString() == QLatin1String("HATCH"))
+      if (auto* pi = dynamic_cast<QGraphicsPathItem*>(it)) n += pi->path().elementCount() / 2;
+  return n;
 }
 
 int DrawingWindow::viewCount() const { return static_cast<int>(views_.size()); }
@@ -270,8 +465,8 @@ int DrawingWindow::dimensionCount() const {
   return n;
 }
 
-QString DrawingWindow::formatLength(double paperMm) const {
-  double v = paperMm / scale_;   // model mm
+QString DrawingWindow::formatLength(double paperMm, double k) const {
+  double v = paperMm * 10 / (k > 0 ? k : 10 * scale_);   // model mm
   if (unit_ == QLatin1String("cm")) v /= 10;
   else if (unit_ == QLatin1String("m")) v /= 1000;
   else if (unit_ == QLatin1String("in")) v /= 25.4;
@@ -318,58 +513,159 @@ void DrawingWindow::drawFrame() {
 }
 
 QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Projection2D& p, QPointF centre,
-                                            ViewInfo& info) {
+                                            ViewInfo& info, double factor, std::optional<Clip> clip) {
   auto* g = new QGraphicsItemGroup;
   scene_->addItem(g);
   g->setFlag(QGraphicsItem::ItemIsMovable);
   g->setFlag(QGraphicsItem::ItemIsSelectable);
   g->setData(kLayer, QStringLiteral("VIEW"));
   g->setPos(centre);
-  const double k = 10 * scale_;   // cm in the model -> mm on paper
-  const double cx = (p.box[0] + p.box[2]) / 2, cy = (p.box[1] + p.box[3]) / 2;
+  const double k = 10 * scale_ * factor;   // cm in the model -> mm on paper
+  const double cx = clip ? clip->cx : (p.box[0] + p.box[2]) / 2, cy = clip ? clip->cy : (p.box[1] + p.box[3]) / 2;
   info.key = key;
   info.group = g;
   info.cx = cx;
   info.cy = cy;
+  info.k = k;
   auto local = [&](double x, double y) { return QPointF((x - cx) * k, -(y - cy) * k); };
-  auto draw = [&](const std::vector<kernel::Polyline2D>& lines, const QPen& pn, const char* layer, bool snaps) {
-    for (const auto& l : lines) {
-      QPainterPath path;
-      path.moveTo(local(l.points.front().first, l.points.front().second));
-      for (size_t i = 1; i < l.points.size(); ++i) path.lineTo(local(l.points[i].first, l.points[i].second));
-      auto* it = pathItem(nullptr, scene_, path, pn, layer);
-      if (l.circle) {
-        it->setData(kCircle, true);
-        const QPointF c = local(l.cx, l.cy);
-        it->setData(kCx, c.x());
-        it->setData(kCy, c.y());
-        it->setData(kR, l.r * k);
-        it->setData(kA0, l.a0);
-        it->setData(kA1, l.a1);
-        if (snaps) {
-          info.snaps.push_back(c);
-          info.circles.push_back({c, l.r * k});
-        }
-      }
-      attach(g, it);
+  auto drawLine = [&](const std::vector<std::pair<double, double>>& pts, const kernel::Polyline2D* whole, const QPen& pn,
+                      const char* layer, bool snaps) {
+    QPainterPath path;
+    path.moveTo(local(pts.front().first, pts.front().second));
+    for (size_t i = 1; i < pts.size(); ++i) path.lineTo(local(pts[i].first, pts[i].second));
+    auto* it = pathItem(nullptr, scene_, path, pn, layer);
+    if (whole && whole->circle) {
+      it->setData(kCircle, true);
+      const QPointF c = local(whole->cx, whole->cy);
+      it->setData(kCx, c.x());
+      it->setData(kCy, c.y());
+      it->setData(kR, whole->r * k);
+      it->setData(kA0, whole->a0);
+      it->setData(kA1, whole->a1);
       if (snaps) {
-        info.snaps.push_back(local(l.points.front().first, l.points.front().second));
-        info.snaps.push_back(local(l.points.back().first, l.points.back().second));
+        info.snaps.push_back(c);
+        info.circles.push_back({c, whole->r * k});
       }
     }
+    attach(g, it);
+    if (snaps) {
+      info.snaps.push_back(local(pts.front().first, pts.front().second));
+      info.snaps.push_back(local(pts.back().first, pts.back().second));
+    }
   };
-  if (hidden_->isChecked()) draw(p.hidden, pen(0.25, Qt::DashLine, QColor(60, 60, 60)), "HIDDEN", false);
+  auto draw = [&](const std::vector<kernel::Polyline2D>& lines, const QPen& pn, const char* layer, bool snaps) {
+    for (const auto& l : lines) {
+      if (!clip) {
+        drawLine(l.points, &l, pn, layer, snaps);
+        continue;
+      }
+      // A detail view: only what lies inside its circle (no longer whole circles).
+      const auto parts = clipToCircle(l.points, clip->cx, clip->cy, clip->r);
+      const bool whole = parts.size() == 1 && parts.front().size() == l.points.size();
+      for (const auto& part : parts) drawLine(part, whole ? &l : nullptr, pn, layer, snaps);
+    }
+  };
+  // Cut faces of a section view, hatched.
+  for (const auto& face : p.cutFaces) {
+    std::vector<QPolygonF> loops;
+    for (const auto& loop : face) {
+      QPolygonF q;
+      for (const auto& [x, y] : loop) q << local(x, y);
+      loops.push_back(q);
+    }
+    QPainterPath lines;
+    for (const auto& [a, b] : hatch(loops, 2.0)) {
+      lines.moveTo(a);
+      lines.lineTo(b);
+    }
+    if (!lines.isEmpty()) {
+      auto* it = pathItem(nullptr, scene_, lines, pen(0.18, Qt::SolidLine, QColor(70, 70, 70)), "HATCH");
+      attach(g, it);
+    }
+  }
+  if (hidden_->isChecked() && key != QLatin1String("section"))
+    draw(p.hidden, pen(0.25, Qt::DashLine, QColor(60, 60, 60)), "HIDDEN", false);
   if (tangent_->isChecked()) draw(p.tangent, pen(0.18, Qt::SolidLine, QColor(110, 110, 110)), "TANGENT", true);
   draw(p.visible, pen(0.5), "VISIBLE", true);
-  info.box = QRectF(local(p.box[0], p.box[3]), local(p.box[2], p.box[1]));
+  if (clip) {
+    const double r = clip->r * k;
+    info.box = QRectF(-r, -r, 2 * r, 2 * r);
+    QPainterPath ring;
+    ring.addEllipse(QPointF(0, 0), r, r);
+    attach(g, pathItem(nullptr, scene_, ring, pen(0.35), "VISIBLE"));
+  } else {
+    info.box = QRectF(local(p.box[0], p.box[3]), local(p.box[2], p.box[1]));
+  }
   // The view's name under it.
-  static const std::map<QString, QString> names = {{QStringLiteral("front"), QStringLiteral("FRONT")},
-                                                   {QStringLiteral("top"), QStringLiteral("TOP")},
-                                                   {QStringLiteral("right"), QStringLiteral("RIGHT")},
-                                                   {QStringLiteral("iso"), QStringLiteral("ISOMETRIC")}};
-  auto* label = text(nullptr, scene_, names.at(key), QPointF(0, info.box.bottom() + 6), 2.5);
+  QString name;
+  if (key == QLatin1String("front")) name = QStringLiteral("FRONT");
+  else if (key == QLatin1String("top")) name = QStringLiteral("TOP");
+  else if (key == QLatin1String("right")) name = QStringLiteral("RIGHT");
+  else if (key == QLatin1String("iso")) name = QStringLiteral("ISOMETRIC");
+  else if (key == QLatin1String("section")) name = QStringLiteral("SECTION A-A");
+  else {
+    const double sc = scale_ * factor;
+    name = QStringLiteral("DETAIL B (%1)")
+               .arg(sc >= 1 ? QStringLiteral("%1:1").arg(sc) : QStringLiteral("1:%1").arg(1 / sc));
+  }
+  auto* label = text(nullptr, scene_, name, QPointF(0, info.box.bottom() + 6), 2.5);
   attach(g, label);
   return g;
+}
+
+// The cutting line A-A across its parent view, with arrows showing which
+// way the section is seen.
+void DrawingWindow::drawSectionLine(const ViewInfo& parent) {
+  const SectionDir& sd = kSections[std::clamp(section_->currentIndex(), 0, 3)];
+  const Dir* pd = dirOf(parent.key);
+  if (!pd) return;
+  const kernel::Vec3 up = cross(pd->toward, pd->right);
+  // On the parent's paper: the plane's trace and the section's direction.
+  const QPointF at((dot(sectionPoint_, pd->right) - parent.cx) * parent.k,
+                   -(dot(sectionPoint_, up) - parent.cy) * parent.k);
+  const QPointF t(dot(sd.toward, pd->right), -dot(sd.toward, up));
+  const QPointF along(-t.y(), t.x());
+  const QRectF b = parent.box.adjusted(-4, -4, 4, 4);
+  // Long enough to cross the view's box.
+  const double half = std::hypot(b.width(), b.height()) / 2;
+  QPointF e0 = at - along * half, e1 = at + along * half;
+  // Clamp the ends onto the box.
+  auto clampTo = [&](QPointF q) {
+    return QPointF(std::clamp(q.x(), b.left(), b.right()), std::clamp(q.y(), b.top(), b.bottom()));
+  };
+  e0 = clampTo(e0);
+  e1 = clampTo(e1);
+  QPainterPath line;
+  line.moveTo(e0);
+  line.lineTo(e1);
+  QPen chain = pen(0.35, Qt::DashDotLine);
+  chain.setDashPattern({8 / 0.35, 1.5 / 0.35, 1 / 0.35, 1.5 / 0.35});
+  attach(parent.group, pathItem(nullptr, scene_, line, chain, "CUTLINE"));
+  QPainterPath heads;
+  for (const QPointF& e : {e0, e1}) {
+    heads.moveTo(e);
+    heads.lineTo(e - t * 6);
+    arrow(heads, e - t * 6, -t);
+  }
+  auto* h = pathItem(nullptr, scene_, heads, pen(0.35), "CUTLINE", true);
+  attach(parent.group, h);
+  // The letters just past the line's ends, beside the arrows.
+  for (const QPointF& e : {e0, e1}) {
+    QPointF out = e - at;
+    const double len = std::hypot(out.x(), out.y());
+    out = len > 1e-9 ? out / len : QPointF();
+    attach(parent.group, text(nullptr, scene_, QStringLiteral("A"), e - t * 3 + out * 3, 3.5));
+  }
+}
+
+void DrawingWindow::drawDetailCircle(const ViewInfo& parent) {
+  const QPointF c((detail_->c.x() - parent.cx) * parent.k, -(detail_->c.y() - parent.cy) * parent.k);
+  const double r = detail_->r * parent.k;
+  QPainterPath ring;
+  ring.addEllipse(c, r, r);
+  attach(parent.group, pathItem(nullptr, scene_, ring, pen(0.35), "CUTLINE"));
+  attach(parent.group,
+         text(nullptr, scene_, QStringLiteral("B"), c + QPointF(r * 0.75 + 3, -r * 0.75 - 3), 3.5));
 }
 
 void DrawingWindow::rebuild() {
@@ -378,9 +674,10 @@ void DrawingWindow::rebuild() {
   views_.clear();
   const QSizeF s = sheetSize();
 
-  // Which views where: a 2 x 2 grid, third or first angle.
+  // Which views where: a 2 x 2 grid, third or first angle, and a third
+  // column for the detail and section views.
   const bool third = angle_->currentIndex() == 0;
-  QString grid[2][2];
+  QString grid[2][3];
   if (third) {
     grid[0][0] = QStringLiteral("top");
     grid[0][1] = QStringLiteral("iso");
@@ -392,26 +689,37 @@ void DrawingWindow::rebuild() {
     grid[1][0] = QStringLiteral("iso");
     grid[1][1] = QStringLiteral("top");
   }
-  auto shown = [&](const QString& k) {
+  grid[0][2] = QStringLiteral("detail");
+  grid[1][2] = QStringLiteral("section");
+  auto shownPlain = [&](const QString& k) {
     return (k == QLatin1String("front") && front_->isChecked()) || (k == QLatin1String("top") && top_->isChecked()) ||
            (k == QLatin1String("right") && right_->isChecked()) || (k == QLatin1String("iso") && iso_->isChecked());
   };
+  auto shown = [&](const QString& k) {
+    if (k == QLatin1String("section")) return section_->currentIndex() > 0;
+    if (k == QLatin1String("detail")) return detail_.has_value() && shownPlain(detail_->parent);
+    return shownPlain(k);
+  };
   auto sizeOf = [&](const QString& k) -> QSizeF {
     if (!shown(k) || bodies_.empty()) return {0, 0};
+    if (k == QLatin1String("detail")) {
+      const double d = 2 * detail_->r * 10 * detail_->factor;
+      return {d, d};
+    }
     const auto& p = projection(k);
     return {(p.box[2] - p.box[0]) * 10, (p.box[3] - p.box[1]) * 10};   // model mm
   };
-  double colW[2] = {0, 0}, rowH[2] = {0, 0};
+  double colW[3] = {0, 0, 0}, rowH[2] = {0, 0};
   for (int r = 0; r < 2; ++r)
-    for (int c = 0; c < 2; ++c) {
+    for (int c = 0; c < 3; ++c) {
       const QSizeF z = sizeOf(grid[r][c]);
       colW[c] = std::max(colW[c], z.width());
       rowH[r] = std::max(rowH[r], z.height());
     }
   const double availW = s.width() - 2 * kBorder - 2 * kGap;
   const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap;
-  const int cols = (colW[0] > 0) + (colW[1] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
-  const double needW = colW[0] + colW[1], needH = rowH[0] + rowH[1];
+  const int cols = (colW[0] > 0) + (colW[1] > 0) + (colW[2] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
+  const double needW = colW[0] + colW[1] + colW[2], needH = rowH[0] + rowH[1];
   // Room for dimensions and labels round each view.
   const double fit = std::min(needW > 0 ? (availW - cols * 2 * kGap) / needW : 1e9,
                               needH > 0 ? (availH - rows * 2 * kGap) / needH : 1e9);
@@ -432,24 +740,42 @@ void DrawingWindow::rebuild() {
     text(nullptr, scene_, tr("There are no visible bodies to draw."), QPointF(s.width() / 2, s.height() / 2), 6);
     return;
   }
-  const double bw = (colW[0] + colW[1]) * scale_ + (cols > 1 ? 2 * kGap : 0);
-  const double bh = (rowH[0] + rowH[1]) * scale_ + (rows > 1 ? 2 * kGap : 0);
+  const double bw = needW * scale_ + (cols > 1 ? (cols - 1) * 2 * kGap : 0);
+  const double bh = needH * scale_ + (rows > 1 ? 2 * kGap : 0);
   const double ox = kBorder + kGap + std::max(0.0, (availW - bw) / 2);
   const double oy = kBorder + kGap + std::max(0.0, (availH - bh) / 2);
-  for (int r = 0; r < 2; ++r)
-    for (int c = 0; c < 2; ++c) {
-      const QString k = grid[r][c];
-      if (!shown(k)) continue;
-      const double x = ox + (c == 0 ? colW[0] * scale_ / 2 : colW[0] * scale_ + (colW[0] > 0 ? 2 * kGap : 0) + colW[1] * scale_ / 2);
-      const double y = oy + (r == 0 ? rowH[0] * scale_ / 2 : rowH[0] * scale_ + (rowH[0] > 0 ? 2 * kGap : 0) + rowH[1] * scale_ / 2);
-      ViewInfo info;
-      drawView(k, projection(k), QPointF(x, y), info);
-      views_.push_back(std::move(info));
-    }
+  auto colX = [&](int c) {
+    double x = ox;
+    for (int j = 0; j < c; ++j) x += colW[j] * scale_ + (colW[j] > 0 ? 2 * kGap : 0);
+    return x + colW[c] * scale_ / 2;
+  };
+  // The detail view goes last: it draws its parent's projection.
+  for (int pass = 0; pass < 2; ++pass)
+    for (int r = 0; r < 2; ++r)
+      for (int c = 0; c < 3; ++c) {
+        const QString k = grid[r][c];
+        if (!shown(k) || (k == QLatin1String("detail")) != (pass == 1)) continue;
+        const double x = colX(c);
+        const double y = oy + (r == 0 ? rowH[0] * scale_ / 2 : rowH[0] * scale_ + (rowH[0] > 0 ? 2 * kGap : 0) + rowH[1] * scale_ / 2);
+        ViewInfo info;
+        if (k == QLatin1String("detail"))
+          drawView(k, projection(detail_->parent), QPointF(x, y), info, detail_->factor,
+                   Clip{detail_->c.x(), detail_->c.y(), detail_->r});
+        else
+          drawView(k, projection(k), QPointF(x, y), info);
+        views_.push_back(std::move(info));
+      }
+  for (const auto& v : views_) {
+    if (section_->currentIndex() > 0 && v.key == QLatin1String(kSections[section_->currentIndex()].parent))
+      drawSectionLine(v);
+    if (detail_ && v.key == detail_->parent) drawDetailCircle(v);
+  }
   // Overall sizes on the orthographic views.
   if (dims_->isChecked())
     for (auto& v : views_) {
-      if (v.key == QLatin1String("iso") || v.box.width() < 1e-6) continue;
+      if (v.key == QLatin1String("iso") || v.key == QLatin1String("detail") || v.key == QLatin1String("section") ||
+          v.box.width() < 1e-6)
+        continue;
       const QRectF b = v.box;
       if (v.key != QLatin1String("right") || !front_->isChecked())
         addLinear(v, b.bottomLeft(), b.bottomRight(), QPointF(b.center().x(), b.bottom() + 10), false);
@@ -459,7 +785,7 @@ void DrawingWindow::rebuild() {
   for (const auto& d : userDims_)
     for (auto& v : views_) {
       if (v.key != d.view) continue;
-      const double k = 10 * scale_;
+      const double k = v.k;
       auto local = [&](QPointF m) { return QPointF((m.x() - v.cx) * k, -(m.y() - v.cy) * k); };
       if (d.diameter) {
         for (const auto& c : v.circles)
@@ -522,7 +848,7 @@ void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, boo
   if (QPointF::dotProduct(mid - (a + b) / 2, n) < 0) n = -n;
   auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, formatLength(len), mid + n * 2.6, 3.5, rotation, "DIMTEXT");
+  auto* t = text(nullptr, scene_, formatLength(len, v.k), mid + n * 2.6, 3.5, rotation, "DIMTEXT");
   attach(v.group, l);
   attach(v.group, h);
   attach(v.group, t);
@@ -543,7 +869,7 @@ void DrawingWindow::addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF 
   arrow(heads, c.c - u * c.r, -(onCircle - at));
   auto* li = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, QStringLiteral("⌀") + formatLength(2 * c.r), at + QPointF(shelf / 2, -2.6), 3.5, 0,
+  auto* t = text(nullptr, scene_, QStringLiteral("⌀") + formatLength(2 * c.r, v.k), at + QPointF(shelf / 2, -2.6), 3.5, 0,
                  "DIMTEXT");
   attach(v.group, li);
   attach(v.group, h);
@@ -568,7 +894,7 @@ std::optional<std::pair<int, QPointF>> DrawingWindow::snapAt(QPointF scenePos, d
 bool DrawingWindow::addDimension(const QString& view, QPointF a, QPointF b, QPointF at) {
   for (auto& v : views_)
     if (v.key == view) {
-      const double k = 10 * scale_;
+      const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({view, model(a), model(b), model(at), false, false});
       addLinear(v, a, b, at, false);
@@ -592,20 +918,46 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       panning_ = true;
       return true;
     }
-    if (tool_ != Tool::Dimension) return false;
+    if (tool_ == Tool::Select) return false;
     if (m->button() == Qt::RightButton) {
-      setTool(Tool::Dimension);
+      setTool(tool_);
       return true;
     }
     if (m->button() != Qt::LeftButton) return false;
     const QPointF sp = view_->mapToScene(m->position().toPoint());
+    if (tool_ == Tool::Detail) {
+      if (detailCentre_) {
+        const auto [vi, c] = *detailCentre_;
+        const QString key = views_[vi].key;
+        const QPointF edge = views_[vi].group->mapFromScene(sp);
+        detailCentre_.reset();
+        static const int f[] = {2, 3, 4, 5, 10};
+        if (!addDetail(key, c, edge, f[std::clamp(detailScale_->currentIndex(), 0, 4)])) statusBar()->showMessage(tr("Too small."), 4000);
+        setTool(Tool::Select);
+        for (QAction* a : findChildren<QAction*>())
+          if (a->text() == tr("Select")) a->setChecked(true);
+        return true;
+      }
+      for (int i = 0; i < static_cast<int>(views_.size()); ++i) {
+        const auto& v = views_[i];
+        if (!dirOf(v.key) || v.key == QLatin1String("iso")) continue;
+        const QPointF l = v.group->mapFromScene(sp);
+        if (v.box.adjusted(-5, -5, 5, 5).contains(l)) {
+          detailCentre_ = std::make_pair(i, l);
+          statusBar()->showMessage(tr("Now click how far the detail reaches."), 4000);
+          return true;
+        }
+      }
+      statusBar()->showMessage(tr("Click inside a front, top or right view."), 4000);
+      return true;
+    }
     const double tol = 10 / std::max(view_->transform().m11(), 1e-9);
     // Placing: the last click says where the dimension goes.
     if (pendingCircle_) {
       auto& v = views_[pendingCircle_->first];
       const auto c = v.circles[pendingCircle_->second];
       const QPointF at = v.group->mapFromScene(sp);
-      const double k = 10 * scale_;
+      const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({v.key, model(c.c), model(c.c), model(at), false, true});
       addDiameter(v, c, at);
@@ -616,7 +968,7 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       auto& v = views_[picks_[0].first];
       const QPointF at = v.group->mapFromScene(sp);
       const bool aligned = m->modifiers() & Qt::ShiftModifier;
-      const double k = 10 * scale_;
+      const double k = v.k;
       auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
       userDims_.push_back({v.key, model(picks_[0].second), model(picks_[1].second), model(at), aligned, false});
       addLinear(v, picks_[0].second, picks_[1].second, at, aligned);
@@ -731,7 +1083,8 @@ bool DrawingWindow::exportDxf(const QString& path) {
   const std::vector<std::tuple<QString, int, QString>> layers = {
       {QStringLiteral("VISIBLE"), 7, QStringLiteral("CONTINUOUS")}, {QStringLiteral("HIDDEN"), 8, QStringLiteral("DASHED")},
       {QStringLiteral("TANGENT"), 9, QStringLiteral("CONTINUOUS")}, {QStringLiteral("DIM"), 5, QStringLiteral("CONTINUOUS")},
-      {QStringLiteral("FRAME"), 7, QStringLiteral("CONTINUOUS")},   {QStringLiteral("TEXT"), 7, QStringLiteral("CONTINUOUS")}};
+      {QStringLiteral("FRAME"), 7, QStringLiteral("CONTINUOUS")},   {QStringLiteral("TEXT"), 7, QStringLiteral("CONTINUOUS")},
+      {QStringLiteral("HATCH"), 8, QStringLiteral("CONTINUOUS")},   {QStringLiteral("CUTLINE"), 1, QStringLiteral("CONTINUOUS")}};
   pair(0, QStringLiteral("TABLE"));
   pair(2, QStringLiteral("LAYER"));
   pair(70, QString::number(layers.size()));

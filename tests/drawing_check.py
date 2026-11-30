@@ -13,6 +13,7 @@ entities = [v for c, v in pairs if c == "0"]
 layers = {v for c, v in pairs if c == "8"}
 assert entities.count("LINE") > 20, entities.count("LINE")
 assert "TEXT" in entities, entities
-assert {"VISIBLE", "DIM", "FRAME", "TEXT"} <= layers, layers
+assert {"VISIBLE", "DIM", "FRAME", "TEXT", "HATCH", "CUTLINE"} <= layers, layers
+assert sum(1 for c, v in zip(pairs, pairs[1:]) if c == ("0", "LINE") and v == ("8", "HATCH")) > 5
 assert os.path.getsize(prefix + ".png") > 5000
 print("drawing: OK", entities.count("LINE"), "lines,", entities.count("CIRCLE") + entities.count("ARC"), "arcs/circles")

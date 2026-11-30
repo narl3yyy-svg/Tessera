@@ -183,7 +183,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Drawings
 
 - A drawing is made from the design's visible bodies when opened and is not saved with the design (export it as PDF or DXF); it does not follow later changes to the model (open a new drawing).
-- Views: Front, Top, Right and Isometric only (no base view from another direction, section, detail, break or auxiliary views); the isometric view shows visible edges only. Views move freely (they are not kept aligned with their parent view).
+- Views: Front, Top, Right and Isometric, one Section A-A and one Detail B (no base view from another direction, break or auxiliary views); the isometric view shows visible edges only. The section is a full section straight through (no offset, aligned or half sections); its cutting plane is placed by a distance from the model's middle, not by drawing the line on the parent view. Hatching is one 45° pattern for every material. The detail is a circle (no rectangular detail or jagged boundary). Views move freely (they are not kept aligned with their parent view).
 - Dimensions: linear (horizontal / vertical), aligned, and diameter; no radius, angle, ordinate or baseline dimensions, no tolerances, centre marks, notes, balloons, parts lists or GD&T. Hand-placed dimensions are kept when the options change but are lost when the window closes.
 - DXF holds lines, circles, arcs and text (curves other than circles are written as short lines).
 

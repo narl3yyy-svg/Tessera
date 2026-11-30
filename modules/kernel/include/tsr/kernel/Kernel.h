@@ -392,11 +392,18 @@ struct Polyline2D {
 };
 struct Projection2D {
   std::vector<Polyline2D> visible, tangent, hidden;   // tangent: smooth edges between faces
+  // Section views: each cut face as closed loops (outer and holes), to hatch.
+  std::vector<std::vector<std::vector<std::pair<double, double>>>> cutFaces;
   std::array<double, 4> box{0, 0, 0, 0};               // xmin, ymin, xmax, ymax
 };
 // The bodies seen from `towardViewer` (pointing at the viewer) with `right`
 // to the right; curves split into visible and hidden parts.
 Projection2D projectView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, bool withHidden,
                          double deflection = 0.005);
+// A section view: the bodies cut by the plane through `planePoint` square to
+// `towardViewer`, the part between the plane and the viewer taken away, seen
+// as projectView sees it, with the cut faces in `cutFaces`.
+Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, Vec3 planePoint,
+                         bool withHidden, double deflection = 0.005);
 
 } // namespace tsr::kernel

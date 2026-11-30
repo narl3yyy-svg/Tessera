@@ -14,6 +14,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QGraphicsItemGroup;
 class QGraphicsScene;
 class QGraphicsView;
@@ -41,13 +42,22 @@ public:
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
   bool addDimension(const QString& view, QPointF a, QPointF b, QPointF at);
+  // Section A-A: 0 none, 1 vertical cut on Front (seen from the right),
+  // 2 horizontal cut on Front (seen from above), 3 horizontal cut on Top
+  // (seen from the front); `offset` (cm) from the model's middle.
+  void setSection(int kind, double offset);
+  // Detail B of a view: a circle round `centre` (view group coordinates,
+  // sheet mm) reaching `edge`, drawn `factor` times larger.
+  bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
+  // Hatch lines drawn in the section view.
+  int hatchCount() const;
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
   void keyPressEvent(QKeyEvent* e) override;
 
 private:
-  enum class Tool { Select, Dimension };
+  enum class Tool { Select, Dimension, Detail };
   struct ViewInfo {
     QString key;                 // "front", "top", "right", "iso"
     QGraphicsItemGroup* group = nullptr;
@@ -59,6 +69,17 @@ private:
     std::vector<Circle> circles;
     QRectF box;                  // the drawn geometry, group coordinates
     double cx = 0, cy = 0;       // the view-plane point (cm) at the group's origin
+    double k = 10;               // sheet mm per model cm in this view
+  };
+  // A detail view: part of another view, enlarged, inside a circle.
+  struct Detail {
+    QString parent;
+    QPointF c;        // centre, the parent's view-plane cm
+    double r = 0;     // radius, cm
+    int factor = 2;
+  };
+  struct Clip {
+    double cx, cy, r;   // model cm
   };
   // A dimension placed by hand, in view-plane cm, so it survives a rebuild.
   struct UserDim {
@@ -71,10 +92,14 @@ private:
   void rebuild();
   QSizeF sheetSize() const;
   void drawFrame();
-  QGraphicsItemGroup* drawView(const QString& key, const kernel::Projection2D& p, QPointF centre, ViewInfo& info);
+  QGraphicsItemGroup* drawView(const QString& key, const kernel::Projection2D& p, QPointF centre, ViewInfo& info,
+                               double factor = 1, std::optional<Clip> clip = std::nullopt);
+  void drawSectionLine(const ViewInfo& parent);
+  void drawDetailCircle(const ViewInfo& parent);
   void addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, bool aligned);
   void addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF at);
-  QString formatLength(double paperMm) const;
+  QString formatLength(double paperMm, double k = 0) const;
+  double unitCm() const;   // one design unit in cm
   const kernel::Projection2D& projection(const QString& key);
   std::optional<std::pair<int, QPointF>> snapAt(QPointF scenePos, double tol) const;
   void setTool(Tool t);
@@ -92,6 +117,12 @@ private:
   QComboBox* angle_ = nullptr;
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr;
+  QComboBox* section_ = nullptr;
+  QDoubleSpinBox* sectionAt_ = nullptr;
+  QComboBox* detailScale_ = nullptr;
+  std::optional<Detail> detail_;
+  kernel::Vec3 sectionPoint_{};   // a point of the cutting plane (cm)
+  std::optional<std::pair<int, QPointF>> detailCentre_;   // detail tool: (view, group point)
   QLineEdit *title_ = nullptr, *number_ = nullptr, *author_ = nullptr;
   QLabel* hint_ = nullptr;
 

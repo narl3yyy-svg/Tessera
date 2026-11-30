@@ -3,6 +3,14 @@
 #include "tsr/kernel/Kernel.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepTools_WireExplorer.hxx>
+#include <Bnd_Box.hxx>
+#include <TopoDS_Compound.hxx>
+#include <BRep_Builder.hxx>
 #include <GCPnts_TangentialDeflection.hxx>
 #include <HLRAlgo_Projector.hxx>
 #include <HLRBRep_Algo.hxx>
@@ -101,6 +109,66 @@ Projection2D projectView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
       }
   if (x0 <= x1) out.box = {x0, y0, x1, y1};
   return out;
+}
+
+Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, Vec3 planePoint,
+                         bool withHidden, double deflection) {
+  std::vector<TopoDS_Shape> kept;
+  const gp_Dir n(towardViewer.x, towardViewer.y, towardViewer.z);
+  const gp_Dir r(right.x, right.y, right.z);
+  const gp_Dir up = n.Crossed(r);
+  const gp_Pnt o(planePoint.x, planePoint.y, planePoint.z);
+  std::vector<std::vector<std::vector<std::pair<double, double>>>> cuts;
+  try {
+    Bnd_Box all;
+    for (const auto& s : shapes)
+      if (!s.IsNull()) BRepBndLib::Add(s, all);
+    if (all.IsVoid()) return {};
+    const double size = 2 * std::sqrt(all.SquareExtent()) + o.Distance(all.CornerMin()) + 1;
+    // The box on the viewer's side of the plane.
+    const gp_Ax2 frame(o.Translated(gp_Vec(r) * -size + gp_Vec(up) * -size), n, r);
+    const TopoDS_Shape away = BRepPrimAPI_MakeBox(frame, 2 * size, 2 * size, size).Shape();
+    for (const auto& s : shapes) {
+      if (s.IsNull()) continue;
+      BRepAlgoAPI_Cut cut(s, away);
+      if (!cut.IsDone()) throw KernelError("Section view: the kernel could not cut a body");
+      const TopoDS_Shape left = cut.Shape();
+      kept.push_back(left);
+      // The faces lying in the cutting plane are the cut faces.
+      for (TopExp_Explorer fx(left, TopAbs_FACE); fx.More(); fx.Next()) {
+        const TopoDS_Face f = TopoDS::Face(fx.Current());
+        BRepAdaptor_Surface sa(f, false);
+        if (sa.GetType() != GeomAbs_Plane) continue;
+        const gp_Pln pl = sa.Plane();
+        if (!pl.Axis().Direction().IsParallel(n, 1e-9) || pl.Distance(o) > 1e-7) continue;
+        std::vector<std::vector<std::pair<double, double>>> loops;
+        for (TopExp_Explorer wx(f, TopAbs_WIRE); wx.More(); wx.Next()) {
+          std::vector<std::pair<double, double>> loop;
+          for (BRepTools_WireExplorer ex(TopoDS::Wire(wx.Current()), f); ex.More(); ex.Next()) {
+            BRepAdaptor_Curve c(ex.Current());
+            std::vector<gp_Pnt> pts;
+            if (c.GetType() == GeomAbs_Line) {
+              pts = {c.Value(c.FirstParameter()), c.Value(c.LastParameter())};
+            } else {
+              GCPnts_TangentialDeflection d(c, 0.1, deflection, 2);
+              for (int i = 1; i <= d.NbPoints(); ++i) pts.push_back(d.Value(i));
+            }
+            if (ex.Current().Orientation() == TopAbs_REVERSED) std::reverse(pts.begin(), pts.end());
+            for (size_t i = loop.empty() ? 0 : 1; i < pts.size(); ++i) {
+              loop.push_back({gp_Vec(pts[i].XYZ()).Dot(gp_Vec(r)), gp_Vec(pts[i].XYZ()).Dot(gp_Vec(up))});
+            }
+          }
+          if (loop.size() >= 3) loops.push_back(std::move(loop));
+        }
+        if (!loops.empty()) cuts.push_back(std::move(loops));
+      }
+    }
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Section view failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
+  Projection2D p = projectView(kept, towardViewer, right, withHidden, deflection);
+  p.cutFaces = std::move(cuts);
+  return p;
 }
 
 }  // namespace tsr::kernel
