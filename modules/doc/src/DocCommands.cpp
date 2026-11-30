@@ -2376,8 +2376,32 @@ void patternFeatures(Document& doc, const Inputs& in, const std::vector<CopyFn>&
   }
 }
 
-void runPattern(Document& doc, const Inputs& in, const std::vector<CopyFn>& copies) {
+// Suppress (as the familiar pattern's instance checkboxes): copies left out
+// by number ("2;5"); the original is 0, the copies count 1, 2 ... in the
+// order the pattern makes them.
+InputDef suppressInput() {
+  return InputDef{.id = "suppress", .label = "Suppress", .tooltip = "Copies to leave out, by number (e.g. 2;5): 1 is "
+                  "the first copy (a rectangular pattern counts along Direction 2 first).",
+                  .type = InputType::String, .defaultValue = std::string{}, .optional = true};
+}
+
+void runPattern(Document& doc, const Inputs& in, const std::vector<CopyFn>& all) {
   const bool join = getString(in, "result") == "Join";
+  std::vector<CopyFn> copies;
+  {
+    std::vector<int> skip;
+    if (in.count("suppress"))
+      for (const auto& t : splitNames(getString(in, "suppress"))) {
+        try {
+          skip.push_back(std::stoi(t));
+        } catch (const std::exception&) {
+          throw CommandError("Suppress: '" + t + "' is not a copy's number");
+        }
+      }
+    for (size_t i = 0; i < all.size(); ++i)
+      if (std::find(skip.begin(), skip.end(), static_cast<int>(i) + 1) == skip.end()) copies.push_back(all[i]);
+    if (copies.empty()) throw CommandError("Suppress: every copy is left out");
+  }
   try {
     if (stringOr(in, "patternType", "Bodies") == "Faces") {
       patternFaces(doc, in, copies);
@@ -2473,6 +2497,7 @@ public:
                    direction("direction2", "Direction 2", "Y"), count("quantity2", "Quantity 2", 1),
                    distance("distance2", "Distance 2", 2.0),
                    choice("result", "Result", {"Join", "New Bodies"}, "Join: one body; New Bodies: separate copies.")};
+    def_.inputs.push_back(suppressInput());
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override { return checkPattern(in, docOf(ctx)); }
@@ -2524,6 +2549,7 @@ public:
                    InputDef{.id = "angle", .label = "Total Angle", .tooltip = "360 deg: evenly around.",
                             .type = InputType::Real, .defaultValue = 2 * 3.14159265358979323846, .unit = Unit::Degree},
                    choice("result", "Result", {"Join", "New Bodies"}, {})};
+    def_.inputs.push_back(suppressInput());
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override { return checkPattern(in, docOf(ctx)); }
@@ -2581,6 +2607,7 @@ public:
                    choice("orientation", "Orientation", {"Identical", "Path Direction"},
                           "Identical: copies keep their direction. Path Direction: they turn with the path."),
                    choice("result", "Result", {"Join", "New Bodies"}, {})};
+    def_.inputs.push_back(suppressInput());
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
