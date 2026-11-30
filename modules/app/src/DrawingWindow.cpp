@@ -479,6 +479,20 @@ double DrawingWindow::viewWidth(const QString& key) const {
   return 0;
 }
 
+int DrawingWindow::breakKeep() const { return breakKeep_->value(); }
+int DrawingWindow::breakKeepEnd() const { return breakKeepEnd_->value(); }
+
+bool DrawingWindow::dragBreak(const QString& key, int side, double dx) {
+  for (const auto& v : views_) {
+    if (v.key != key || v.breakX > 1e299 || v.breakLen < 1e-9) continue;
+    const int share = static_cast<int>(std::lround(100.0 * dx / v.breakLen));
+    if (side < 0) setBreakKeep(std::clamp(breakKeep_->value() + share, 5, 85), breakKeepEnd_->value());
+    else setBreakKeep(breakKeep_->value(), std::clamp(breakKeepEnd_->value() - share, 5, 85));
+    return true;
+  }
+  return false;
+}
+
 void DrawingWindow::setBreakKeep(int start, int end) {
   {
     const QSignalBlocker quiet(breakKeep_), quietEnd(breakKeepEnd_);
@@ -1195,6 +1209,8 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
     info.breakX = local(b->second.at, 0).x();
     info.breakGap = b->second.removed * k;
     const double gapHalf = 0.02 * (p.box[2] - p.box[0] + b->second.removed) * k;
+    info.breakHalf = gapHalf;
+    info.breakLen = (p.box[2] - p.box[0] + b->second.removed) * k;
     QPainterPath zig;
     for (const double xe : {info.breakX - gapHalf, info.breakX + gapHalf}) {
       const double top = info.box.top() - 2, bottom = info.box.bottom() + 2, step = (bottom - top) / 6;
@@ -1799,6 +1815,25 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       panning_ = true;
       return true;
     }
+    if (tool_ == Tool::Select && m->button() == Qt::LeftButton) {
+      // On a break's zigzag line: drag it along the view to move the break.
+      const QPointF sp = view_->mapToScene(m->position().toPoint());
+      const double tol = 6 / std::max(view_->transform().m11(), 1e-9);
+      for (size_t i = 0; i < views_.size(); ++i) {
+        const auto& v = views_[i];
+        if (v.breakX > 1e299 || !v.group) continue;
+        const QPointF lp = v.group->mapFromScene(sp);
+        if (lp.y() < v.box.top() - 3 || lp.y() > v.box.bottom() + 3) continue;
+        for (const int side : {-1, 1})
+          if (std::abs(lp.x() - (v.breakX + side * v.breakHalf)) < tol) {
+            breakDragView_ = static_cast<int>(i);
+            breakDragSide_ = side;
+            breakDragFrom_ = lp.x();
+            view_->viewport()->setCursor(Qt::SizeHorCursor);
+            return true;
+          }
+      }
+    }
     if (tool_ == Tool::Select) return false;
     if (m->button() == Qt::RightButton) {
       setTool(tool_);
@@ -1922,6 +1957,18 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
           }
         }
       }
+    return true;
+  }
+  if (breakDragView_ >= 0 && (event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease)) {
+    if (event->type() == QEvent::MouseMove) return true;
+    auto* m = static_cast<QMouseEvent*>(event);
+    const int vi = breakDragView_;
+    breakDragView_ = -1;
+    view_->viewport()->unsetCursor();
+    if (vi < static_cast<int>(views_.size()) && views_[vi].group) {
+      const double dx = views_[vi].group->mapFromScene(view_->mapToScene(m->position().toPoint())).x() - breakDragFrom_;
+      dragBreak(views_[vi].key, breakDragSide_, dx);
+    }
     return true;
   }
   if (event->type() == QEvent::MouseMove && panning_) {

@@ -1545,11 +1545,18 @@ int main(int argc, char** argv) {
       const bool handOk = frontHand > 0.3 * frontWhole && frontHand < 0.4 * frontWhole;
       if (!handOk) std::fprintf(stderr, "break by hand: %g of %g\n", frontHand, frontWhole);
       d->setBreakKeep(30, 30);
+      // Dragged on the sheet: the start's line 10 % of the length on, the
+      // end's line 10 % back.
+      const double len = frontWhole;
+      const bool dragOk = d->dragBreak(QStringLiteral("front"), -1, 0.1 * len) && d->breakKeep() == 40 &&
+                          d->dragBreak(QStringLiteral("front"), 1, -0.1 * len) && d->breakKeepEnd() == 40;
+      if (!dragOk) std::fprintf(stderr, "break drag: %d %d\n", d->breakKeep(), d->breakKeepEnd());
+      d->setBreakKeep(30, 30);
       dimsWhole.sort();
       dimsBroken.sort();
       d->removeSheet(1);
       const bool breakOk = frontBroken < 0.7 * frontWhole && frontBroken > 0.6 * frontWhole && dimsWhole == dimsBroken &&
-                           !dimsWhole.isEmpty() && handOk && dimsHand == dimsWhole;
+                           !dimsWhole.isEmpty() && handOk && dimsHand == dimsWhole && dragOk;
       if (!breakOk)
         std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
                      qPrintable(dimsBroken.join(',')));

@@ -47,6 +47,11 @@ public:
   // Break: on or off; a view's drawn width (sheet mm) shows its effect.
   void setBreak(bool on);
   void setBreakKeep(int start, int end);   // % of the length kept at each end
+  // A break line dragged along the view (side -1: the start's line, +1:
+  // the end's) by dx sheet mm; false if the view has no break.
+  bool dragBreak(const QString& key, int side, double dx);
+  int breakKeep() const;
+  int breakKeepEnd() const;
   double viewWidth(const QString& key) const;
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
@@ -136,6 +141,7 @@ private:
     double cx = 0, cy = 0;       // the view-plane point (cm) at the group's origin
     double k = 10;               // sheet mm per model cm in this view
     double breakX = 1e300, breakGap = 0;   // a break: its x and the length left out there (sheet mm)
+    double breakHalf = 0, breakLen = 0;    // half the drawn gap, and the whole length unbroken (sheet mm)
   };
   // A detail view: part of another view, enlarged, inside a circle.
   struct Detail {
@@ -206,6 +212,8 @@ private:
   QCheckBox* break_ = nullptr;
   QSpinBox* breakKeep_ = nullptr;      // % of the length kept at the start (left)
   QSpinBox* breakKeepEnd_ = nullptr;   // ... and at the end (right): the break placed by hand
+  int breakDragView_ = -1, breakDragSide_ = 0;   // a break line being dragged on the sheet
+  double breakDragFrom_ = 0;                     // where (view x, sheet mm) the drag started
   struct Break {
     double at = 0;        // view-plane x (cm) of the gap's middle, after the break
     double removed = 0;   // model length left out (cm)
