@@ -2825,13 +2825,17 @@ private:
 // or a distance along it.
 class PlaneAlongPath final : public Command {
 public:
-  PlaneAlongPath() {
-    commonDef(def_, kCmdPlaneAlongPath, "Plane Along Path", "A plane square to a path, at a point along it: click "
-              "edges, or use a sketch's open curves.", "plane-path", "Construct");
+  explicit PlaneAlongPath(bool point = false) : point_(point) {
+    if (point)
+      commonDef(def_, kCmdPointAlongPath, "Point Along Path", "A point on a path, a distance along it: click edges, "
+                "or use a sketch's open curves.", "point", "Construct");
+    else
+      commonDef(def_, kCmdPlaneAlongPath, "Plane Along Path", "A plane square to a path, at a point along it: click "
+                "edges, or use a sketch's open curves.", "plane-path", "Construct");
     def_.nameInput = "name";
     def_.inputs = {
-        {.id = "name", .label = "Name", .tooltip = "Empty: Plane<n>.", .type = InputType::String,
-         .defaultValue = std::string{}, .optional = true},
+        {.id = "name", .label = "Name", .tooltip = point ? "Empty: Point<n>." : "Empty: Plane<n>.",
+         .type = InputType::String, .defaultValue = std::string{}, .optional = true},
         bodyInput(),
         {.id = "edges", .label = "Path", .tooltip = "Click the path's edges in the canvas (else the sketch's curves).",
          .type = InputType::Edges, .defaultValue = std::string{}, .optional = true},
@@ -2855,7 +2859,7 @@ public:
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
-    if (getString(in, "name").empty()) in["name"] = doc.nextPlaneName();
+    if (getString(in, "name").empty()) in["name"] = point_ ? doc.nextPointName() : doc.nextPlaneName();
     if (getString(in, "edges").empty()) {
       if (getString(in, "sketch").empty())
         if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
@@ -2873,6 +2877,11 @@ public:
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
     std::string name = getString(in, "name");
+    if (point_) {
+      if (name.empty()) name = doc.nextPointName();
+      doc.setPoint({name, frame(doc, in).Location()});
+      return;
+    }
     if (name.empty()) name = doc.nextPlaneName();
     doc.setPlane({name, sketch::customPlaneSpec(frame(doc, in))});
   }
@@ -2929,6 +2938,7 @@ private:
     if (x.Magnitude() < 1e-9) x = gp_Vec(z).Crossed(std::abs(z.Z()) < 0.9 ? gp_Vec(0, 0, 1) : gp_Vec(1, 0, 0));
     return gp_Ax3(p, z, gp_Dir(x));
   }
+  bool point_;
   CommandDef def_;
 };
 
@@ -6697,6 +6707,7 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<ConstructPlane>(ConstructPlane::Kind::Angle));
   registry.add(std::make_unique<ConstructPlane>(ConstructPlane::Kind::Mid));
   registry.add(std::make_unique<PlaneAlongPath>());
+  registry.add(std::make_unique<PlaneAlongPath>(true));
   registry.add(std::make_unique<AddUserParameter>());
   registry.add(std::make_unique<DocumentUnits>());
   registry.add(std::make_unique<InsertGeometry>());

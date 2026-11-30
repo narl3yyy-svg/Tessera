@@ -42,7 +42,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Configure**: Configurations ✅ (parameters, feature values, sketch dimensions, suppression, materials and appearances per row; activate)
 
-**Construct**: Offset Plane ✅ · Plane at Angle ✅ · Midplane ✅ · Plane Along Path ✅ (edges or a sketch curve; proportional or physical) · axes and points picked in the canvas ✅ · Tangent Plane ✅ (cylinders, cones) · Plane through three points ✅ · Plane through two edges ✅ · Plane tangent to face at point ✅ · Axis perpendicular at point ✅ · Axis ✅ (cylinder/cone/torus, edge, two points, two planes) · Point ✅ (vertex, two edges, three planes, centre, edge and plane)
+**Construct**: Offset Plane ✅ · Plane at Angle ✅ · Midplane ✅ · Plane Along Path ✅ (edges or a sketch curve; proportional or physical) · axes and points picked in the canvas ✅ · Tangent Plane ✅ (cylinders, cones) · Plane through three points ✅ · Plane through two edges ✅ · Plane tangent to face at point ✅ · Axis perpendicular at point ✅ · Axis ✅ (cylinder/cone/torus, edge, two points, two planes) · Point ✅ (vertex, two edges, three planes, centre, edge and plane, along a path)
 
 **Inspect**: Measure ✅ · Interference ✅ · Section Analysis ✅ · Center of Mass ✅ · Curvature Comb ✅ · Zebra ✅ · Draft Analysis ✅ · Curvature Map ✅ · Isocurve ✅ · Minimum Radius ✅ · Accessibility ✅ (by facing; no shadowing yet)
 

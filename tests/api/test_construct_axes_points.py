@@ -58,3 +58,15 @@ cmd("tsr.feature.revolve", axis="Construction axis", constructionAxis="Axis4", a
 v = root.bRepBodies.item(root.bRepBodies.count - 1).volume
 assert abs(v - 2 * math.pi * 3.5 * 1.0) < 1e-6, v
 print("api construct axes and points: OK")
+
+# Point Along Path: on a sketched line from (0, 0) to (4, 0), half way, then 1 cm along.
+import json as _json
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=_json.dumps({
+    "points": [[0, 0], [4, 0]], "entities": [{"type": "line", "p": [0, 1]}], "constraints": []}))
+cmd("tsr.construct.pointAlongPath", sketch="Sketch1")
+name, at = tsr.construction()["points"][-1]
+assert name == "Point1" and abs(at[0] - 2) < 1e-9 and abs(at[1]) < 1e-9, (name, at)
+cmd("tsr.construct.pointAlongPath", sketch="Sketch1", distanceType="Physical", length=1.0)
+assert abs(tsr.construction()["points"][-1][1][0] - 1) < 1e-9, tsr.construction()["points"]
+print("point along path: OK")
