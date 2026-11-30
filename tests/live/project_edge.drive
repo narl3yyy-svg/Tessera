@@ -1,0 +1,26 @@
+# Live: Project to Surface along an edge. A line beside the cube (straight
+# down it would miss); Alt+click the chamfer's face by its slanted end edge to
+# project along that edge; the top face, the line, Enter: the line lands on
+# the top face 4 mm in from its left side.
+waitfor tsr.feature.extrude
+wait 600
+bdclick Sketch1
+waitfor sketch.line
+wait 600
+click sketch.line
+sclick -6 4
+sclick -6 16
+key Escape
+menu sketch.group-project sketch.project-surface
+hold alt
+sclick 15 1               # the chamfer's face, by its end edge at y = 0
+release alt
+wait 300
+sclick 5 10               # the top face
+wait 300
+sclick -6 9               # the line (off its midpoint)
+key Return
+wait 600
+shot /tmp/live_project_edge.png
+click palette.finish
+wait 600

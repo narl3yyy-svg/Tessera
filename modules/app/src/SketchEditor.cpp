@@ -765,6 +765,30 @@ void SketchEditor::projectSurfacePick(double x, double y, const QPointF& widgetP
     emit message(tr("Project to Surface: click a body face, then the curves."));
     return;
   }
+  // Alt+click: the direction, along the straight edge of that face nearest the click.
+  if (QGuiApplication::keyboardModifiers() & Qt::AltModifier) {
+    const auto at = view_->pointAt(widgetPos);
+    double best = 1e300;
+    std::optional<gp_Dir> dir;
+    for (TopExp_Explorer ex(f, TopAbs_EDGE); at && ex.More(); ex.Next()) {
+      BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+      if (c.GetType() != GeomAbs_Line) continue;
+      const double d = c.Line().Distance(*at);
+      if (d < best) {
+        best = d;
+        dir = c.Line().Direction();
+      }
+    }
+    if (!dir) {
+      emit message(tr("Project to Surface: Alt+click near a straight edge to project along it."));
+      return;
+    }
+    projectEdgeDir_ = *dir;
+    projectMode_ = 5;
+    emit message(tr("Project to Surface: along the edge (%1, %2, %3). Click the faces and curves, Enter projects.")
+                     .arg(dir->X(), 0, 'g', 3).arg(dir->Y(), 0, 'g', 3).arg(dir->Z(), 0, 'g', 3));
+    return;
+  }
   TopoDS_Compound all;
   BRep_Builder bb;
   bb.MakeCompound(all);
@@ -776,7 +800,7 @@ void SketchEditor::projectSurfacePick(double x, double y, const QPointF& widgetP
 }
 
 void SketchEditor::cycleProjectDirection() {
-  projectMode_ = (projectMode_ + 1) % 5;
+  projectMode_ = projectMode_ >= 4 ? 0 : projectMode_ + 1;
   static const char* names[] = {"along the sketch normal", "along X", "along Y", "along Z", "to the closest point"};
   emit message(tr("Project to Surface: %1 (Tab: next direction; Enter projects).").arg(tr(names[projectMode_])));
 }
@@ -790,6 +814,7 @@ bool SketchEditor::projectToSurfaceNow(bool closest) {
   std::optional<gp_Dir> dir;
   if (projectMode_ >= 1 && projectMode_ <= 3)
     dir = projectMode_ == 1 ? gp::DX() : projectMode_ == 2 ? gp::DY() : gp::DZ();
+  if (projectMode_ == 5) dir = projectEdgeDir_;
   const int n = sketch::projectToSurface(sk_, frame_, surfaceFaces_, ids, closest, dir ? &*dir : nullptr);
   picks_.clear();
   surfaceFaces_.Nullify();
