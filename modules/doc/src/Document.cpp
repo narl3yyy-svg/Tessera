@@ -18,6 +18,8 @@
 
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
+#include <BRepAdaptor_Curve.hxx>
+#include <TopoDS.hxx>
 #include "tsr/sketch/Sketch.h"
 #include "tsr/sketch/SketchGeometry.h"
 
@@ -1497,6 +1499,23 @@ gp_Ax1 Document::axisFrame(const std::string& spec) const {
   if (spec == "Y") return gp::OY();
   if (spec == "Z" || spec.empty()) return gp::OZ();
   if (const auto a = axis(spec)) return a->axis;
+  // A body edge: "edge:<body>|<edge reference>": a straight edge's line, or
+  // the axis of a round one.
+  if (spec.rfind("edge:", 0) == 0) {
+    const auto bar = spec.find('|');
+    const auto b = bar == std::string::npos ? std::nullopt : body(spec.substr(5, bar - 5));
+    if (!b) throw DocumentError("axis: the body of that edge no longer exists");
+    try {
+      const auto edges = kernel::resolveEdges(b->shape, spec.substr(bar + 1));
+      if (edges.empty()) throw DocumentError("axis: that edge no longer exists");
+      BRepAdaptor_Curve c(TopoDS::Edge(edges.front()));
+      if (c.GetType() == GeomAbs_Line) return gp_Ax1(c.Value(c.FirstParameter()), c.Line().Direction());
+      if (c.GetType() == GeomAbs_Circle) return c.Circle().Axis();
+      throw DocumentError("axis: pick a straight or round edge");
+    } catch (const kernel::KernelError& e) {
+      throw DocumentError(std::string("axis: ") + e.what());
+    }
+  }
   throw DocumentError("unknown axis '" + spec + "'");
 }
 

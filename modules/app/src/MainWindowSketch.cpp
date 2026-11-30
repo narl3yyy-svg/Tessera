@@ -590,6 +590,9 @@ void MainWindow::updateEdgePicking() {
   if (active_ && active_->hasEdgesInput()) types.push_back(TopAbs_EDGE);
   if (active_ && active_->hasFacesInput()) types.push_back(TopAbs_FACE);
   if (active_ && active_->hasVerticesInput()) types.push_back(TopAbs_VERTEX);
+  // An axis field takes a body edge too (its line, or a round edge's axis),
+  // while no faces or edges are being picked for something else.
+  if (active_ && active_->hasAxisInput() && types.empty() && !active_->picksBodies()) types.push_back(TopAbs_EDGE);
   if (active_ && active_->hasJointOriginInput()) types = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
   if (active_ && active_->commandId() == QLatin1String(doc::kCmdHole) &&
       active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face"))
@@ -604,6 +607,18 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
   if (!active_) return;
   if (std::find(bodiesBeforeCommand_.begin(), bodiesBeforeCommand_.end(), body.toStdString()) == bodiesBeforeCommand_.end()) {
     statusBar()->showMessage(tr("That is the preview of this command; pick a face or edge of an existing body."), 4000);
+    return;
+  }
+  if (edge.ShapeType() == TopAbs_EDGE && active_->hasAxisInput() && !active_->hasEdgesInput() &&
+      !active_->hasJointOriginInput()) {
+    // An axis field: the clicked edge's line (or a round edge's axis).
+    const TopoDS_Shape shape = originalShape(body);
+    try {
+      const std::string ref = kernel::completeEdgeReferences(shape, kernel::edgeReference(shape, toOriginal(body, edge)));
+      active_->pickAxis(QStringLiteral("edge:") + body + QLatin1Char('|') + QString::fromStdString(ref));
+    } catch (const std::exception& e) {
+      statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
+    }
     return;
   }
   if (active_->hasJointOriginInput()) {

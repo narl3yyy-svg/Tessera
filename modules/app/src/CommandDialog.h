@@ -53,6 +53,8 @@ public:
   bool hasFacesInput() const;
   bool hasVerticesInput() const;   // shown now (Move/Copy: Point to Point only)
   bool hasBodyInput() const { return bodyInput_ != nullptr; }
+  // A body (or several) is picked by clicking it, with its field shown now.
+  bool picksBodies() const;
   // Joint origins: the next empty one is filled by a click (then the last one is replaced).
   bool hasJointOriginInput() const { return !jointIds_.empty(); }
   void pickJointOrigin(const QString& spec);
