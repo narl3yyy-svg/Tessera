@@ -17,6 +17,7 @@
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
 #include <QGraphicsView>
+#include <QInputDialog>
 #include <QCloseEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -326,9 +327,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   QAction* dim = bar->addAction(tr("Dimension (D)"));
   QAction* angleTool = bar->addAction(tr("Angle"));
   angleTool->setToolTip(tr("Angle dimension: click the corner, a point on each arm, then where the arc goes."));
+  QAction* noteTool = bar->addAction(tr("Note"));
+  noteTool->setToolTip(tr("Click where a note goes, then type it."));
   QAction* det = bar->addAction(tr("Detail View"));
   det->setToolTip(tr("Click the middle of the detail on a view, then how far it reaches."));
-  for (QAction* a : {sel, dim, angleTool, det}) {
+  for (QAction* a : {sel, dim, angleTool, noteTool, det}) {
     a->setCheckable(true);
     tools->addAction(a);
   }
@@ -338,6 +341,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   connect(dim, &QAction::triggered, this, [this] { setTool(Tool::Dimension); });
   connect(det, &QAction::triggered, this, [this] { setTool(Tool::Detail); });
   connect(angleTool, &QAction::triggered, this, [this] { setTool(Tool::Angle); });
+  connect(noteTool, &QAction::triggered, this, [this] { setTool(Tool::Note); });
   bar->addAction(tr("Remove Detail"), this, [this] {
     detail_.reset();
     std::erase_if(userDims_, [](const UserDim& d) { return d.view == QLatin1String("detail"); });
@@ -422,6 +426,7 @@ void DrawingWindow::setTool(Tool t) {
   view_->setDragMode(t == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
   view_->viewport()->setCursor(t == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
   hint_->setText(t == Tool::Select ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
+                 : t == Tool::Note ? tr("Note: click where it goes on the sheet, then type the text.")
                  : t == Tool::Angle
                      ? tr("Angle: click the corner, then a point on each arm (ends, corners), then where the arc goes.")
                  : t == Tool::Detail
@@ -456,6 +461,11 @@ bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge,
       return true;
     }
   return false;
+}
+
+void DrawingWindow::addNote(QPointF at, const QString& text) {
+  notes_.push_back({at, text});
+  rebuild();
 }
 
 int DrawingWindow::hatchCount() const {
@@ -506,6 +516,10 @@ QString DrawingWindow::state() const {
                             {QStringLiteral("angle"), d.angle},
                             {QStringLiteral("c"), QJsonArray{d.c.x(), d.c.y()}}});
   o[QStringLiteral("dimensions")] = dims;
+  QJsonArray notes;
+  for (const auto& n : notes_)
+    notes.append(QJsonObject{{QStringLiteral("at"), QJsonArray{n.at.x(), n.at.y()}}, {QStringLiteral("text"), n.text}});
+  o[QStringLiteral("notes")] = notes;
   return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
@@ -552,6 +566,11 @@ void DrawingWindow::restore(const QString& json) {
     u.angle = d[QLatin1String("angle")].toBool();
     u.c = pt(d[QLatin1String("c")]);
     userDims_.push_back(u);
+  }
+  notes_.clear();
+  for (const auto& v : o[QLatin1String("notes")].toArray()) {
+    const QJsonObject n = v.toObject();
+    notes_.push_back({pt(n[QLatin1String("at")]), n[QLatin1String("text")].toString()});
   }
   quiet.clear();
   projections_.erase(QStringLiteral("section"));
@@ -930,6 +949,11 @@ void DrawingWindow::rebuild() {
         addLinear(v, local(d.a), local(d.b), local(d.at), d.aligned);
       }
     }
+  // Notes, on the sheet itself (left-aligned at their point).
+  for (const auto& n : notes_) {
+    auto* t = text(nullptr, scene_, n.text, n.at, 3.5, 0, "TEXT");
+    t->setPos(t->pos() + QPointF(t->boundingRect().width() * t->scale() / 2, 0));
+  }
 }
 
 void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, bool aligned) {
@@ -1125,6 +1149,12 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
     }
     if (m->button() != Qt::LeftButton) return false;
     const QPointF sp = view_->mapToScene(m->position().toPoint());
+    if (tool_ == Tool::Note) {
+      bool ok = false;
+      const QString t = QInputDialog::getText(this, tr("Note"), tr("Text:"), QLineEdit::Normal, QString(), &ok);
+      if (ok && !t.trimmed().isEmpty()) addNote(sp, t.trimmed());
+      return true;
+    }
     if (tool_ == Tool::Detail) {
       if (detailCentre_) {
         const auto [vi, c] = *detailCentre_;

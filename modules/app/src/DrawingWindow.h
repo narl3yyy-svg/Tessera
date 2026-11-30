@@ -57,6 +57,8 @@ public:
   // put back (the views are made again from the bodies).
   QString state() const;
   void restore(const QString& json);
+  // A note: text on the sheet at `at` (sheet mm), kept with the drawing.
+  void addNote(QPointF at, const QString& text);
   // Hatch lines drawn in the section view.
   int hatchCount() const;
   // Centre marks drawn (one per whole circle seen square on).
@@ -71,7 +73,7 @@ protected:
   void keyPressEvent(QKeyEvent* e) override;
 
 private:
-  enum class Tool { Select, Dimension, Detail, Angle };
+  enum class Tool { Select, Dimension, Detail, Angle, Note };
   struct ViewInfo {
     QString key;                 // "front", "top", "right", "iso"
     QGraphicsItemGroup* group = nullptr;
@@ -148,6 +150,11 @@ private:
   std::vector<std::pair<int, QPointF>> picks_;   // dimension tool: (view, group point)
   std::optional<std::pair<int, int>> pendingCircle_;   // (view, circle) waiting to be placed
   std::vector<UserDim> userDims_;
+  struct Note {
+    QPointF at;   // sheet mm
+    QString text;
+  };
+  std::vector<Note> notes_;
   bool panning_ = false;
   QPointF panFrom_;
 };

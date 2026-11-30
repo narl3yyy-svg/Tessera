@@ -1054,6 +1054,7 @@ int main(int argc, char** argv) {
       const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30)) &&
                          d->addAngleDimension(QStringLiteral("front"), QPointF(0, 0), QPointF(10, 0), QPointF(0, -10),
                                               QPointF(7, -7));
+      d->addNote(QPointF(30, 250), QStringLiteral("BREAK ALL SHARP EDGES"));
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
       const bool png = d->grab().save(prefix + QStringLiteral(".png"));
