@@ -71,6 +71,9 @@ public:
   int hatchCount() const;
   // Centre marks drawn (one per whole circle seen square on).
   int centreMarkCount() const;
+  // Symbols drawn from notes "surface:<value>" and "weld:<size>[|<tail>]".
+  int finishSymbolCount() const { return finishSymbols_; }
+  int weldSymbolCount() const { return weldSymbols_; }
   // Sheets: each has its own size, views, dimensions and notes. A new sheet
   // starts with the current one's settings and title block, no dimensions.
   int sheetCount() const { return static_cast<int>(sheets_.size()); }
@@ -163,6 +166,7 @@ private:
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   int partRows_ = 0;
+  int finishSymbols_ = 0, weldSymbols_ = 0;
   void drawPartsList();
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;

@@ -1015,6 +1015,7 @@ void DrawingWindow::rebuild() {
   // Dimensions placed by hand are kept in model terms and put back.
   scene_->clear();
   views_.clear();
+  finishSymbols_ = weldSymbols_ = 0;
   const QSizeF s = sheetSize();
 
   // Which views where: a 2 x 2 grid, third or first angle, and a third
@@ -1198,6 +1199,60 @@ void DrawingWindow::rebuild() {
       pathItem(nullptr, scene_, box, pen(0.35), "TEXT");
       pathItem(nullptr, scene_, tri, pen(0.1), "TEXT", true);
       text(nullptr, scene_, letter, n.at, 3.5, 0, "TEXT");
+      continue;
+    }
+    // "surface:Ra 1.6": a surface finish symbol (material removal required),
+    // its tip at the point, the value over its long leg.
+    if (n.text.startsWith(QLatin1String("surface:"), Qt::CaseInsensitive)) {
+      const QPointF p = n.at;
+      const double c60 = 0.5, s60 = std::sqrt(3.0) / 2;
+      const QPointF shortEnd = p + QPointF(-c60 * 5, -s60 * 5), longEnd = p + QPointF(c60 * 10, -s60 * 10);
+      QPainterPath sym;
+      sym.moveTo(shortEnd);
+      sym.lineTo(p);
+      sym.lineTo(longEnd);
+      sym.lineTo(longEnd + QPointF(14, 0));
+      sym.moveTo(shortEnd);
+      sym.lineTo(p + QPointF(c60 * 5, -s60 * 5));   // the bar: material removed
+      pathItem(nullptr, scene_, sym, pen(0.35), "TEXT");
+      text(nullptr, scene_, n.text.mid(8).trimmed(), longEnd + QPointF(7, -2.2), 3.0, 0, "TEXT");
+      ++finishSymbols_;
+      continue;
+    }
+    // "weld:5" (or "weld:5|TIG"): a fillet weld symbol, arrow side - the arrow
+    // to the joint at the point, the reference line, the triangle under it
+    // with the size, and the tail with its note.
+    if (n.text.startsWith(QLatin1String("weld:"), Qt::CaseInsensitive)) {
+      const QStringList parts = n.text.mid(5).split(QLatin1Char('|'));
+      const QPointF tip = n.at, r = tip + QPointF(8, -8);
+      QPainterPath lines, head, tri;
+      lines.moveTo(tip);
+      lines.lineTo(r);
+      lines.lineTo(r + QPointF(22, 0));
+      // Arrowhead along the leader, at the joint.
+      const QPointF u = QPointF(r - tip) / std::hypot(8.0, 8.0), nrm(-u.y(), u.x());
+      head.moveTo(tip);
+      head.lineTo(tip + u * 3 + nrm * 0.9);
+      head.lineTo(tip + u * 3 - nrm * 0.9);
+      head.closeSubpath();
+      tri.moveTo(r + QPointF(9, 0));
+      tri.lineTo(r + QPointF(9, 4));
+      tri.lineTo(r + QPointF(13, 0));
+      if (parts.size() > 1) {   // the tail
+        lines.moveTo(r + QPointF(22, 0));
+        lines.lineTo(r + QPointF(25, -3));
+        lines.moveTo(r + QPointF(22, 0));
+        lines.lineTo(r + QPointF(25, 3));
+      }
+      pathItem(nullptr, scene_, lines, pen(0.35), "TEXT");
+      pathItem(nullptr, scene_, head, pen(0.1), "TEXT", true);
+      pathItem(nullptr, scene_, tri, pen(0.35), "TEXT");
+      text(nullptr, scene_, parts.value(0).trimmed(), r + QPointF(5, 2.2), 3.0, 0, "TEXT");
+      if (parts.size() > 1) {
+        auto* t = text(nullptr, scene_, parts.mid(1).join(QLatin1Char(' ')).trimmed(), r + QPointF(26, 0), 3.0, 0, "TEXT");
+        t->setPos(t->pos() + QPointF(t->boundingRect().width() * t->scale() / 2, 0));
+      }
+      ++weldSymbols_;
       continue;
     }
     if (!n.text.contains(QLatin1Char('|'))) {

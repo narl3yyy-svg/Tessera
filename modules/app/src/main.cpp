@@ -1248,6 +1248,9 @@ int main(int argc, char** argv) {
       d->addNote(QPointF(30, 250), QStringLiteral("BREAK ALL SHARP EDGES"));
       d->addNote(QPointF(30, 240), QStringLiteral("⌖|⌀0.1|A|B"));   // a feature control frame
       d->addNote(QPointF(80, 240), QStringLiteral("datum:A"));
+      d->addNote(QPointF(110, 245), QStringLiteral("surface:Ra 1.6"));
+      d->addNote(QPointF(140, 245), QStringLiteral("weld:5|TIG"));
+      const bool symbols = d->finishSymbolCount() == 1 && d->weldSymbolCount() == 1;
       d->setDimensionSuffix(0, QStringLiteral("±0.1"));   // the hand-placed linear dimension
       // A second one, vertical, with a stacked limit tolerance.
       d->addDimension(QStringLiteral("right"), QPointF(0, -10), QPointF(0, 10), QPointF(-25, 0));
@@ -1272,12 +1275,12 @@ int main(int argc, char** argv) {
       const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches &&
                         again->sheetCount() == 2 && again->currentSheet() == 0;
       again->close();
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d\n",
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d\n",
                   views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
-                  detail, centres, kept, parts, sheets);
+                  detail, centres, kept, parts, sheets, symbols);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {
