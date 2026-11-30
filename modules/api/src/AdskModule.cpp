@@ -12,7 +12,12 @@
 #include "tsr/kernel/Kernel.h"
 
 #include <pybind11/stl.h>
+#include <nlohmann/json.hpp>
 
+#include "tsr/sketch/Sketch.h"
+#include "tsr/sketch/SketchGeometry.h"
+
+#include <cmath>
 #include <stdexcept>
 
 namespace py = pybind11;
@@ -59,6 +64,78 @@ struct BRepBody {
 
 struct BRepBodies {};
 struct Component {};
+
+// ---- sketches and extrudes (the common script path) ----
+struct Point3D {
+  double x = 0, y = 0, z = 0;
+};
+struct ConstructionPlane {
+  std::string spec;   // "XY", "XZ", "YZ"
+};
+struct Sketches {};
+struct Sketch {
+  std::string name;
+};
+struct SketchCurves {
+  std::string sketch;
+};
+struct SketchLines {
+  std::string sketch;
+};
+struct SketchCircles {
+  std::string sketch;
+};
+struct SketchLine {
+  std::string sketch;
+  int index;
+};
+struct SketchCircle {
+  std::string sketch;
+  int index;
+};
+struct Profiles {
+  std::string sketch;
+};
+struct Profile {
+  std::string sketch;
+  int index;
+};
+struct Features {};
+struct ExtrudeFeatures {};
+struct ExtrudeFeature {
+  std::string name;
+};
+enum class FeatureOperations { Join = 0, Cut = 1, Intersect = 2, NewBody = 3, NewComponent = 4 };
+
+// The sketch feature's data changed through `edit`, as one step.
+int sketchFeatureId(const std::string& name) {
+  for (const auto& f : activeSession().document().features())
+    if (f.commandId == doc::kCmdSketch && f.name == name) return f.id;
+  throw std::runtime_error("sketch '" + name + "' no longer exists");
+}
+template <class F>
+auto editSketch(const std::string& name, F&& edit) {
+  const auto rec = activeSession().document().sketch(name);
+  if (!rec) throw std::runtime_error("sketch '" + name + "' no longer exists");
+  nlohmann::json data = nlohmann::json::parse(rec->data.empty() ? std::string("{}") : rec->data);
+  if (!data.contains("points")) data["points"] = nlohmann::json::array();
+  if (!data.contains("entities")) data["entities"] = nlohmann::json::array();
+  if (!data.contains("constraints")) data["constraints"] = nlohmann::json::array();
+  // A point at those coordinates (shared, so lines drawn end to end join).
+  auto point = [&](double x, double y) {
+    auto& pts = data["points"];
+    for (size_t i = 0; i < pts.size(); ++i)
+      if (std::abs(pts[i][0].get<double>() - x) < 1e-9 && std::abs(pts[i][1].get<double>() - y) < 1e-9)
+        return static_cast<int>(i);
+    pts.push_back({x, y});
+    return static_cast<int>(pts.size() - 1);
+  };
+  auto result = edit(data, point);
+  tsr::Inputs in;
+  in["data"] = data.dump();
+  if (auto err = activeSession().editFeature(sketchFeatureId(name), in); !err.empty()) throw std::runtime_error(err);
+  return result;
+}
 
 void raiseIfError(const std::string& err) {
   if (!err.empty()) throw std::runtime_error(err);
@@ -159,8 +236,155 @@ void bindAdsk(py::module_& adsk) {
            py::arg("index"))
       .def("__len__", [](const BRepBodies&) { return activeSession().document().bodies().size(); });
 
+  // ---- sketches and extrudes ----
+  py::class_<Point3D>(core, "Point3D")
+      .def_static("create", [](double x, double y, double z) { return Point3D{x, y, z}; }, py::arg("x") = 0.0,
+                  py::arg("y") = 0.0, py::arg("z") = 0.0)
+      .def_readwrite("x", &Point3D::x)
+      .def_readwrite("y", &Point3D::y)
+      .def_readwrite("z", &Point3D::z);
+
+  py::class_<ConstructionPlane>(fusion, "ConstructionPlane")
+      .def_property_readonly("name", [](const ConstructionPlane& p) { return p.spec; });
+
+  py::class_<SketchLine>(fusion, "SketchLine");
+  py::class_<SketchCircle>(fusion, "SketchCircle");
+
+  py::class_<SketchLines>(fusion, "SketchLines")
+      .def("addByTwoPoints",
+           [](const SketchLines& l, const Point3D& a, const Point3D& b) {
+             return editSketch(l.sketch, [&](nlohmann::json& d, auto& point) {
+               const int pa = point(a.x, a.y), pb = point(b.x, b.y);
+               d["entities"].push_back({{"type", "line"}, {"p", {pa, pb}}});
+               return SketchLine{l.sketch, static_cast<int>(d["entities"].size() - 1)};
+             });
+           },
+           py::arg("startPoint"), py::arg("endPoint"))
+      .def("addTwoPointRectangle",
+           [](const SketchLines& l, const Point3D& a, const Point3D& b) {
+             return editSketch(l.sketch, [&](nlohmann::json& d, auto& point) {
+               const int p[4] = {point(a.x, a.y), point(b.x, a.y), point(b.x, b.y), point(a.x, b.y)};
+               std::vector<SketchLine> out;
+               for (int i = 0; i < 4; ++i) {
+                 d["entities"].push_back({{"type", "line"}, {"p", {p[i], p[(i + 1) % 4]}}});
+                 out.push_back(SketchLine{l.sketch, static_cast<int>(d["entities"].size() - 1)});
+               }
+               return out;
+             });
+           },
+           py::arg("pointOne"), py::arg("pointTwo"))
+      .def("addCenterPointRectangle",
+           [](const SketchLines& l, const Point3D& c, const Point3D& corner) {
+             return editSketch(l.sketch, [&](nlohmann::json& d, auto& point) {
+               const double dx = corner.x - c.x, dy = corner.y - c.y;
+               const int p[4] = {point(c.x - dx, c.y - dy), point(c.x + dx, c.y - dy), point(c.x + dx, c.y + dy),
+                                 point(c.x - dx, c.y + dy)};
+               std::vector<SketchLine> out;
+               for (int i = 0; i < 4; ++i) {
+                 d["entities"].push_back({{"type", "line"}, {"p", {p[i], p[(i + 1) % 4]}}});
+                 out.push_back(SketchLine{l.sketch, static_cast<int>(d["entities"].size() - 1)});
+               }
+               return out;
+             });
+           },
+           py::arg("centerPoint"), py::arg("cornerPoint"));
+
+  py::class_<SketchCircles>(fusion, "SketchCircles")
+      .def("addByCenterRadius",
+           [](const SketchCircles& c, const Point3D& centre, double radius) {
+             if (!(radius > 0)) throw std::runtime_error("the radius must be more than zero");
+             return editSketch(c.sketch, [&](nlohmann::json& d, auto& point) {
+               const int pc = point(centre.x, centre.y);
+               d["entities"].push_back({{"type", "circle"}, {"c", pc}, {"r", radius}});
+               return SketchCircle{c.sketch, static_cast<int>(d["entities"].size() - 1)};
+             });
+           },
+           py::arg("centerPoint"), py::arg("radius"));
+
+  py::class_<SketchCurves>(fusion, "SketchCurves")
+      .def_property_readonly("sketchLines", [](const SketchCurves& c) { return SketchLines{c.sketch}; })
+      .def_property_readonly("sketchCircles", [](const SketchCurves& c) { return SketchCircles{c.sketch}; });
+
+  auto profilesOf = [](const std::string& name) {
+    const auto rec = activeSession().document().sketch(name);
+    if (!rec) throw std::runtime_error("sketch '" + name + "' no longer exists");
+    const auto frame = activeSession().document().planeFrame(rec->plane, rec->offset);
+    return sketch::profiles(sketch::Sketch::fromJson(rec->data), frame);
+  };
+  py::class_<Profile>(fusion, "Profile");
+  py::class_<Profiles>(fusion, "Profiles")
+      .def_property_readonly("count", [profilesOf](const Profiles& p) { return profilesOf(p.sketch).size(); })
+      .def("item",
+           [profilesOf](const Profiles& p, std::size_t i) -> py::object {
+             return i < profilesOf(p.sketch).size() ? py::cast(Profile{p.sketch, static_cast<int>(i)}) : py::none();
+           },
+           py::arg("index"))
+      .def("__len__", [profilesOf](const Profiles& p) { return profilesOf(p.sketch).size(); });
+
+  py::class_<Sketch>(fusion, "Sketch")
+      .def_property_readonly("name", [](const Sketch& s) { return s.name; })
+      .def_property_readonly("sketchCurves", [](const Sketch& s) { return SketchCurves{s.name}; })
+      .def_property_readonly("profiles", [](const Sketch& s) { return Profiles{s.name}; });
+
+  py::class_<Sketches>(fusion, "Sketches")
+      .def("add",
+           [](const Sketches&, const ConstructionPlane& plane) {
+             const std::string data = R"({"points":[],"entities":[],"constraints":[]})";
+             raiseIfError(activeSession().run(doc::kCmdSketch, {{"plane", plane.spec}, {"data", data}}));
+             return Sketch{activeSession().document().sketches().back().name};
+           },
+           py::arg("planarEntity"))
+      .def_property_readonly("count", [](const Sketches&) { return activeSession().document().sketches().size(); })
+      .def("item",
+           [](const Sketches&, std::size_t i) -> py::object {
+             const auto all = activeSession().document().sketches();
+             return i < all.size() ? py::cast(Sketch{all[i].name}) : py::none();
+           },
+           py::arg("index"));
+
+  py::enum_<FeatureOperations>(fusion, "FeatureOperations")
+      .value("JoinFeatureOperation", FeatureOperations::Join)
+      .value("CutFeatureOperation", FeatureOperations::Cut)
+      .value("IntersectFeatureOperation", FeatureOperations::Intersect)
+      .value("NewBodyFeatureOperation", FeatureOperations::NewBody)
+      .value("NewComponentFeatureOperation", FeatureOperations::NewComponent);
+
+  py::class_<ExtrudeFeature>(fusion, "ExtrudeFeature")
+      .def_property_readonly("name", [](const ExtrudeFeature& f) { return f.name; });
+
+  py::class_<ExtrudeFeatures>(fusion, "ExtrudeFeatures")
+      .def("addSimple",
+           [profilesOf](const ExtrudeFeatures&, const Profile& profile, const ValueInput& distance, FeatureOperations op) {
+             const auto all = profilesOf(profile.sketch);
+             if (profile.index < 0 || profile.index >= static_cast<int>(all.size()))
+               throw std::runtime_error("that profile no longer exists");
+             const auto& p = all[static_cast<size_t>(profile.index)];
+             char pick[64];
+             std::snprintf(pick, sizeof pick, "%.12g,%.12g", p.x, p.y);
+             tsr::Inputs in;
+             in["sketch"] = profile.sketch;
+             in["profiles"] = std::string(pick);
+             if (distance.isReal) in["distance"] = distance.real;
+             else in["distance"] = distance.text;
+             in["operation"] = std::string(op == FeatureOperations::Join        ? "Join"
+                                           : op == FeatureOperations::Cut       ? "Cut"
+                                           : op == FeatureOperations::Intersect ? "Intersect"
+                                                                                : "New Body");
+             raiseIfError(activeSession().run(doc::kCmdExtrude, in));
+             return ExtrudeFeature{activeSession().document().features().back().name};
+           },
+           py::arg("profile"), py::arg("distance"), py::arg("operation"));
+
+  py::class_<Features>(fusion, "Features")
+      .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; });
+
   py::class_<Component>(fusion, "Component")
-      .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; });
+      .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; })
+      .def_property_readonly("sketches", [](const Component&) { return Sketches{}; })
+      .def_property_readonly("features", [](const Component&) { return Features{}; })
+      .def_property_readonly("xYConstructionPlane", [](const Component&) { return ConstructionPlane{"XY"}; })
+      .def_property_readonly("xZConstructionPlane", [](const Component&) { return ConstructionPlane{"XZ"}; })
+      .def_property_readonly("yZConstructionPlane", [](const Component&) { return ConstructionPlane{"YZ"}; });
 
   py::class_<Design, Product>(fusion, "Design")
       .def_static("cast", [](py::object o) -> py::object {
