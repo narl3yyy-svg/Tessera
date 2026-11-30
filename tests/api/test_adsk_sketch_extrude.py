@@ -168,4 +168,25 @@ assert abs(b1.x - a1.x) < 1e-6, (b1.x, a1.x)                       # upright now
 pt = s10.sketchPoints.add(adsk.core.Point3D.create(22, 0.5, 0))
 gc.addCoincident(pt, l1)
 assert abs(pt.geometry.y - l1.startSketchPoint.geometry.y) < 1e-6, (pt.geometry.y, l1.startSketchPoint.geometry.y)
+# Patterns of a body: four pegs round Z, then three blocks along X.
+tsr.new_document()
+root = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).rootComponent
+sp = root.sketches.add(root.xYConstructionPlane)
+sp.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(3, 0, 0), 0.25)
+peg = root.features.extrudeFeatures.addSimple(sp.profiles.item(0), adsk.core.ValueInput.createByReal(1.0),
+                                              adsk.fusion.FeatureOperations.NewBodyFeatureOperation).bodies.item(0)
+cp = root.features.circularPatternFeatures
+ci = cp.createInput(peg, root.zConstructionAxis)
+ci.quantity = adsk.core.ValueInput.createByReal(4)
+cp.add(ci)
+assert root.bRepBodies.count == 4, root.bRepBodies.count
+sb = root.sketches.add(root.xYConstructionPlane)
+sb.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(10, 0, 0), adsk.core.Point3D.create(11, 1, 0))
+blk = root.features.extrudeFeatures.addSimple(sb.profiles.item(0), adsk.core.ValueInput.createByReal(1.0),
+                                              adsk.fusion.FeatureOperations.NewBodyFeatureOperation).bodies.item(0)
+rp = root.features.rectangularPatternFeatures
+ri = rp.createInput(blk, root.xConstructionAxis, adsk.core.ValueInput.createByReal(3), adsk.core.ValueInput.createByReal(2.0),
+                    adsk.fusion.PatternDistanceType.SpacingPatternDistanceType)
+rp.add(ri)
+assert root.bRepBodies.count == 4 + 3, root.bRepBodies.count
 print("adsk sketch and extrude: OK")

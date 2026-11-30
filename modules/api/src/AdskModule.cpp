@@ -202,6 +202,38 @@ std::vector<BRepEdge> edgesOf(const py::object& o) {
 }
 
 struct ConstructionPlanes {};
+enum class PatternDistanceType { Extent = 0, Spacing = 1 };
+struct RectangularPatternFeatures {};
+struct CircularPatternFeatures {};
+struct PatternFeature {
+  std::string name;
+};
+struct RectangularPatternFeatureInput {
+  std::size_t body = 0;
+  std::string direction;
+  ValueInput quantity, distance;
+  PatternDistanceType type = PatternDistanceType::Extent;
+};
+struct CircularPatternFeatureInput {
+  std::size_t body = 0;
+  std::string axis;
+  ValueInput quantity{true, 6, {}}, totalAngle{true, 2 * 3.14159265358979323846, {}};
+};
+std::size_t onlyBody(const py::object& entities) {
+  std::vector<std::size_t> bodies;
+  auto take = [&](const py::handle& h) {
+    if (!py::isinstance<BRepBody>(h)) throw std::runtime_error("patterns of bodies only (BRepBody)");
+    bodies.push_back(h.cast<BRepBody>().index);
+  };
+  if (py::isinstance<ObjectCollection>(entities))
+    for (const auto& h : entities.cast<const ObjectCollection&>().items) take(h);
+  else if (py::isinstance<BRepBody>(entities))
+    take(entities);
+  else
+    for (const auto& h : entities) take(h);
+  if (bodies.size() != 1) throw std::runtime_error("pattern one body at a time");
+  return bodies.front();
+}
 struct ConstructionPlaneInput {
   std::string base;
   ValueInput offset;
@@ -1078,12 +1110,76 @@ void bindAdsk(py::module_& adsk) {
            },
            py::arg("profile"), py::arg("distance"), py::arg("operation"));
 
+  py::enum_<PatternDistanceType>(fusion, "PatternDistanceType")
+      .value("ExtentPatternDistanceType", PatternDistanceType::Extent)
+      .value("SpacingPatternDistanceType", PatternDistanceType::Spacing);
+  py::class_<PatternFeature>(fusion, "PatternFeature")
+      .def_property_readonly("name", [](const PatternFeature& f) { return f.name; });
+  auto quantityOf = [](const ValueInput& v) -> Value {
+    return v.isReal ? Value(static_cast<std::int64_t>(std::llround(v.real))) : Value(v.text);
+  };
+  auto bodyName = [](std::size_t i) {
+    const auto bodies = activeSession().document().bodies();
+    if (i >= bodies.size()) throw std::runtime_error("the body no longer exists");
+    return bodies[i].name;
+  };
+  py::class_<RectangularPatternFeatureInput>(fusion, "RectangularPatternFeatureInput");
+  py::class_<RectangularPatternFeatures>(fusion, "RectangularPatternFeatures")
+      .def("createInput",
+           [](const RectangularPatternFeatures&, py::object entities, const ConstructionAxis& direction,
+              const ValueInput& quantity, const ValueInput& distance, PatternDistanceType type) {
+             return RectangularPatternFeatureInput{onlyBody(entities), direction.spec, quantity, distance, type};
+           },
+           py::arg("inputEntities"), py::arg("directionOneEntity"), py::arg("quantityOne"), py::arg("distanceOne"),
+           py::arg("patternDistanceType"))
+      .def("add",
+           [quantityOf, bodyName](const RectangularPatternFeatures&, const RectangularPatternFeatureInput& in) {
+             tsr::Inputs cmd;
+             cmd["patternType"] = std::string("Bodies");
+             cmd["body"] = bodyName(in.body);
+             cmd["direction1"] = in.direction;
+             cmd["quantity1"] = quantityOf(in.quantity);
+             cmd["distance1"] = in.distance.isReal ? Value(in.distance.real) : Value(in.distance.text);
+             cmd["distanceType"] = std::string(in.type == PatternDistanceType::Spacing ? "Spacing" : "Extent");
+             cmd["result"] = std::string("New Bodies");
+             raiseIfError(activeSession().run(doc::kCmdRectPattern, cmd));
+             return PatternFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
+  py::class_<CircularPatternFeatureInput>(fusion, "CircularPatternFeatureInput")
+      .def_readwrite("quantity", &CircularPatternFeatureInput::quantity)
+      .def_readwrite("totalAngle", &CircularPatternFeatureInput::totalAngle);
+  py::class_<CircularPatternFeatures>(fusion, "CircularPatternFeatures")
+      .def("createInput",
+           [](const CircularPatternFeatures&, py::object entities, const ConstructionAxis& axis) {
+             CircularPatternFeatureInput in;
+             in.body = onlyBody(entities);
+             in.axis = axis.spec;
+             return in;
+           },
+           py::arg("inputEntities"), py::arg("axis"))
+      .def("add",
+           [quantityOf, bodyName](const CircularPatternFeatures&, const CircularPatternFeatureInput& in) {
+             tsr::Inputs cmd;
+             cmd["patternType"] = std::string("Bodies");
+             cmd["body"] = bodyName(in.body);
+             cmd["axis"] = in.axis;
+             cmd["quantity"] = quantityOf(in.quantity);
+             cmd["angle"] = in.totalAngle.isReal ? Value(in.totalAngle.real) : Value(in.totalAngle.text);
+             cmd["result"] = std::string("New Bodies");
+             raiseIfError(activeSession().run(doc::kCmdCircPattern, cmd));
+             return PatternFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
+
   py::class_<Features>(fusion, "Features")
       .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; })
       .def_property_readonly("revolveFeatures", [](const Features&) { return RevolveFeatures{}; })
       .def_property_readonly("filletFeatures", [](const Features&) { return FilletFeatures{}; })
       .def_property_readonly("chamferFeatures", [](const Features&) { return ChamferFeatures{}; })
-      .def_property_readonly("combineFeatures", [](const Features&) { return CombineFeatures{}; });
+      .def_property_readonly("combineFeatures", [](const Features&) { return CombineFeatures{}; })
+      .def_property_readonly("rectangularPatternFeatures", [](const Features&) { return RectangularPatternFeatures{}; })
+      .def_property_readonly("circularPatternFeatures", [](const Features&) { return CircularPatternFeatures{}; });
 
   py::class_<Component>(fusion, "Component")
       .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; })
