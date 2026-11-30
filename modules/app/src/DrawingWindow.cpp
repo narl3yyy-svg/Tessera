@@ -233,6 +233,7 @@ std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loo
 DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, const QString& unit, QWidget* parent)
     : QMainWindow(parent), bodies_(std::move(bodies)), unit_(unit) {
   setObjectName(QStringLiteral("drawingWindow"));
+  designTitle_ = title;
   setWindowTitle(tr("%1 — Drawing — Tessera").arg(title));
   setAttribute(Qt::WA_DeleteOnClose);
   resize(1400, 900);
@@ -423,6 +424,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   rebuild();
   refreshTabs();
   view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio);
+}
+
+void DrawingWindow::setDrawingName(const QString& name) {
+  name_ = name;
+  setWindowTitle(tr("%1 — %2 — Tessera").arg(designTitle_, name));
 }
 
 void DrawingWindow::setBaseView(int index) { base_->setCurrentIndex(std::clamp(index, 0, base_->count() - 1)); }

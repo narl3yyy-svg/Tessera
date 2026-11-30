@@ -91,6 +91,7 @@ constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
 constexpr int kSelectionSetRole = Qt::UserRole + 17;  // a selection set in the Browser: its name
+constexpr int kDrawingRole = Qt::UserRole + 18;       // a drawing in the Browser: its name
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -199,6 +200,19 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     if (item->data(0, kParametersRole).toBool()) {
       QTimer::singleShot(0, this, [this] { showParameters(); });
+      return;
+    }
+    if (const QString drawing = item->data(0, kDrawingRole).toString(); !drawing.isEmpty()) {
+      QTimer::singleShot(0, this, [this, drawing] {
+        // Already open: brought to the front.
+        for (auto* w : findChildren<DrawingWindow*>())
+          if (w->drawingName() == drawing) {
+            w->raise();
+            w->activateWindow();
+            return;
+          }
+        openDrawing(drawing);
+      });
       return;
     }
     if (const QString view = item->data(0, kViewRole).toString(); !view.isEmpty()) {
@@ -1719,6 +1733,20 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       if (startSketch(planeSpec)) statusBar()->showMessage(tr("Sketching on %1.").arg(planeSpec), 3000);
     });
   }
+  if (const QString drawing = it->data(0, kDrawingRole).toString(); !drawing.isEmpty()) {
+    m.addAction(icon(QStringLiteral("drawing")), tr("Open Drawing"), this, [this, drawing] { openDrawing(drawing); });
+    QAction* del = m.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete Drawing"), this, [this, drawing] {
+      for (auto* w : findChildren<DrawingWindow*>())
+        if (w->drawingName() == drawing) {
+          w->disconnect(this);   // closing it must not keep it again
+          w->close();
+        }
+      auto all = drawings();
+      std::erase_if(all, [&](const auto& d) { return d.first == drawing; });
+      if (auto err = setDrawings(all); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+    });
+    del->setObjectName(QStringLiteral("browserDeleteDrawing"));
+  }
   if (const QString canvas = it->data(0, kCanvasRole).toString(); !canvas.isEmpty()) {
     QAction* edit = m.addAction(icon(QStringLiteral("image")), tr("Edit Canvas"), this, [this, canvas] { editCanvas(canvas); });
     edit->setObjectName(QStringLiteral("browserEditCanvas"));
@@ -2095,6 +2123,17 @@ void MainWindow::refreshBrowser(const QString& docName) {
     }
   }
 
+  if (const auto drawn = drawings(); !drawn.empty()) {
+    auto* folder = new QTreeWidgetItem(root, {tr("Drawings (%1)").arg(drawn.size())});
+    folder->setIcon(0, icon(QStringLiteral("drawing")));
+    for (const auto& [name, state] : drawn) {
+      auto* it = new QTreeWidgetItem(folder, {name});
+      it->setIcon(0, icon(QStringLiteral("drawing")));
+      it->setData(0, kDrawingRole, name);
+      it->setToolTip(0, tr("Double-click to open; right-click to delete"));
+    }
+    folder->setExpanded(true);
+  }
   if (const auto canvases = d.canvases(); !canvases.empty()) {
     auto* folder = new QTreeWidgetItem(root, {tr("Canvases (%1)").arg(canvases.size())});
     folder->setIcon(0, icon(QStringLiteral("image")));
@@ -2462,7 +2501,7 @@ bool MainWindow::saveAs() {
 
 bool MainWindow::saveTo(const QString& path) {
   // An open drawing is kept with the design as it stands.
-  for (auto* d : findChildren<DrawingWindow*>()) (void)session_.setDrawing(d->state().toStdString());
+  for (auto* d : findChildren<DrawingWindow*>()) keepDrawing(d->drawingName(), d->state());
   try {
     session_.save(path.toStdString());
     removeRecovery();   // saved: the autosaved copy is not needed
@@ -2621,7 +2660,37 @@ void MainWindow::offerRecovery() {
 namespace tsr::app {
 
 // File > New Drawing from Design: the visible bodies on a sheet.
-DrawingWindow* MainWindow::openDrawing() {
+std::vector<std::pair<QString, QString>> MainWindow::drawings() const {
+  std::vector<std::pair<QString, QString>> out;
+  const std::string kept = session_.document().drawing();
+  if (kept.empty()) return out;
+  try {
+    const auto j = nlohmann::json::parse(kept);
+    if (j.is_object() && j.contains("drawings")) {
+      for (const auto& d : j["drawings"]) out.emplace_back(qs(d.value("name", std::string())), qs(d.value("state", std::string())));
+      return out;
+    }
+  } catch (const std::exception&) {
+  }
+  out.emplace_back(QStringLiteral("Drawing1"), qs(kept));   // a design from before: its one drawing
+  return out;
+}
+
+QString MainWindow::setDrawings(const std::vector<std::pair<QString, QString>>& all) {
+  nlohmann::json list = nlohmann::json::array();
+  for (const auto& [n, st] : all) list.push_back({{"name", n.toStdString()}, {"state", st.toStdString()}});
+  return qs(session_.setDrawing(all.empty() ? std::string() : nlohmann::json{{"drawings", list}}.dump()));
+}
+
+void MainWindow::keepDrawing(const QString& name, const QString& state) {
+  auto all = drawings();
+  auto it = std::find_if(all.begin(), all.end(), [&](const auto& d) { return d.first == name; });
+  if (it != all.end()) it->second = state;
+  else all.emplace_back(name, state);
+  if (auto err = setDrawings(all); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+}
+
+DrawingWindow* MainWindow::openDrawing(const QString& wanted) {
   std::vector<DrawingWindow::Source> bodies;
   for (const auto& b : session_.document().bodies())
     if (viewport_->isBodyVisible(QString::fromStdString(b.name))) {
@@ -2631,11 +2700,22 @@ DrawingWindow* MainWindow::openDrawing() {
   const QString name =
       session_.path() ? QFileInfo(QString::fromStdString(session_.path()->string())).completeBaseName() : tr("Untitled");
   auto* w = new DrawingWindow(std::move(bodies), name, QString::fromStdString(session_.document().lengthUnit()), this);
-  // The drawing kept with the design comes back; closing it keeps it again.
-  if (const std::string kept = session_.document().drawing(); !kept.empty()) w->restore(QString::fromStdString(kept));
-  connect(w, &DrawingWindow::closing, this, [this](const QString& state) {
-    if (auto err = session_.setDrawing(state.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
-  });
+  // A drawing kept with the design comes back; a new one gets the next free
+  // name and is kept at once. Closing it keeps it again.
+  QString drawingName = wanted;
+  const auto all = drawings();
+  if (drawingName.isEmpty()) {
+    for (int i = 1;; ++i) {
+      drawingName = QStringLiteral("Drawing%1").arg(i);
+      if (std::none_of(all.begin(), all.end(), [&](const auto& d) { return d.first == drawingName; })) break;
+    }
+  } else if (const auto it = std::find_if(all.begin(), all.end(), [&](const auto& d) { return d.first == drawingName; });
+             it != all.end() && !it->second.isEmpty()) {
+    w->restore(it->second);
+  }
+  w->setDrawingName(drawingName);
+  keepDrawing(drawingName, w->state());
+  connect(w, &DrawingWindow::closing, this, [this, drawingName](const QString& state) { keepDrawing(drawingName, state); });
   w->show();
   return w;
 }

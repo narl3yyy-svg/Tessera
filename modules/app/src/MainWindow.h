@@ -149,7 +149,13 @@ private:
 public:
   // A feature value as a configuration cell shows it ("<id>:<input>" -> "10 mm").
   std::string featureValueText(const std::string& target) const;
-  DrawingWindow* openDrawing();   // File > New Drawing from Design
+  // File > New Drawing from Design: a new drawing (Drawing1, Drawing2 ...)
+  // kept with the design; with a name, that drawing opened again.
+  DrawingWindow* openDrawing(const QString& name = {});
+  // The design's drawings: (name, state) in order.
+  std::vector<std::pair<QString, QString>> drawings() const;
+  QString setDrawings(const std::vector<std::pair<QString, QString>>& all);
+  void keepDrawing(const QString& name, const QString& state);
 private:
   void print3d();
   void insertFile();

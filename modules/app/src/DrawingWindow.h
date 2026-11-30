@@ -74,6 +74,9 @@ public:
   // Symbols drawn from notes "surface:<value>" and "weld:<size>[|<tail>]".
   int finishSymbolCount() const { return finishSymbols_; }
   int weldSymbolCount() const { return weldSymbols_; }
+  // Its name in the design ("Drawing1"), shown in the window title.
+  QString drawingName() const { return name_; }
+  void setDrawingName(const QString& name);
   // Base view: 0 Front, 1 Back, 2 Left, 3 Right, 4 Top, 5 Bottom.
   void setBaseView(int index);
   // A standard view's size on the model (mm), as projected now.
@@ -174,6 +177,7 @@ private:
   // turned so that side faces front; the other views follow).
   QComboBox* base_ = nullptr;
   std::vector<TopoDS_Shape> originals_;
+  QString name_, designTitle_;
   void applyBaseView();
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;

@@ -301,6 +301,12 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       return fail("configuration feature value text");
   }
 
+  // A design saved with one drawing (before named drawings) shows it as Drawing1.
+  if (!s.setDrawing(R"({"sheet":1,"dimensions":[]})").empty() || w.drawings().size() != 1 ||
+      w.drawings()[0].first != QLatin1String("Drawing1") || !w.drawings()[0].second.contains(QLatin1String("sheet")))
+    return fail("legacy drawing");
+  (void)s.setDrawing({});
+
   // Move/Copy: vertex clicks go to Pivot in Free Move, to Points in Point to Point.
   if (auto* mv = w.startCommand(QString::fromLatin1(tsr::doc::kCmdMove))) {
     const bool pivot = mv->verticesId() == "pivot";
@@ -1301,16 +1307,25 @@ int main(int argc, char** argv) {
       const double scale = d->scale();
       d->close();   // deleted on close: not used after this
       QApplication::processEvents();
-      tsr::app::DrawingWindow* again = window.openDrawing();
+      const QString drawingName = QStringLiteral("Drawing1");
+      tsr::app::DrawingWindow* again = window.openDrawing(drawingName);
       const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches &&
                         again->sheetCount() == 2 && again->currentSheet() == 0;
       again->close();
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d\n",
+      QApplication::processEvents();
+      // A second drawing of the same design: its own name, the first kept.
+      tsr::app::DrawingWindow* second = window.openDrawing();
+      const bool two = second->drawingName() == QLatin1String("Drawing2") && window.drawings().size() == 2 &&
+                       second->dimensionCount() < dims;
+      second->close();
+      QApplication::processEvents();
+      const bool several = two && window.drawings().size() == 2 && window.drawings()[0].first == drawingName;
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d drawings=%d\n",
                   views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
-                  detail, centres, kept, parts, sheets, symbols);
+                  detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {
