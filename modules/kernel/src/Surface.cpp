@@ -29,6 +29,7 @@
 #include <BRepPrimAPI_MakePrism.hxx>
 #include <BRepPrimAPI_MakeRevol.hxx>
 #include <BRepTools.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <Bnd_Box.hxx>
@@ -565,6 +566,27 @@ TopoDS_Shape untrim(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& f
     if (changed == 0) throw KernelError("Untrim: the faces have no holes to fill");
     return joinFaces(out);
   });
+}
+
+std::pair<double, double> faceOffsets(const TopoDS_Shape& faceShape, Vec3 point) {
+  if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) throw KernelError("Decal: not a face");
+  try {
+    const TopoDS_Face face = TopoDS::Face(faceShape);
+    BRepAdaptor_Surface surf(face, true);
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    const double uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+    gp_Pnt p;
+    gp_Vec du, dv;
+    surf.D1(uc, vc, p, du, dv);
+    GeomAPI_ProjectPointOnSurf proj(gp_Pnt(point.x, point.y, point.z), BRep_Tool::Surface(face), u0, u1, v0, v1);
+    if (proj.NbPoints() == 0) throw KernelError("Decal: the point is not over the face");
+    double u, v;
+    proj.LowerDistanceParameters(u, v);
+    return {(u - uc) * du.Magnitude(), (v - vc) * dv.Magnitude()};
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Decal failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
 }
 
 }  // namespace tsr::kernel

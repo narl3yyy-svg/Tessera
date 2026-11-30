@@ -121,8 +121,13 @@ public:
     double opacity = 0.5;
     QImage image;
     bool visible = true;
+    // A decal wrapped round a curved face: drawn on the face itself, the image
+    // over the part of its (u, v) parameters given by origin and repeat.
+    TopoDS_Face wrapFace;
+    double uvOrigin[2] = {0, 0}, uvRepeat[2] = {1, 1};
   };
   void setCanvases(std::vector<CanvasView> canvases);
+  int wrappedDecalCount() const { return wrappedDecals_; }
   void setBodyVisible(const QString& name, bool visible);
   bool isBodyVisible(const QString& name) const;
 
@@ -398,6 +403,7 @@ private:
 
   std::vector<doc::Body> bodies_;
   std::map<std::string, Texture> textures_;
+  int wrappedDecals_ = 0;
   int texturedShown_ = 0;
   std::vector<CanvasView> canvases_;
   std::vector<Handle(AIS_InteractiveObject)> canvasObjects_;

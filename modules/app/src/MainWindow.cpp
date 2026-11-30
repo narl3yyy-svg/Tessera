@@ -1611,6 +1611,14 @@ void MainWindow::refresh() {
       }
       v.width = c.width;
       v.height = c.width * v.image.height() / std::max(1, v.image.width());
+      if (!c.face.empty())
+        if (const auto w = decalWrap(c.face, c.x, c.y, v.width, v.height)) {
+          v.wrapFace = w->face;
+          v.uvOrigin[0] = w->origin[0];
+          v.uvOrigin[1] = w->origin[1];
+          v.uvRepeat[0] = w->repeat[0];
+          v.uvRepeat[1] = w->repeat[1];
+        }
       v.opacity = c.opacity;
       v.visible = !hiddenCanvases_.contains(v.name);
       views.push_back(std::move(v));

@@ -181,9 +181,18 @@ public:
   // (Preferences: on by default) or flagged. Returns the features updated.
   int insertFileChanged(const QString& path);
   // A decal (image) on a flat face; empty on success, else why not.
-  QString addDecal(const TopoDS_Face& face, const QByteArray& image);
+  // On a curved face the decal wraps round it, centred on `at` (else the
+  // middle of the face's parameters).
+  QString addDecal(const TopoDS_Face& face, const QByteArray& image, std::optional<gp_Pnt> at = std::nullopt);
   // A decal's frame on its face as the body is now (nothing if the face is gone).
   std::optional<gp_Ax3> decalFrame(const std::string& faceRef) const;
+  struct DecalWrap {
+    TopoDS_Face face;
+    double origin[2] = {0, 0}, repeat[2] = {1, 1};
+  };
+  // A decal on a curved face: where its image goes in the face's parameters
+  // (nothing for a flat face, or one that is gone).
+  std::optional<DecalWrap> decalWrap(const std::string& faceRef, double x, double y, double width, double height) const;
   void editCanvas(const QString& name);
   // Canvas calibration (from Edit Canvas): scales the canvas about `a` so `a`
   // and `b` (its plane's coordinates, cm) are `realCm` apart; empty or why not.

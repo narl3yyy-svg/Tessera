@@ -1053,6 +1053,7 @@ void Viewport::showCanvases() {
   if (context_.IsNull()) return;
   for (auto& o : canvasObjects_) context_->Remove(o, false);
   canvasObjects_.clear();
+  wrappedDecals_ = 0;
   for (const auto& c : canvases_) {
     if (!c.visible || c.image.isNull()) continue;
     // The image as RGBA, top row first.
@@ -1063,6 +1064,57 @@ void Viewport::showCanvases() {
     pix->SetTopDown(true);
     for (int r = 0; r < img.height(); ++r)
       std::memcpy(pix->ChangeRow(static_cast<Standard_Size>(r)), img.constScanLine(r), static_cast<size_t>(img.width()) * 4);
+    if (!c.wrapFace.IsNull()) {
+      // Wrapped: a piece of the face's own surface, the decal's (u, v)
+      // rectangle (within the face's), with the image over it once.
+      double u0, u1, v0, v1;
+      BRepTools::UVBounds(c.wrapFace, u0, u1, v0, v1);
+      // texel = repeat * (u - u0) / (u1 - u0) - origin, 0..1 across the decal.
+      const double du = (u1 - u0) / c.uvRepeat[0], dv = (v1 - v0) / c.uvRepeat[1];
+      const double a0 = u0 + c.uvOrigin[0] * du, b0 = v0 + c.uvOrigin[1] * dv;
+      const double a1 = std::min(a0 + du, u1), b1 = std::min(b0 + dv, v1);
+      const double s0 = std::max(a0, u0), t0 = std::max(b0, v0);
+      if (a1 - s0 < 1e-9 || b1 - t0 < 1e-9) continue;
+      TopoDS_Face piece;
+      try {
+        BRepBuilderAPI_MakeFace mf(BRep_Tool::Surface(c.wrapFace), s0, a1, t0, b1, 1e-7);
+        if (!mf.IsDone()) continue;
+        piece = mf.Face();
+        if (c.wrapFace.Orientation() == TopAbs_REVERSED) piece.Reverse();
+      } catch (const Standard_Failure&) {
+        continue;
+      }
+      // The image as the body textures take it (rows from the top).
+      Handle(Image_PixMap) decalPix = new Image_PixMap();
+      if (!decalPix->InitTrash(Image_Format_RGBA, static_cast<Standard_Size>(img.width()),
+                               static_cast<Standard_Size>(img.height())))
+        continue;
+      for (int r = 0; r < img.height(); ++r)
+        std::memcpy(decalPix->ChangeRow(static_cast<Standard_Size>(r)), img.constScanLine(r),
+                    static_cast<size_t>(img.width()) * 4);
+      Handle(Graphic3d_Texture2D) tex = new Graphic3d_Texture2D(decalPix);
+      tex->DisableRepeat();
+      tex->EnableModulate();
+      Handle(AIS_Shape) shape = new AIS_Shape(piece);
+      // Only part of the decal may lie on the face: that part of the image.
+      shape->SetTextureRepeatUV(gp_Pnt2d((a1 - s0) / du, (b1 - t0) / dv));
+      shape->SetTextureOriginUV(gp_Pnt2d((a0 - s0) / du, (b0 - t0) / dv));
+      shape->SetTextureScaleUV(gp_Pnt2d(1, 1));
+      Graphic3d_MaterialAspect white = bodyMaterial();
+      white.SetColor(Quantity_NOC_WHITE);
+      shape->SetMaterial(white);
+      shape->Attributes()->SetupOwnShadingAspect();
+      shape->Attributes()->SetFaceBoundaryDraw(false);
+      const Handle(Graphic3d_AspectFillArea3d)& fill = shape->Attributes()->ShadingAspect()->Aspect();
+      fill->SetTextureMap(tex);
+      fill->SetTextureMapOn();
+      fill->SetPolygonOffsets(Aspect_POM_Fill, -1.0f, -2.0f);   // over the body's own face
+      context_->Display(shape, AIS_Shaded, -1, false);
+      context_->Deactivate(shape);
+      canvasObjects_.push_back(shape);
+      ++wrappedDecals_;
+      continue;
+    }
     const gp_Pln pl(c.frame);
     const TopoDS_Face face = BRepBuilderAPI_MakeFace(pl, -c.width / 2, c.width / 2, -c.height / 2, c.height / 2).Face();
     Handle(AIS_TexturedShape) shape = new AIS_TexturedShape(face);

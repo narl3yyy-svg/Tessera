@@ -41,6 +41,7 @@
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp_Explorer.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <QCommandLineParser>
 #include <QListWidget>
 #include <QTreeWidgetItemIterator>
@@ -346,6 +347,19 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (!s.editFeature(s.document().features().front().id, {{"height", 3.0}}).empty()) return fail("decal box edit");
     const auto moved = w.decalFrame(s.document().canvases()[0].face);
     if (!moved || std::abs(moved->Location().Z() - 3.001) > 1e-9) return fail("decal did not follow its face");
+    // On a cylinder's side: it wraps round, centred on the clicked point
+    // (a quarter turn from the middle of the face's parameters).
+    s.newDocument();
+    if (!s.run("tsr.primitive.cylinder", {{"diameter", 2.0}, {"height", 2.0}}).empty()) return fail("decal cylinder");
+    TopoDS_Face side;
+    for (TopExp_Explorer x(s.document().bodies().front().shape, TopAbs_FACE); x.More(); x.Next())
+      if (BRepAdaptor_Surface(TopoDS::Face(x.Current())).GetType() == GeomAbs_Cylinder) side = TopoDS::Face(x.Current());
+    if (side.IsNull() || !w.addDecal(side, png, gp_Pnt(0, -1, 1)).isEmpty()) return fail("decal on a curved face");
+    const auto wc = s.document().canvases();
+    const auto wrap = wc.size() == 1 ? w.decalWrap(wc[0].face, wc[0].x, wc[0].y, wc[0].width, wc[0].width) : std::nullopt;
+    if (!wrap || std::abs(std::abs(wc[0].x) - M_PI / 2) > 1e-6 ||
+        std::abs(wrap->repeat[0] - 2 * M_PI / wc[0].width) > 1e-6)
+      return fail("wrapped decal placement");
   }
 
   // ASSEMBLE > Motion Study: the panel's table, scrubbing, and OK keeping it with the design.

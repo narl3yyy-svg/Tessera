@@ -382,6 +382,10 @@ TopoDS_Shape extendSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
 // face. A new surface body.
 TopoDS_Shape ruledSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance,
                           double angle, bool normal, bool flip, const Vec3* direction = nullptr);
+// Where `point` lies on `face`, as distances (cm) along the face's u and v
+// from the middle of its parameters, measured with the surface's rate there
+// (what a decal wrapped round the face uses as its x, y).
+std::pair<double, double> faceOffsets(const TopoDS_Shape& face, Vec3 point);
 // The body with its faces (or only `faces`) turned to face the other way.
 TopoDS_Shape reverseNormal(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces);
 // Faces (all when `faces` is empty) rebuilt without their holes; `natural`:

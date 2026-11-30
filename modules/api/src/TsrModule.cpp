@@ -23,6 +23,7 @@
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <sstream>
+#include <BRepAdaptor_Surface.hxx>
 #include <array>
 #include <pybind11/stl.h>
 #include <optional>
@@ -300,16 +301,36 @@ void bindTsr(py::module_& m) {
   }, py::arg("joint1"), py::arg("joint2"), py::arg("amount1") = "", py::arg("amount2") = "", py::arg("reverse") = false,
      "Motion Link: joint 2 follows joint 1 (amount1 of joint 1 moves joint 2 by amount2); no amounts: unlink.");
   m.def("insert_canvas", [](const std::string& path, const std::string& plane, double width, double x, double y,
-                            double angle, double opacity, bool flip, const std::string& name) {
+                            double angle, double opacity, bool flip, const std::string& name, const std::string& face) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("cannot read " + path);
     const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     tsr::doc::Canvas c{name, plane, x, y, width, angle, opacity, flip, base64(bytes)};
+    // A decal: on a body face ("Body1|x,y,z" picks the face nearest the point).
+    if (!face.empty()) {
+      const auto bar = face.find('|');
+      const auto b = bar == std::string::npos ? std::nullopt : activeSession().document().body(face.substr(0, bar));
+      if (!b) throw std::runtime_error("face: write it as Body|x,y,z");
+      c.face = face.substr(0, bar) + "|" + kernel::completeFaceReferences(b->shape, face.substr(bar + 1));
+      // A curved face: the decal wraps round it, centred on the given point.
+      const auto faces = kernel::resolveFaces(b->shape, face.substr(bar + 1));
+      std::vector<double> xyz;
+      std::stringstream ss(face.substr(bar + 1));
+      for (std::string tok; std::getline(ss, tok, ',');) xyz.push_back(std::stod(tok));
+      if (!faces.empty() && xyz.size() == 3 &&
+          BRepAdaptor_Surface(TopoDS::Face(faces.front()), true).GetType() != GeomAbs_Plane) {
+        const auto [ox, oy] = kernel::faceOffsets(faces.front(), {xyz[0], xyz[1], xyz[2]});
+        c.x += ox;
+        c.y += oy;
+      }
+    }
     if (auto err = activeSession().addCanvas(c); !err.empty()) throw std::runtime_error(err);
     return activeSession().document().canvases().back().name;
   }, py::arg("path"), py::arg("plane") = "XY", py::arg("width") = 10.0, py::arg("x") = 0.0, py::arg("y") = 0.0,
      py::arg("angle") = 0.0, py::arg("opacity") = 0.5, py::arg("flip") = false, py::arg("name") = "",
-     "Insert a canvas: a reference image (PNG, JPEG ...) on a plane, width in cm. Returns its name.");
+     py::arg("face") = "",
+     "Insert a canvas: a reference image (PNG, JPEG ...) on a plane, width in cm. Returns its name. With `face` "
+     "(\"Body1|x,y,z\"): a decal on that face, wrapping round it when it is curved.");
   m.def("canvases", [] {
     py::list out;
     for (const auto& c : activeSession().document().canvases()) {
@@ -611,16 +632,7 @@ void bindTsr(py::module_& m) {
       std::ifstream f(path, std::ios::binary);
       if (!f) throw std::runtime_error("cannot read " + path);
       const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-      static const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-      for (size_t i = 0; i < bytes.size(); i += 3) {
-        const unsigned n = (static_cast<unsigned char>(bytes[i]) << 16) |
-                           (i + 1 < bytes.size() ? static_cast<unsigned char>(bytes[i + 1]) << 8 : 0) |
-                           (i + 2 < bytes.size() ? static_cast<unsigned char>(bytes[i + 2]) : 0);
-        b64 += abc[(n >> 18) & 63];
-        b64 += abc[(n >> 12) & 63];
-        b64 += i + 1 < bytes.size() ? abc[(n >> 6) & 63] : '=';
-        b64 += i + 2 < bytes.size() ? abc[n & 63] : '=';
-      }
+      b64 = base64(bytes);
     }
     if (auto err = activeSession().setBodyTexture(body, b64, repeat); !err.empty()) throw std::runtime_error(err);
   }, py::arg("body"), py::arg("path"), py::arg("repeat") = 1.0,

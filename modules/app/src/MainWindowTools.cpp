@@ -24,6 +24,9 @@
 #include <BRepGProp.hxx>
 
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepTools.hxx>
 
 #include <QButtonGroup>
 #include <QGridLayout>
@@ -684,8 +687,8 @@ void MainWindow::insertDecal() {
     }
   BRepAdaptor_Surface surf;
   if (!face.IsNull()) surf.Initialize(face, true);
-  if (face.IsNull() || surf.GetType() != GeomAbs_Plane) {
-    statusBar()->showMessage(tr("Decal: select a flat face first, then choose Decal."), 5000);
+  if (face.IsNull()) {
+    statusBar()->showMessage(tr("Decal: select a face first, then choose Decal."), 5000);
     return;
   }
   const QString path = QFileDialog::getOpenFileName(this, tr("Insert Decal"), QString(),
@@ -701,7 +704,14 @@ void MainWindow::insertDecal() {
     statusBar()->showMessage(tr("%1 is not an image Tessera can read.").arg(QFileInfo(path).fileName()), 5000);
     return;
   }
-  if (auto err = addDecal(face, bytes); !err.isEmpty()) {
+  // On a curved face, centred where it was clicked (when that is on it).
+  std::optional<gp_Pnt> at;
+  if (surf.GetType() != GeomAbs_Plane)
+    if (const auto p = viewport_->pointAt(viewport_->lastPressPos())) {
+      BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(*p).Vertex(), face);
+      if (d.IsDone() && d.Value() < 1e-3) at = *p;
+    }
+  if (auto err = addDecal(face, bytes, at); !err.isEmpty()) {
     statusBar()->showMessage(err, 5000);
     return;
   }
@@ -720,6 +730,47 @@ static std::optional<gp_Ax3> faceDecalFrame(const TopoDS_Face& face) {
   return gp_Ax3(g.CentreOfMass().Translated(gp_Vec(n) * 0.001), n, surf.Plane().XAxis().Direction());
 }
 
+// A decal on a curved face: the image's place in the face's (u, v)
+// parameters - centred at the face's middle moved (x, y) cm along u and v,
+// `width` x `height` cm there - as a texture origin and repeat.
+std::optional<MainWindow::DecalWrap> MainWindow::decalWrap(const std::string& faceRef, double x, double y, double width,
+                                                           double height) const {
+  const auto bar = faceRef.find('|');
+  if (bar == std::string::npos || width <= 0 || height <= 0) return std::nullopt;
+  const auto body = session_.document().body(faceRef.substr(0, bar));
+  if (!body) return std::nullopt;
+  try {
+    const auto faces = kernel::resolveFaces(body->shape, faceRef.substr(bar + 1));
+    if (faces.empty()) return std::nullopt;
+    const TopoDS_Face face = TopoDS::Face(faces.front());
+    BRepAdaptor_Surface surf(face, true);
+    if (surf.GetType() == GeomAbs_Plane) return std::nullopt;   // flat: an ordinary decal
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    if (u1 - u0 < 1e-12 || v1 - v0 < 1e-12) return std::nullopt;
+    double uc = (u0 + u1) / 2, vc = (v0 + v1) / 2;
+    gp_Pnt p;
+    gp_Vec du, dv;
+    surf.D1(uc, vc, p, du, dv);
+    if (du.Magnitude() < 1e-12 || dv.Magnitude() < 1e-12) return std::nullopt;
+    uc += x / du.Magnitude();
+    vc += y / dv.Magnitude();
+    const double wu = width / du.Magnitude(), wv = height / dv.Magnitude();
+    DecalWrap w;
+    w.face = face;
+    // texel = (repeat * (u - u0) / (u1 - u0) - origin): 0.5 at the centre, 1 across the width.
+    w.repeat[0] = (u1 - u0) / wu;
+    w.repeat[1] = (v1 - v0) / wv;
+    w.origin[0] = (uc - u0) / wu - 0.5;
+    w.origin[1] = (vc - v0) / wv - 0.5;
+    return w;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
 std::optional<gp_Ax3> MainWindow::decalFrame(const std::string& faceRef) const {
   const auto bar = faceRef.find('|');
   if (bar == std::string::npos) return std::nullopt;
@@ -734,9 +785,26 @@ std::optional<gp_Ax3> MainWindow::decalFrame(const std::string& faceRef) const {
   }
 }
 
-QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
-  const auto decal = faceDecalFrame(face);
-  if (!decal) return tr("Decal: the face must be flat");
+QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image, std::optional<gp_Pnt> at) {
+  std::optional<gp_Ax3> decal = faceDecalFrame(face);
+  if (!decal) {
+    // A curved face: the decal wraps round it; its plane is the face's
+    // tangent plane at its middle (used if the face is gone later).
+    try {
+      BRepAdaptor_Surface surf(face, true);
+      double u0, u1, v0, v1;
+      BRepTools::UVBounds(face, u0, u1, v0, v1);
+      gp_Pnt p;
+      gp_Vec du, dv;
+      surf.D1((u0 + u1) / 2, (v0 + v1) / 2, p, du, dv);
+      gp_Vec n = du.Crossed(dv);
+      if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+      if (n.Magnitude() < 1e-12 || du.Magnitude() < 1e-12) return tr("Decal: the face has no direction at its middle");
+      decal = gp_Ax3(p, gp_Dir(n), gp_Dir(du));
+    } catch (const Standard_Failure&) {
+      return tr("Decal: the face has no direction at its middle");
+    }
+  }
   const gp_Ax3 frame = *decal;
   GProp_GProps g;
   BRepGProp::SurfaceProperties(face, g);
@@ -757,6 +825,15 @@ QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
         }
       }
   canvas.width = std::max(0.1, 0.5 * std::sqrt(std::abs(g.Mass())));   // half the face's size to start
+  // Wrapped round a curved face: centred on the clicked point.
+  if (at && BRepAdaptor_Surface(face, true).GetType() != GeomAbs_Plane) {
+    try {
+      const auto [x, y] = kernel::faceOffsets(face, {at->X(), at->Y(), at->Z()});
+      canvas.x = x;
+      canvas.y = y;
+    } catch (const kernel::KernelError&) {
+    }
+  }
   canvas.opacity = 1.0;
   canvas.image = image.toBase64().toStdString();
   return qs(session_.addCanvas(canvas));

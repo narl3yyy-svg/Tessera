@@ -185,6 +185,10 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 - A texture is an image laid over every face of a body (right-click the body in the Browser, Texture…), repeated a number of times across each face along the face's own parameters, so its size differs from face to face and it is not placed in real units; no per-face textures, rotation, offset, bump or reflection maps. The image is kept in the design. Textures show in the canvas only (not in drawings or exports).
 
+## Decals
+
+- On a curved face a decal is laid along the face's own parameters, sized by the surface's stretch at the decal's middle, so it is exact on cylinders and cones lengthwise and stretched toward a sphere's poles; it is clipped where the face's parameter range ends (not by the face's trimmed boundary), and its turn angle and opacity apply only on flat faces.
+
 ## Inserted designs
 
 - A design inserted from a .tsr file comes in as one Insert feature holding its bodies (not its timeline, sketches or joints), in a component named after the file. When the file changes on disk it is read again by itself (Preferences can turn that off; then Update from File), unless a command or sketch is open at that moment, which only shows a message.
