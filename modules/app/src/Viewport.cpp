@@ -1,4 +1,7 @@
 #include "Viewport.h"
+#include <gp_Lin.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
+#include <BRepTools.hxx>
 #include <TopExp_Explorer.hxx>
 #include <gp_Pnt2d.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -846,6 +849,46 @@ void Viewport::boxSelect(const QPointF& from, const QPointF& to, Qt::KeyboardMod
   afterAreaSelect(scheme);
 }
 
+// Whether a face, edge or vertex is the frontmost thing at a point of it on
+// screen (its middle; a face: the middle of its parameter range).
+bool Viewport::visibleOnScreen(const TopoDS_Shape& s) {
+  gp_Pnt p;
+  try {
+    if (s.ShapeType() == TopAbs_VERTEX) {
+      p = BRep_Tool::Pnt(TopoDS::Vertex(s));
+    } else if (s.ShapeType() == TopAbs_EDGE) {
+      BRepAdaptor_Curve c(TopoDS::Edge(s));
+      p = c.Value((c.FirstParameter() + c.LastParameter()) / 2);
+    } else if (s.ShapeType() == TopAbs_FACE) {
+      BRepAdaptor_Surface f(TopoDS::Face(s));
+      double u0, u1, v0, v1;
+      BRepTools::UVBounds(TopoDS::Face(s), u0, u1, v0, v1);
+      p = f.Value((u0 + u1) / 2, (v0 + v1) / 2);
+    } else {
+      return true;
+    }
+  } catch (const Standard_Failure&) {
+    return true;
+  }
+  // A ray from the eye through that point: hidden if any visible body is hit
+  // in front of it (a hair's margin for the point's own faces).
+  const Graphic3d_Vec2i px = toPixels(toWidget(p));
+  Standard_Real x, y, z, vx, vy, vz;
+  view_->ConvertWithProj(px.x(), px.y(), x, y, z, vx, vy, vz);
+  const gp_Pnt eye(x, y, z);
+  const gp_Dir dir(vx, vy, vz);
+  const double depth = gp_Vec(eye, p).Dot(gp_Vec(dir));
+  const double margin = std::max(1e-6, modelPerPixel() * 1.5);
+  for (const auto& b : bodies_) {
+    if (hidden_[b.name]) continue;
+    IntCurvesFace_ShapeIntersector hit;
+    hit.Load(b.shape, 1e-7);
+    hit.Perform(gp_Lin(eye, dir), -1e100, depth - margin);
+    if (hit.IsDone() && hit.NbPnt() > 0) return false;
+  }
+  return true;
+}
+
 void Viewport::polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods) {
   if (!glReady_ || context_.IsNull() || poly.size() < 3) return;
   const AIS_SelectionScheme scheme = (mods & Qt::ShiftModifier)     ? AIS_SelectionScheme_Add
@@ -878,6 +921,11 @@ void Viewport::afterAreaSelect(AIS_SelectionScheme scheme) {
     if (brep.IsNull() || !brep->HasShape()) continue;
     for (const auto& [name, shape] : shapes_)
       if (shape == obj) subs.emplace_back(QString::fromStdString(name), brep->Shape());
+  }
+  // Select Through off: only what can be seen (the front face or edge where
+  // a point of it shows on screen).
+  if (!selectThrough_ && !subs.empty()) {
+    std::erase_if(subs, [&](const auto& sub) { return !visibleOnScreen(sub.second); });
   }
   if (!profiles.empty() || !subs.empty() || !pickTypes_.empty() || planePicking_) {
     context_->ClearSelected(false);

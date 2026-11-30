@@ -661,7 +661,8 @@ void MainWindow::buildRibbon() {
                                      e.id != QLatin1String(doc::kCmdRuleFillet) &&
                                      e.id != QLatin1String("ui.componentColors") &&
                                      e.id != QLatin1String("ui.windowSelect") && e.id != QLatin1String("ui.freeformSelect") &&
-                                     e.id != QLatin1String("ui.paintSelect");
+                                     e.id != QLatin1String("ui.paintSelect") &&
+                                     e.id != QLatin1String("ui.selectThrough");
                             });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.

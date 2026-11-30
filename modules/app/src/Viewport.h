@@ -204,6 +204,10 @@ public:
     if (on) freeform_ = false;
   }
   bool paintSelect() const { return paint_; }
+  // Select Through (on by default): box and lasso selection take what lies
+  // behind too; off, only what can be seen.
+  void setSelectThrough(bool on) { selectThrough_ = on; }
+  bool selectThrough() const { return selectThrough_; }
   bool freeformSelect() const { return freeform_; }
   // Selects what lies inside a polygon (widget coordinates), as a lasso drag does.
   void polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods);
@@ -477,6 +481,8 @@ private:
   QPolygonF lasso_;
   double linearStep_ = 0, angularStep_ = 0;   // Incremental Move (0: off)
   bool paint_ = false;
+  bool selectThrough_ = true;
+  bool visibleOnScreen(const TopoDS_Shape& s);
   void paintAt(const QPointF& pos);
   bool glReady_ = false;
   bool fittedOnce_ = false;

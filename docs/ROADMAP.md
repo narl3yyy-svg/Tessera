@@ -50,7 +50,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Insert**: Insert Mesh / CAD (STEP, IGES, STL, BREP) ✅ · Insert SVG ✅ (paths, shapes, transforms) · Insert DXF ✅ (lines, arcs, circles, polylines with bulges, splines, ellipses) · Canvas ✅ (image on a plane; offset, width, rotation, opacity, mirror) · Decal ✅ (image on a selected flat face; follows it) · McMaster-style part libraries (no)
 
-**Select**: Select ✅ · Selection filters (bodies, faces, edges, vertices) ✅ · Window ✅ · Freeform ✅ · Paint ✅ (SELECT menu or command search) · Select through
+**Select**: Select ✅ · Selection filters (bodies, faces, edges, vertices) ✅ · Window ✅ · Freeform ✅ · Paint ✅ (SELECT menu or command search) · Select Through ✅ (toggle; off: only what can be seen)
 
 **Sketch**: Line ✅ · Rectangle ✅ · Circle ✅ · Arc ✅ · Point ✅ · Construction ✅ · Dimension ✅ · on-canvas size boxes (Tab / Enter) ✅ · Center Rectangle ✅ · Polygon ✅ (circumscribed, inscribed, edge; Polygon constraint) · Slot ✅ · Trim ✅ (lines, arcs, circles, ellipses, splines, conics) · Midpoint Line ✅ · 3-Point Rectangle ✅ · 2-Point / 3-Point / Tangent circles ✅ · 3-Point / Tangent arcs ✅ · Ellipse ✅ · Spline ✅ (fit point, control point, tangent handles) · Conic ✅ · Text ✅ (point, box, path) · Mirror ✅ · Circular/Rectangular Pattern ✅ · Project ✅ / Intersect ✅ / Include 3D Geometry ✅ · Project to Surface ✅ (along the sketch normal) · 3D Sketch ✅ (corners in space, point heights) · Fillet ✅ (lines, arcs) · Chamfer ✅ (lines, arcs) · Offset ✅ (chains, ellipses, splines) · Extend ✅ (lines, arcs, elliptical arcs, splines) · Break ✅ · Sketch Scale ✅ · Move/Copy ✅
 

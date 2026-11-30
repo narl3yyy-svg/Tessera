@@ -1,0 +1,20 @@
+# Live: Select Through, then a lasso round the whole box while Fillet
+# picks edges takes only the nine edges that can be seen.
+waitfor tsr.feature.extrude
+wait 600
+vclick 0.05 0.95
+key s
+wait 300
+type Select Through
+wait 700
+key Return
+wait 700
+vclick 0.05 0.95
+key f
+waitfor panelOk
+wait 800
+wbox 0 0 0 40 30 20 window
+wait 800
+shot /tmp/live_select_through.png
+click panelOk
+wait 1000

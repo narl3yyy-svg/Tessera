@@ -186,6 +186,14 @@ void MainWindow::buildUiCommands() {
         viewport_->setPaintSelect(true);
         statusBar()->showMessage(tr("Paint selection: drag across the faces or edges to pick."), 3000);
       });
+  add("Select", "ui.selectThrough", "Select Through", "select",
+      "On: boxes and lassos also take what lies behind. Off: only what can be seen (again to turn it back).", "",
+      [this] {
+        viewport_->setSelectThrough(!viewport_->selectThrough());
+        statusBar()->showMessage(viewport_->selectThrough() ? tr("Select Through on: boxes take hidden items too.")
+                                                            : tr("Select Through off: boxes take only what can be seen."),
+                                 4000);
+      });
   add("Select", "ui.filterDefault", "No Selection Priority", "face", "The default: a click picks the face or edge under the cursor.", "",
       [this] { setSelectionFilter({TopAbs_FACE, TopAbs_EDGE}); });
   add("Select", "ui.filterBodies", "Select Body Priority", "body", "A click picks whole bodies.", "",
