@@ -97,7 +97,7 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] ViewCube: faces, edges and corners turn the view (Z up again, as the familiar cube does); dragging the cube orbits.
 
 ### Data and files
-- [ ] Recent files / Data Panel replacement for local files; Save / Save As versions; Export F3D-like archive of the local design (open format).
+- [ ] Recent files / Data Panel replacement for local files (recent files and crash recovery: done); Save / Save As versions; Export F3D-like archive of the local design (open format).
 
 ## Findings from the videos
 

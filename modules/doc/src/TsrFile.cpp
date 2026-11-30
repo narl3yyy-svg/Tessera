@@ -22,7 +22,7 @@ constexpr const char* kOcaf = "document/ocaf.xbf";
 constexpr const char* kParams = "params.json";
 } // namespace
 
-void Document::save(const std::filesystem::path& path) {
+void Document::save(const std::filesystem::path& path, bool markSaved) {
   if (doc_->HasOpenCommand()) throw DocumentError("cannot save while a command is in progress");
 
   nlohmann::json params = nlohmann::json::array();
@@ -51,7 +51,7 @@ void Document::save(const std::filesystem::path& path) {
   } catch (const std::exception& e) {
     throw DocumentError("save failed: " + std::string(e.what()));
   }
-  modified_ = false;
+  if (markSaved) modified_ = false;
 }
 
 std::unique_ptr<Document> Document::load(const std::filesystem::path& path) {

@@ -200,7 +200,8 @@ public:
 
   // .tsr persistence (see TsrFile.cpp and plan §4.6). Throws DocumentError.
   static std::unique_ptr<Document> load(const std::filesystem::path& path);
-  void save(const std::filesystem::path& path);
+  // markSaved false: a copy (autosave); the design still counts as unsaved.
+  void save(const std::filesystem::path& path, bool markSaved = true);
 
   // CommandContext
   void openTransaction(const std::string& name) override;
@@ -213,6 +214,7 @@ public:
   bool undo();
   bool redo();
   bool isModified() const { return modified_; }
+  void markModified() { modified_ = true; }   // e.g. a design opened from recovery
 
   // Model. Mutators require an open transaction and throw DocumentError
   // otherwise.

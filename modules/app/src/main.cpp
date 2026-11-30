@@ -1,6 +1,8 @@
 #include "CommandDialog.h"
 #include "MainWindow.h"
 #include "DrawingWindow.h"
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QPushButton>
 #include <QTableWidget>
 #include "MarkingMenu.h"
@@ -235,6 +237,27 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   fs->accept();
   QApplication::processEvents();
   if (std::abs(volume() - (8 - (1 - pi / 4) * (0.01 + 0.16) * 2)) > 1e-6) return fail("fillet sets volume");
+
+  // Autosave: a copy for recovery while there are unsaved changes, removed by Save.
+  {
+    QTemporaryDir tmp;
+    qputenv("XDG_DATA_HOME", tmp.path().toUtf8());
+    w.enableAutosave(false);
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty()) return fail("autosave box");
+    w.autosaveNow();
+    const QString copy = tsr::app::MainWindow::recoveryDir() + QStringLiteral("/%1.tsr").arg(QCoreApplication::applicationPid());
+    if (!QFileInfo::exists(copy)) return fail("autosave wrote no recovery copy");
+    if (!s.document().isModified()) return fail("autosave marked the design saved");
+    if (s.path()) return fail("autosave changed the design's path");
+    const QString saved = tmp.path() + QStringLiteral("/saved.tsr");
+    s.save(saved.toStdString());
+    w.autosaveNow();   // nothing unsaved: nothing written
+    QFile::remove(copy);
+    w.autosaveNow();
+    if (QFileInfo::exists(copy)) return fail("autosave wrote a copy of a saved design");
+    qunsetenv("XDG_DATA_HOME");
+  }
 
   // Configurations: the table window activates a row.
   s.newDocument();
@@ -915,6 +938,14 @@ int main(int argc, char** argv) {
   }
   if (parser.isSet(quitOpt))
     QTimer::singleShot(parser.value(quitOpt).toInt(), &app, [] { QApplication::exit(0); });
+  // Autosave for recovery; the offer to recover only when started by a person
+  // (not by tests, scripts or screenshots).
+  {
+    const bool automated = parser.isSet(geometryOpt) || parser.isSet(quitOpt) || parser.isSet(scriptOpt) ||
+                           parser.isSet(shotOpt) || parser.isSet(drawingOpt) || parser.isSet(commandOpt) ||
+                           parser.isSet(editSketchOpt) || parser.isSet(hudOpt) || qEnvironmentVariableIsSet("TSR_NO_RECOVERY");
+    window.enableAutosave(!automated);
+  }
   if (parser.isSet(scriptOpt)) {
     const auto r = python.runScript(parser.value(scriptOpt).toStdString());
     std::fputs(r.output.c_str(), stdout);

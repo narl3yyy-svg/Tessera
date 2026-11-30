@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QMainWindow>
 #include <QSet>
+#include <QTimer>
 #include <QPointer>
 
 #include <TopAbs_ShapeEnum.hxx>
@@ -39,6 +40,7 @@ namespace tsr::app {
 extern const char* const kMoveInputs[6];
 
 class CommandDialog;
+
 class DrawingWindow;
 class ParametersDialog;
 class SketchEditor;
@@ -147,6 +149,11 @@ public:
   QDialog* openMotionLink();       // ASSEMBLE > Motion Link
   void insertCanvas();             // INSERT > Canvas
   void editCanvas(const QString& name);
+  // Autosave every few minutes (Preferences); offerRecovery: ask about copies
+  // left by a Tessera that did not close.
+  void enableAutosave(bool offer);
+  void autosaveNow();
+  static QString recoveryDir();
 private:
 public:
   // Inspect > Zebra / Draft / Curvature Map / Curvature Comb (0..3).
@@ -222,7 +229,11 @@ private:
   QTreeWidget* browser_ = nullptr;
   QListWidget* timeline_ = nullptr;
   QSet<QString> expandedGroups_;
-  QSet<QString> hiddenCanvases_;   // canvases hidden in the Browser (view state)   // timeline groups shown open (view state only)
+  QSet<QString> hiddenCanvases_;
+  QTimer* autosave_ = nullptr;
+  QString recoveryFile_;
+  void removeRecovery();
+  void offerRecovery();   // canvases hidden in the Browser (view state)   // timeline groups shown open (view state only)
   QFrame* timelineDropBar_ = nullptr;   // where a dragged timeline item goes
   int timelineDragRow_ = -1;
   QPoint timelineDragStart_;

@@ -1,5 +1,11 @@
 #include "ProfileCache.h"
 #include "MainWindow.h"
+#include <QPushButton>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QDir>
 #include <set>
 #include "DrawingWindow.h"
 #include <QInputDialog>
@@ -479,6 +485,7 @@ void MainWindow::buildAppBar() {
   fileMenu->addAction(QIcon::fromTheme(QStringLiteral("document-new")), tr("&New Design"), QKeySequence::New, this,
                       [this] {
                         if (!maybeSave()) return;
+                        removeRecovery();
                         session_.newDocument();
                         const QString u = QSettings().value(QStringLiteral("doc/defaultUnits"), QStringLiteral("mm")).toString();
                         if (u != QLatin1String("mm")) (void)session_.run(doc::kCmdUnits, {{"unit", u.toStdString()}});
@@ -2135,6 +2142,7 @@ bool MainWindow::saveAs() {
 bool MainWindow::saveTo(const QString& path) {
   try {
     session_.save(path.toStdString());
+    removeRecovery();   // saved: the autosaved copy is not needed
     noteRecent(path);
     statusBar()->showMessage(tr("Saved %1").arg(path), 3000);
     return true;
@@ -2170,8 +2178,119 @@ void MainWindow::runScript() {
 void MainWindow::closeEvent(QCloseEvent* e) {
   if (editor_) cancelSketch();
   if (active_) active_->reject();
-  if (maybeSave()) e->accept();
-  else e->ignore();
+  if (maybeSave()) {
+    removeRecovery();   // closed on purpose: nothing to recover
+    e->accept();
+  } else {
+    e->ignore();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Autosave and recovery: while the design has unsaved changes, a copy is
+// written every few minutes to ~/.local/share/tessera/recovery (one file per
+// running Tessera). Saving or closing removes it; a copy left by a Tessera
+// that did not close (a crash, a power cut) is offered at the next start.
+
+QString MainWindow::recoveryDir() {
+  const QByteArray x = qgetenv("XDG_DATA_HOME");
+  const QString base = !x.isEmpty() ? QString::fromLocal8Bit(x) : QDir::homePath() + QStringLiteral("/.local/share");
+  return base + QStringLiteral("/tessera/recovery");
+}
+
+void MainWindow::enableAutosave(bool offer) {
+  recoveryFile_ = recoveryDir() + QStringLiteral("/%1.tsr").arg(QCoreApplication::applicationPid());
+  if (!autosave_) {
+    autosave_ = new QTimer(this);
+    connect(autosave_, &QTimer::timeout, this, [this] { autosaveNow(); });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+      if (!session_.document().isModified()) removeRecovery();
+    });
+  }
+  const int minutes = QSettings().value(QStringLiteral("autosave/minutes"), 3).toInt();
+  if (minutes > 0) autosave_->start(minutes * 60 * 1000);
+  else autosave_->stop();
+  if (offer) QTimer::singleShot(300, this, [this] { offerRecovery(); });
+}
+
+void MainWindow::autosaveNow() {
+  if (recoveryFile_.isEmpty() || editor_ || active_ || session_.document().hasOpenTransaction()) return;
+  if (!session_.document().isModified()) {   // saved, new or just opened: no copy to keep
+    removeRecovery();
+    return;
+  }
+  QDir().mkpath(recoveryDir());
+  try {
+    session_.saveCopy(recoveryFile_.toStdString());
+    QFile meta(QString(recoveryFile_).replace(QStringLiteral(".tsr"), QStringLiteral(".json")));
+    if (meta.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+      const QString original = session_.path() ? qs(session_.path()->string()) : QString();
+      meta.write(QJsonDocument(QJsonObject{{QStringLiteral("file"), original},
+                                           {QStringLiteral("time"), QDateTime::currentDateTime().toString(Qt::ISODate)}})
+                     .toJson());
+    }
+  } catch (const std::exception& e) {
+    statusBar()->showMessage(tr("Autosave failed: %1").arg(qs(e.what())), 5000);
+  }
+}
+
+void MainWindow::removeRecovery() {
+  if (recoveryFile_.isEmpty()) return;
+  QFile::remove(recoveryFile_);
+  QFile::remove(QString(recoveryFile_).replace(QStringLiteral(".tsr"), QStringLiteral(".json")));
+}
+
+void MainWindow::offerRecovery() {
+  QDir dir(recoveryDir());
+  struct Found {
+    QString tsr, original;
+    QDateTime time;
+  };
+  std::vector<Found> found;
+  for (const QFileInfo& fi : dir.entryInfoList({QStringLiteral("*.tsr")}, QDir::Files)) {
+    const QString pid = fi.completeBaseName();
+    if (pid == QString::number(QCoreApplication::applicationPid())) continue;
+    if (QFileInfo::exists(QStringLiteral("/proc/") + pid)) continue;   // that Tessera is still running
+    QFile meta(fi.absolutePath() + QLatin1Char('/') + pid + QStringLiteral(".json"));
+    QJsonObject o;
+    if (meta.open(QIODevice::ReadOnly)) o = QJsonDocument::fromJson(meta.readAll()).object();
+    found.push_back({fi.absoluteFilePath(), o.value(QStringLiteral("file")).toString(),
+                     QDateTime::fromString(o.value(QStringLiteral("time")).toString(), Qt::ISODate)});
+  }
+  if (found.empty()) return;
+  std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.time > b.time; });
+  auto forget = [](const Found& f) {
+    QFile::remove(f.tsr);
+    QFile::remove(QString(f.tsr).replace(QStringLiteral(".tsr"), QStringLiteral(".json")));
+  };
+  const Found& newest = found.front();
+  const QString name = newest.original.isEmpty() ? tr("an unsaved design") : QFileInfo(newest.original).fileName();
+  QMessageBox box(QMessageBox::Question, tr("Recover Design"),
+                  tr("Tessera closed without saving %1 (autosaved %2).\nOpen the recovered copy?")
+                      .arg(name, newest.time.isValid() ? newest.time.toString(QStringLiteral("yyyy-MM-dd hh:mm")) : tr("earlier")),
+                  QMessageBox::NoButton, this);
+  QPushButton* open = box.addButton(tr("Open Recovered"), QMessageBox::AcceptRole);
+  QPushButton* discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+  box.addButton(tr("Later"), QMessageBox::RejectRole);
+  box.exec();
+  if (box.clickedButton() == static_cast<QAbstractButton*>(discard)) {
+    forget(newest);
+  } else if (box.clickedButton() == static_cast<QAbstractButton*>(open)) {
+    if (!maybeSave()) return;
+    try {
+      session_.open(newest.tsr.toStdString());
+      // Save goes where the design came from (or asks, for an unsaved one).
+      session_.setPath(newest.original.isEmpty() ? std::nullopt
+                                                 : std::optional<std::filesystem::path>(newest.original.toStdString()));
+      session_.document().markModified();
+      forget(newest);
+      viewport_->fitAll();
+      refresh();
+      statusBar()->showMessage(tr("Recovered %1: save it to keep it.").arg(name), 8000);
+    } catch (const std::exception& e) {
+      QMessageBox::warning(this, tr("Recover Design"), qs(e.what()));
+    }
+  }
 }
 
 } // namespace tsr::app

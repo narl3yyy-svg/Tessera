@@ -1467,6 +1467,14 @@ void MainWindow::showPreferences() {
   units->setCurrentText(s.value(QStringLiteral("doc/defaultUnits"), QStringLiteral("mm")).toString());
   gf->addRow(tr("Theme"), theme);
   gf->addRow(tr("Default units for new designs"), units);
+  auto* autosave = new QSpinBox;
+  autosave->setObjectName(QStringLiteral("autosaveMinutes"));
+  autosave->setRange(0, 60);
+  autosave->setSuffix(tr(" min"));
+  autosave->setSpecialValueText(tr("Off"));
+  autosave->setToolTip(tr("How often unsaved changes are copied for recovery after a crash (0: never)."));
+  autosave->setValue(s.value(QStringLiteral("autosave/minutes"), 3).toInt());
+  gf->addRow(tr("Autosave for recovery"), autosave);
   lay->addWidget(gen);
 
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -1479,6 +1487,8 @@ void MainWindow::showPreferences() {
   s.setValue(QStringLiteral("nav/constrainedOrbit"), orbit->currentIndex() == 1);
   s.setValue(QStringLiteral("nav/perspective"), camera->currentIndex() == 1);
   s.setValue(QStringLiteral("doc/defaultUnits"), units->currentText());
+  s.setValue(QStringLiteral("autosave/minutes"), autosave->value());
+  if (autosave_) enableAutosave(false);   // the new interval
   Theme::instance().apply(theme->currentIndex() == 0 ? Theme::Mode::Dark : Theme::Mode::Light);
   applyPreferences();
 }

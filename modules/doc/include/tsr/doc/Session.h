@@ -25,6 +25,10 @@ public:
   void open(const std::filesystem::path& path);   // throws DocumentError
   void save(const std::filesystem::path& path);   // throws DocumentError
   const std::optional<std::filesystem::path>& path() const { return path_; }
+  // Where Save writes (a design opened from recovery keeps its own file's path).
+  void setPath(std::optional<std::filesystem::path> p) { path_ = std::move(p); }
+  // A copy of the design (autosave): the path and the unsaved state stay.
+  void saveCopy(const std::filesystem::path& path) { doc_->save(path, false); }
 
   // Run a command start to finish. Returns empty on success, else the error.
   std::string run(const std::string& commandId, const Inputs& inputs = {});
