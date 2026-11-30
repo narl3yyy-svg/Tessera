@@ -87,7 +87,7 @@ never needs the network.
 | Emboss or engrave | *CREATE ▾ → Emboss*: the sketch's profiles (or the ones you click), then click the face; **Emboss** raises, **Deboss** sinks; *Wrap to Face* rolls them round a cylinder |
 | Copy a boss, pocket or hole | A pattern or *Mirror*, *Pattern Type* **Faces**, click all its faces (walls, floor or top), **OK** |
 | Cut only some bodies | Extrude with *Operation* Cut (or Join, Intersect): untick bodies under *Participant Bodies* |
-| Fill an enclosed space | *CREATE ▾ → Boundary Fill*: click the bodies around it (tick *Plane Tool* for a plane too); tick its cell in the *Cells* list (**Space** ticks the current row), **OK** |
+| Fill an enclosed space | *CREATE ▾ → Boundary Fill*: click the bodies around it (tick *Plane Tool* for a plane too); tick its cell in the *Cells* list (**Space** ticks the current row), or turn on *Select cells in the canvas* and click it, **OK** |
 | Make a material | *MODIFY ▾ → Physical Material*, pick one to start from, **New...**: name, density and look, **Save**; it is under *My Materials* (in `~/.local/share/tessera/materials.json`), and designs that use it carry a copy |
 | Put one part on another | *MODIFY ▾ → Align*: click a face, edge or point of the part that moves, then where it goes; *Flip* and *Angle* turn it |
 | Pick a plane beside faces | In Draft, Split Face and Replace Face, clicks pick faces; press **Select** beside the plane box, then click the plane or face |
