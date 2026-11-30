@@ -602,7 +602,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     QPolygonF lasso = lasso_;
     hideSelectionBox();
     if (glReady_) {
-      if (box && freeform_ && lasso.size() >= 3) polygonSelect(lasso << e->position(), e->modifiers());
+      if (box && paint_) afterAreaSelect(AIS_SelectionScheme_Add);
+      else if (box && freeform_ && lasso.size() >= 3) polygonSelect(lasso << e->position(), e->modifiers());
       else if (box) boxSelect(pressPos_, e->position(), e->modifiers());
       else clickSelect(e->position(), e->modifiers());
     }
@@ -633,8 +634,18 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
   if (leftDown_ && !cubePress_ && (e->buttons() & Qt::LeftButton) && ownsLeftButton() &&
       (boxDrag_ || (e->position() - pressPos_).manhattanLength() >= 5)) {
     holdTimer_->stop();
-    boxDrag_ = true;
-    showSelectionBox(pressPos_, e->position());
+    if (paint_) {
+      if (!boxDrag_) {
+        // A new stroke replaces the selection unless Shift is held.
+        if (!(e->modifiers() & Qt::ShiftModifier) && pickTypes_.empty()) context_->ClearSelected(false);
+        paintAt(pressPos_);
+      }
+      boxDrag_ = true;
+      paintAt(e->position());
+    } else {
+      boxDrag_ = true;
+      showSelectionBox(pressPos_, e->position());
+    }
   }
   if (!interactor_ && !pickTypes_.empty()) updateHoverHighlight(e->position());
   if (pickHint_) {
@@ -782,6 +793,21 @@ bool Viewport::onViewCube(const QPointF& pos) {
   const Graphic3d_Vec2i p = toPixels(pos);
   context_->MoveTo(p.x(), p.y(), view_, false);
   return context_->HasDetected() && !Handle(AIS_ViewCubeOwner)::DownCast(context_->DetectedOwner()).IsNull();
+}
+
+// Paint selection: what is under the cursor joins the selection (the edge
+// of the front face when the cursor is near one, else the face).
+void Viewport::paintAt(const QPointF& pos) {
+  if (!glReady_ || context_.IsNull()) return;
+  const Graphic3d_Vec2i p = toPixels(pos);
+  context_->MoveTo(p.x(), p.y(), view_, false);
+  Handle(SelectMgr_EntityOwner) owner = frontEdgeOwner();
+  if (owner.IsNull() && context_->HasDetected()) owner = context_->DetectedOwner();
+  if (owner.IsNull() || owner->IsSelected()) return;
+  AIS_NArray1OfEntityOwner owners(1, 1);
+  owners.SetValue(1, owner);
+  context_->Select(owners, AIS_SelectionScheme_Add);
+  updateView();
 }
 
 void Viewport::clickSelect(const QPointF& pos, Qt::KeyboardModifiers mods) {

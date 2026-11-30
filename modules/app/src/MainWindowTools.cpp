@@ -152,12 +152,18 @@ void MainWindow::buildUiCommands() {
   add("Select", "ui.windowSelect", "Window Selection", "select",
       "Dragging draws a box: left to right picks what is wholly inside, right to left what it touches.", "", [this] {
         viewport_->setFreeformSelect(false);
+        viewport_->setPaintSelect(false);
         statusBar()->showMessage(tr("Window selection."), 3000);
       });
   add("Select", "ui.freeformSelect", "Freeform Selection", "select",
       "Dragging draws a free outline; what lies inside it is picked.", "", [this] {
         viewport_->setFreeformSelect(true);
         statusBar()->showMessage(tr("Freeform selection: drag an outline round what to pick."), 3000);
+      });
+  add("Select", "ui.paintSelect", "Paint Selection", "select",
+      "Dragging adds every face or edge the cursor passes over.", "", [this] {
+        viewport_->setPaintSelect(true);
+        statusBar()->showMessage(tr("Paint selection: drag across the faces or edges to pick."), 3000);
       });
   add("Select", "ui.filterDefault", "No Selection Priority", "face", "The default: a click picks the face or edge under the cursor.", "",
       [this] { setSelectionFilter({TopAbs_FACE, TopAbs_EDGE}); });

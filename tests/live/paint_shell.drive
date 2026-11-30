@@ -1,0 +1,24 @@
+# Live: Paint Selection, then Shell: one drag from the top face across onto a
+# side face takes both as the open faces.
+waitfor tsr.feature.extrude
+wait 600
+vclick 0.05 0.95
+key s
+wait 300
+type Paint Selection
+wait 300
+key Return
+wait 300
+vclick 0.05 0.95
+key s
+wait 300
+type Shell
+wait 300
+key Return
+waitfor panelOk
+wait 400
+vdrag 0.5 0.34 0.65 0.65
+wait 600
+shot /tmp/live_paint_shell.png
+click panelOk
+wait 1000

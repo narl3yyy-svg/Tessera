@@ -181,7 +181,16 @@ public:
   // True while a box's picks are being reported: they add, never toggle off.
   bool boxPicking() const { return boxPicking_; }
   // Freeform (lasso) selection instead of the window / crossing box.
-  void setFreeformSelect(bool on) { freeform_ = on; }
+  void setFreeformSelect(bool on) {
+    freeform_ = on;
+    if (on) paint_ = false;
+  }
+  // Paint selection: a drag adds every face or edge the cursor passes over.
+  void setPaintSelect(bool on) {
+    paint_ = on;
+    if (on) freeform_ = false;
+  }
+  bool paintSelect() const { return paint_; }
   bool freeformSelect() const { return freeform_; }
   // Selects what lies inside a polygon (widget coordinates), as a lasso drag does.
   void polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods);
@@ -450,6 +459,8 @@ private:
   bool boxPicking_ = false;
   bool freeform_ = false;
   QPolygonF lasso_;
+  bool paint_ = false;
+  void paintAt(const QPointF& pos);
   bool glReady_ = false;
   bool fittedOnce_ = false;
   QString reason_;
