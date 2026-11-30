@@ -3320,6 +3320,7 @@ bool SketchEditor::hudTool() const {
     case Tool::Ellipse:
     case Tool::TwoPointCircle:
     case Tool::ThreePointRectangle:
+    case Tool::OverallSlot:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3373,7 +3374,8 @@ void SketchEditor::ensureHud() {
     case Tool::Slot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
     case Tool::Ellipse: fields = {{HudField::Length, tr("Major radius")}, {HudField::Length, tr("Minor radius")}}; break;
     case Tool::TwoPointCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
-    case Tool::ThreePointRectangle: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
+    case Tool::ThreePointRectangle:
+    case Tool::OverallSlot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
@@ -3541,6 +3543,22 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double len = hudLocked(0) ? hudValue(0) : dist;
       return {a.x + ux * len, a.y + uy * len};
     }
+    case Tool::OverallSlot: {
+      // The overall length, then the width (the click half of it across).
+      if (steps_.size() == 1) {
+        const double len = hudLocked(0) ? hudValue(0) : dist;
+        return {a.x + ux * len, a.y + uy * len};
+      }
+      const Pick& e1 = steps_[0];
+      const Pick& e2 = steps_[1];
+      const double len = std::hypot(e2.x - e1.x, e2.y - e1.y);
+      if (len < 1e-12) return {x, y};
+      const double nx = -(e2.y - e1.y) / len, ny = (e2.x - e1.x) / len;
+      const double across = (x - e1.x) * nx + (y - e1.y) * ny;
+      const double half = hudLocked(1) ? hudValue(1) / 2 : std::abs(across);
+      const double side = across < 0 ? -1 : 1;
+      return {(e1.x + e2.x) / 2 + nx * half * side, (e1.y + e2.y) / 2 + ny * half * side};
+    }
     case Tool::ThreePointRectangle: {
       // The first side (its length), then the width across it, on the cursor's side.
       if (steps_.size() == 1) {
@@ -3590,6 +3608,18 @@ void SketchEditor::updateHud(double x, double y) {
     case Tool::TwoPointCircle:
       live = {{dist, {(a.x + x) / 2 + off, (a.y + y) / 2 + off}}};
       break;
+    case Tool::OverallSlot: {
+      const Pick& e1 = steps_.front();
+      if (steps_.size() == 1) {
+        live = {{dist, {(e1.x + x) / 2, (e1.y + y) / 2 + off}}, {0.0, {e1.x - off * 3, e1.y - off}}};
+      } else {
+        const Pick& e2 = steps_[1];
+        const double len = std::hypot(e2.x - e1.x, e2.y - e1.y);
+        const double half = len > 1e-12 ? std::abs((x - e1.x) * -(e2.y - e1.y) / len + (y - e1.y) * (e2.x - e1.x) / len) : 0.0;
+        live = {{len, {(e1.x + e2.x) / 2, (e1.y + e2.y) / 2 - off}}, {2 * half, {x + off, y + off}}};
+      }
+      break;
+    }
     case Tool::ThreePointRectangle: {
       const Pick& p0 = steps_.front();
       if (steps_.size() == 1) {

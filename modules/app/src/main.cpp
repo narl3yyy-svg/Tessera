@@ -972,6 +972,30 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       if (std::abs(total - 8.0) > 1e-6) return fail("3-point rectangle size");
     }
     ed->undo();
+    // Overall Slot: 40 mm long overall, 10 mm wide.
+    ed->setTool(Tool::OverallSlot);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    ed->clickAt(10, 10);
+    ed->hoverAt(11, 10);
+    auto* lenS = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudLength"));
+    auto* widS = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudWidth"));
+    if (!lenS || !widS) return fail("overall slot size boxes");
+    lenS->setText(QStringLiteral("40"));
+    emit lenS->textEdited(lenS->text());
+    key(lenS, Qt::Key_Return);
+    ed->hoverAt(12, 10.3);
+    widS->setText(QStringLiteral("10"));
+    emit widS->textEdited(widS->text());
+    key(widS, Qt::Key_Return);
+    {
+      const auto& sk4 = ed->sketch();
+      double rad = 0;
+      for (size_t i = 4; i < sk4.entities.size(); ++i)
+        if (sk4.entities[i].type == tsr::sketch::EntityType::Arc) rad = sk4.entities[i].radius;
+      if (sk4.entities.size() != 9 || std::abs(rad - 0.5) > 1e-6) return fail("overall slot from its size boxes");
+    }
+    ed->undo();
     ed->setTool(Tool::Select);
   }
   if (!w.finishSketch()) return fail("finish rectangle sketch");
