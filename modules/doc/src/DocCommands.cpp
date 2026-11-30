@@ -5540,7 +5540,7 @@ public:
     Json js = {{"t", t}, {"r", getReal(in, "bendRadius")}, {"k", getReal(in, "kFactor")},
                {"walls", Json::array({{{"n", vecJson(n.XYZ())}, {"c", vecJson(gp_XYZ(c.x, c.y, c.z))},
                                        {"m", trsfJson(gp_Trsf())}}})}};
-    doc.setBodySheet(name, js.dump(), plate);
+    doc.setBodySheet(name, js.dump(), plate, plate);
   }
 
 private:
@@ -5655,7 +5655,7 @@ public:
     }
     for (const auto& [a, b] : cf.bendLines) bends.push_back({a.x, a.y, a.z, b.x, b.y, b.z});
     const Json js = {{"t", t}, {"r", r}, {"k", k}, {"walls", walls}, {"bends", bends}};
-    doc.setBodySheet(name, js.dump(), cf.flat);
+    doc.setBodySheet(name, js.dump(), cf.flat, cf.folded);
   }
 
 private:
@@ -5716,6 +5716,8 @@ public:
     const double t = js.value("t", 0.1), r = js.value("r", 0.1), k = js.value("k", 0.44);
     TopoDS_Shape shape = doc.body(name)->shape;
     TopoDS_Shape flat = doc.body(name)->flat;
+    const TopoDS_Shape before = shape;
+    const TopoDS_Shape nominalBefore = doc.body(name)->sheetFolded.IsNull() ? before : doc.body(name)->sheetFolded;
     std::vector<TopoDS_Shape> edges;
     try {
       edges = kernel::resolveEdges(shape, getString(in, "edges"));
@@ -5797,7 +5799,16 @@ public:
                              {"m", trsfJson(toFlat)}});
     }
     doc.replaceBody(name, shape);
-    doc.setBodySheet(name, js.dump(), flat);
+    // The sheet as its features made it: what this flange added, on the sheet
+    // as it was before any holes or cuts.
+    TopoDS_Shape nominal = nominalBefore;
+    try {
+      const TopoDS_Shape added = kernel::boolean(kernel::BooleanOp::Cut, shape, before);
+      nominal = kernel::boolean(kernel::BooleanOp::Join, nominalBefore, added);
+    } catch (const kernel::KernelError&) {
+      nominal = shape;
+    }
+    doc.setBodySheet(name, js.dump(), flat, nominal);
   }
 
 private:
@@ -5831,6 +5842,37 @@ public:
     const auto b = doc.body(bodyName(in, doc));
     if (!b || b->flat.IsNull()) throw CommandError("Body: it is not a sheet metal body (make it with Flange)");
     TopoDS_Shape flat = b->flat;
+    // Holes and cuts made after the flanges: what is missing from the sheet as
+    // its features left it, piece by piece, laid flat with the wall it is in.
+    if (!b->sheetFolded.IsNull()) {
+      try {
+        const Json js = Json::parse(b->sheet);
+        const double t = js.value("t", 0.1);
+        const TopoDS_Shape removed = kernel::boolean(kernel::BooleanOp::Cut, b->sheetFolded, b->shape);
+        for (TopExp_Explorer ex(removed, TopAbs_SOLID); ex.More(); ex.Next()) {
+          const auto mp = kernel::massProperties(ex.Current());
+          if (mp.volume < 1e-9) continue;
+          const gp_XYZ p(mp.centerOfMass.x, mp.centerOfMass.y, mp.centerOfMass.z);
+          int best = -1;
+          double bestD = 1e300;
+          for (size_t i = 0; i < js["walls"].size(); ++i) {
+            const Json& w = js["walls"][i];
+            const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
+            if (std::abs((p - c).Dot(n)) > t * 0.75) continue;   // not within this wall's thickness
+            const double d = (p - c).Modulus();
+            if (d < bestD) {
+              bestD = d;
+              best = static_cast<int>(i);
+            }
+          }
+          if (best < 0) continue;   // in a bend: left out of the flat
+          const TopoDS_Shape laid =
+              BRepBuilderAPI_Transform(ex.Current(), trsfOf(js["walls"][best]["m"]), true).Shape();
+          flat = kernel::boolean(kernel::BooleanOp::Cut, flat, laid);
+        }
+      } catch (const std::exception&) {
+      }
+    }
     // Bend centre lines drawn on the flat (Bend Lines off: plain).
     if (!in.count("bendLines") || getBool(in, "bendLines")) {
       std::vector<std::pair<kernel::Vec3, kernel::Vec3>> lines;

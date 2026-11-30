@@ -96,6 +96,7 @@ struct Body {
   // ordinary body, and the body laid flat (Flat Pattern).
   std::string sheet;
   TopoDS_Shape flat;
+  TopoDS_Shape sheetFolded;   // the body as its sheet metal features left it (before holes and cuts)
 };
 
 // Physical materials: name and density (g/cm^3).
@@ -283,7 +284,8 @@ public:
   void removeBody(const std::string& name);
   std::string nextBodyName() const;   // "Body<n>", n above every existing number
   // Sheet metal state of a body (Body::sheet, Body::flat); empty json clears it.
-  void setBodySheet(const std::string& name, const std::string& json, const TopoDS_Shape& flat);
+  void setBodySheet(const std::string& name, const std::string& json, const TopoDS_Shape& flat,
+                    const TopoDS_Shape& folded = {});
 
   std::vector<SketchRecord> sketches() const;
   std::optional<SketchRecord> sketch(const std::string& name) const;
@@ -440,6 +442,7 @@ private:
       TopoDS_Shape shape;
       std::string sheet;
       TopoDS_Shape flat;
+      TopoDS_Shape folded;
     };
     std::vector<StepBody> bodies;
     std::vector<SketchRecord> sketches;

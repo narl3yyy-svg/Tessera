@@ -77,4 +77,23 @@ try:
     raise AssertionError("flange on a plain box accepted")
 except RuntimeError as e:
     assert "sheet metal" in str(e), e
+
+# Holes cut after the flanges show in the flat: one through the base, one
+# through the wall (laid flat with it).
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}],
+    "constraints": []}))
+cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1", height=1.0)
+cmd("tsr.primitive.cylinder", diameter=0.5, height=1.0, x=2.0, y=1.5, z=-0.5, operation="Cut", target="Body1")
+cmd("tsr.sketch.create", plane="XZ", data=json.dumps({
+    "points": [[0, 0], [2, -0.6]], "entities": [{"type": "circle", "c": 1, "r": 0.2}], "constraints": []}))
+cmd("tsr.feature.extrude", sketch="Sketch2", direction="Symmetric", distance=1.0, operation="Cut", target="Body1")
+holed = vol("Body1")
+cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+near(vol("Body2"), holed)   # K = 0.5: the flat has the same volume, holes and all
+assert tsr.mass_properties("Body2")["faces"] == 6 + 2 + 1, tsr.mass_properties("Body2")
 print("sheet metal: OK")
