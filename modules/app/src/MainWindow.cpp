@@ -692,6 +692,7 @@ void MainWindow::buildRibbon() {
           btn->setText(e.name);
           setIcon(btn, e.icon);
           btn->setIconSize(QSize(30, 30));
+          btn->setProperty("ribbonButton", true);   // shrinks when the window is narrow (fitRibbon)
           btn->setToolButtonStyle(Qt::ToolButtonIconOnly);
           btn->setAutoRaise(true);
           btn->setToolTip(tip);
@@ -789,6 +790,20 @@ QWidget* MainWindow::ribbonPage(QWidget* page) {
   scroll->installEventFilter(this);
   scroll->viewport()->installEventFilter(this);
   return scroll;
+}
+
+// A ribbon page wider than the window: its panel buttons get smaller icons
+// (30, 24, then 20 px) until the panels fit; any that still do not scroll.
+void MainWindow::fitRibbon(QScrollArea* scroll) {
+  QWidget* page = scroll ? scroll->widget() : nullptr;
+  if (!page) return;
+  const auto buttons = page->findChildren<QToolButton*>();
+  for (int size : {30, 24, 20}) {
+    for (QToolButton* b : buttons)
+      if (b->property("ribbonButton").toBool()) b->setIconSize(QSize(size, size));
+    page->layout()->activate();
+    if (page->minimumSizeHint().width() <= scroll->width()) break;
+  }
 }
 
 void MainWindow::buildNavBar() {
@@ -1075,6 +1090,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     if (active_) placeDialog(active_);
     if (palette_) placeDialog(palette_);
   }
+  if (e->type() == QEvent::Resize)
+    if (auto* scroll = qobject_cast<QScrollArea*>(watched)) fitRibbon(scroll);
   if (e->type() == QEvent::Wheel) {
     // A ribbon too wide for the window scrolls sideways with the wheel.
     QWidget* w = qobject_cast<QWidget*>(watched);

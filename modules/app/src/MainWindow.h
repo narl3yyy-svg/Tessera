@@ -23,6 +23,7 @@
 
 class QTabWidget;
 class QTreeWidget;
+class QScrollArea;
 class QTreeWidgetItem;
 class QFrame;
 class QListWidget;
@@ -106,7 +107,8 @@ protected:
 private:
   void buildAppBar();
   void buildRibbon();
-  QWidget* ribbonPage(QWidget* page);   // wraps a ribbon tab so it scrolls when the window is narrow
+  QWidget* ribbonPage(QWidget* page);
+  void fitRibbon(QScrollArea* scroll);   // wraps a ribbon tab so it scrolls when the window is narrow
   void buildNavBar();
   void buildShortcuts();
   CommandDialog* showDialog(std::unique_ptr<CommandSession> cmd);
