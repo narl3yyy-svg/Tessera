@@ -697,7 +697,8 @@ void SketchEditor::projectSurfacePick(double x, double y, const QPointF& widgetP
     const bool already = std::any_of(picks_.begin(), picks_.end(), [&](const auto& p) { return p.hit.index == h.index; });
     if (!already) picks_.push_back({h, x, y});
     rebuild();
-    emit message(tr("%n curve(s) to project: click more, or press Enter.", nullptr, static_cast<int>(picks_.size())));
+    emit message(tr("%n curve(s) to project: click more, or press Enter (Shift+Enter: to the closest point).", nullptr,
+                    static_cast<int>(picks_.size())));
     return;
   }
   if (!view_) return;
@@ -716,12 +717,12 @@ void SketchEditor::projectSurfacePick(double x, double y, const QPointF& widgetP
   emit message(tr("Face picked. Click more faces, or the sketch curves to project."));
 }
 
-bool SketchEditor::projectToSurfaceNow() {
+bool SketchEditor::projectToSurfaceNow(bool closest) {
   if (tool_ != Tool::ProjectSurface || surfaceFaces_.IsNull() || picks_.empty()) return false;
   std::vector<int> ids;
   for (const auto& p : picks_) ids.push_back(p.hit.index);
   checkpoint();
-  const int n = sketch::projectToSurface(sk_, frame_, surfaceFaces_, ids);
+  const int n = sketch::projectToSurface(sk_, frame_, surfaceFaces_, ids, closest);
   picks_.clear();
   surfaceFaces_.Nullify();
   if (n == 0) {
@@ -3606,7 +3607,8 @@ bool SketchEditor::keyPress(QKeyEvent* e) {
     emit message(tr("Mirror: click the mirror line."));
     return true;
   }
-  if (tool_ == Tool::ProjectSurface && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && projectToSurfaceNow())
+  if (tool_ == Tool::ProjectSurface && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) &&
+      projectToSurfaceNow(e->modifiers() & Qt::ShiftModifier))
     return true;
   if ((tool_ == Tool::Spline || tool_ == Tool::ControlSpline) && steps_.size() >= 2 &&
       (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) {

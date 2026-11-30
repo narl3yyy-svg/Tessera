@@ -143,7 +143,7 @@ private:
   };
   TopoDS_Shape surfaceFaces_;   // Project to Surface: the faces picked so far
   void projectSurfacePick(double x, double y, const QPointF& widgetPos);
-  bool projectToSurfaceNow();
+  bool projectToSurfaceNow(bool closest = false);   // closest: to the nearest point of the faces
   bool sketch3d_ = false;
   std::optional<std::array<double, 3>> snap3d_;   // this click: a body corner (x, y, height)
   void press2d(double x, double y, Qt::KeyboardModifiers mods, const QPointF& widgetPos);

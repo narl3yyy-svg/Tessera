@@ -41,4 +41,18 @@ try:
     raise AssertionError("projected nothing yet accepted")
 except RuntimeError as e:
     assert "nothing" in str(e), e
+
+# Closest Point: a line off to the side of the sphere (not over it) still
+# lands on it, each point going to the nearest point of the surface.
+side = {"points": [[0, 0], [5, -1], [5, 1]], "entities": [{"type": "line", "p": [1, 2]}]}
+out = json.loads(tsr.sketch_project_to_surface(json.dumps(side), "XY", "Body1", (2, 0, 0), [0], offset=0.0,
+                                               closest=True))
+made = [e for e in out["entities"] if e.get("included")]
+assert len(made) == 1, out["entities"]
+P = out["points"]
+for k in made[0].get("fit") or []:
+    p = P[k]
+    x, y, z = p[0], p[1], (p[2] if len(p) > 2 else 0.0)
+    assert abs(math.sqrt(x * x + y * y + z * z) - 2) < 1e-3, (x, y, z)
+    assert x > 1.5, (x, y, z)   # on the side facing the line
 print("project to surface: OK")

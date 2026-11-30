@@ -89,7 +89,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Project to Surface
 
-- Curves are projected along the sketch normal (both ways) onto the picked faces; Fusion's "closest point" and custom-direction options are not there yet. The result is fixed reference geometry (like Include 3D Geometry) and does not follow later changes to the curves or the body.
+- Curves are projected along the sketch normal (both ways) onto the picked faces (Enter), or each point to the nearest point of the faces (Shift+Enter: Closest Point); there is no custom direction. The result is fixed reference geometry (like Include 3D Geometry) and does not follow later changes to the curves or the body.
 
 ## Curvature (G2)
 

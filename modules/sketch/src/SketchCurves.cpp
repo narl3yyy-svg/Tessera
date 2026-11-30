@@ -8,6 +8,14 @@
 #include <BRep_Tool.hxx>
 #include <TopExp_Explorer.hxx>
 #include <BRepProj_Projection.hxx>
+#include <Geom_BSplineCurve.hxx>
+#include <TColgp_HArray1OfPnt.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <GeomAPI_PointsToBSpline.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
 #include <GeomAPI.hxx>
 #include <Geom2dAPI_InterCurveCurve.hxx>
 #include <Geom2dAPI_ProjectPointOnCurve.hxx>
@@ -338,13 +346,45 @@ std::string setSplineHandle(Sketch& s, int spline, int index, double tx, double 
   return {};
 }
 
-int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, const std::vector<int>& entities) {
+int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, const std::vector<int>& entities,
+                     bool closest) {
   if (faces.IsNull()) return 0;
   std::vector<TopoDS_Edge> made;
   for (int id : entities) {
     if (id < 0 || id >= static_cast<int>(s.entities.size()) || s.entities[id].included) continue;
     const TopoDS_Shape c = curve(s, frame, id);
     if (c.IsNull()) continue;
+    if (closest) {
+      // Each curve: points along it moved to the nearest point of the faces,
+      // a smooth curve through them.
+      for (TopExp_Explorer ex(c, TopAbs_EDGE); ex.More(); ex.Next()) {
+        try {
+          BRepAdaptor_Curve ec(TopoDS::Edge(ex.Current()));
+          const int n = 40;
+          TColgp_Array1OfPnt pts(1, n + 1);
+          for (int k = 0; k <= n; ++k) {
+            const gp_Pnt p = ec.Value(ec.FirstParameter() + (ec.LastParameter() - ec.FirstParameter()) * k / n);
+            BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), faces);
+            if (!d.IsDone() || d.NbSolution() == 0) throw Standard_Failure("no closest point");
+            pts.SetValue(k + 1, d.PointOnShape2(1));
+          }
+          const bool closed = pts(1).Distance(pts(n + 1)) < 1e-7;
+          if (closed) {
+            TColgp_Array1OfPnt open(1, n);
+            for (int k = 1; k <= n; ++k) open.SetValue(k, pts(k));
+            Handle(TColgp_HArray1OfPnt) h = new TColgp_HArray1OfPnt(open);
+            GeomAPI_Interpolate interp(h, true, 1e-7);
+            interp.Perform();
+            if (interp.IsDone()) made.push_back(BRepBuilderAPI_MakeEdge(interp.Curve()).Edge());
+          } else {
+            GeomAPI_PointsToBSpline fit(pts, 3, 8, GeomAbs_C2, 1e-6);
+            if (fit.IsDone()) made.push_back(BRepBuilderAPI_MakeEdge(fit.Curve()).Edge());
+          }
+        } catch (const Standard_Failure&) {
+        }
+      }
+      continue;
+    }
     try {
       // Straight along the sketch normal (both ways), onto the faces.
       BRepProj_Projection proj(c, faces, frame.Direction());
