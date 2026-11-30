@@ -5431,7 +5431,11 @@ public:
                    sketchInput(), profilesInput(),
                    choice("continuity", "Continuity", {"Connected", "Tangent"},
                           "Connected: the patch only touches the faces round the opening. Tangent: it meets them "
-                          "smoothly (Edges only).")};
+                          "smoothly (Edges only)."),
+                   {.id = "guides", .label = "Guide curves", .tooltip = "A sketch (a 3D sketch too) whose curves the "
+                    "fill passes through inside the opening. Empty: none.",
+                    .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true,
+                    .visibleWhen = "source=Edges"}};
     def_.inputs[1].visibleWhen = "source=Edges";
     def_.inputs[5].visibleWhen = "source=Edges";
     def_.inputs[3].visibleWhen = "source=Sketch";
@@ -5478,7 +5482,13 @@ public:
       const TopoDS_Shape body = doc.body(bodyName(in, doc))->shape;
       const auto edges = kernel::resolveEdges(body, getString(in, "edges"));
       const bool tangent = in.count("continuity") && getString(in, "continuity") == "Tangent";
-      storeSurface(doc, tangent ? kernel::patchTangent(body, edges) : kernel::patch(edges), "Patch");
+      std::vector<TopoDS_Shape> guides;
+      if (in.count("guides") && !getString(in, "guides").empty()) {
+        const auto g = doc.sketch(getString(in, "guides"));
+        if (!g) throw CommandError("Guide curves: '" + getString(in, "guides") + "' does not exist");
+        guides.push_back(sketch::curves(sketch::Sketch::fromJson(g->data), doc.planeFrame(g->plane, g->offset), false));
+      }
+      storeSurface(doc, tangent ? kernel::patchTangent(body, edges, guides) : kernel::patch(edges, guides), "Patch");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     } catch (const sketch::SketchError& e) {

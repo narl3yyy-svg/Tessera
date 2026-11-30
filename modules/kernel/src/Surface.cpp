@@ -195,7 +195,7 @@ TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::ve
   });
 }
 
-TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary) {
+TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary, const std::vector<TopoDS_Shape>& guides) {
   return guarded("Patch", [&] {
     if (boundary.empty()) throw KernelError("Patch: click the edges round the opening (or pick a sketch profile)");
     Handle(TopTools_HSequenceOfShape) seq = new TopTools_HSequenceOfShape;
@@ -206,18 +206,24 @@ TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary) {
     if (wires->Length() != 1 || !BRep_Tool::IsClosed(TopoDS::Wire(wires->Value(1))))
       throw KernelError("Patch: the edges must form one closed loop");
     const TopoDS_Wire w = TopoDS::Wire(wires->Value(1));
-    // A flat loop: an exact plane.
-    BRepBuilderAPI_MakeFace flat(w, true);
-    if (flat.IsDone()) return TopoDS_Shape(flat.Face());
+    // A flat loop (and no guides): an exact plane.
+    if (guides.empty()) {
+      BRepBuilderAPI_MakeFace flat(w, true);
+      if (flat.IsDone()) return TopoDS_Shape(flat.Face());
+    }
     BRepOffsetAPI_MakeFilling fill;
     for (TopExp_Explorer ex(w, TopAbs_EDGE); ex.More(); ex.Next()) fill.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0);
+    for (const auto& g : guides)
+      for (TopExp_Explorer ex(g, TopAbs_EDGE); ex.More(); ex.Next())
+        fill.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0, false);   // inside: passed through, not a boundary
     fill.Build();
     if (!fill.IsDone()) throw KernelError("Patch: the kernel could not fill this loop");
     return fill.Shape();
   });
 }
 
-TopoDS_Shape patchTangent(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges) {
+TopoDS_Shape patchTangent(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges,
+                          const std::vector<TopoDS_Shape>& guides) {
   return guarded("Patch", [&] {
     if (edges.empty()) throw KernelError("Patch: click the edges round the opening");
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
@@ -230,6 +236,9 @@ TopoDS_Shape patchTangent(const TopoDS_Shape& body, const std::vector<TopoDS_Sha
       if (i == 0 || edgeFaces(i).IsEmpty()) throw KernelError("Patch: an edge is not on the body");
       fill.Add(TopoDS::Edge(e), TopoDS::Face(edgeFaces(i).First()), GeomAbs_G1);
     }
+    for (const auto& g : guides)
+      for (TopExp_Explorer ex(g, TopAbs_EDGE); ex.More(); ex.Next())
+        fill.Add(TopoDS::Edge(ex.Current()), GeomAbs_C0, false);
     fill.Build();
     if (!fill.IsDone()) throw KernelError("Patch: the kernel could not fill this loop smoothly");
     return fill.Shape();

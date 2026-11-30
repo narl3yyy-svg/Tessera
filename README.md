@@ -116,7 +116,6 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | **Sketch** | 3D sketch: a move triad for points, constraints in space; Project to Surface along a picked edge |
 | **Modify** | Setback fillet corners |
 | **Select** | Selection sets of sketch geometry |
-| **Surface** | Fill / Boundary surface |
 | **Sheet Metal** | Corner close / miter; cuts across bends carried through Refold |
 | **Drawings** | Breaks placed by hand; several auxiliary views per sheet |
 

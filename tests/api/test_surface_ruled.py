@@ -156,4 +156,19 @@ try:
     raise AssertionError("a join made a new body")
 except RuntimeError:
     pass
+# Patch with a guide curve (Fill): an open box's top filled through an arch
+# 10 mm above the rim across its middle.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}], "constraints": []}))
+cmd("tsr.surface.extrude", distance=1.0)
+cmd("tsr.construct.offsetPlane", plane="XZ", distance=-1.5)                       # y = 15 mm
+cmd("tsr.sketch.create", plane="Plane1", data=json.dumps({
+    "points": [[0, 1], [2, 2], [4, 1]], "entities": [{"type": "spline", "fit": [0, 1, 2]}], "constraints": []}))
+cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1;4,1.5,1;2,3,1;0,1.5,1", guides="Sketch2")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert mp("Body2")["area"] > 13.0, mp("Body2")
+assert abs(tsr.bounding_box("Body2")[1][2] - 2.0) < 0.05, tsr.bounding_box("Body2")
 print("surface ruled: OK")
