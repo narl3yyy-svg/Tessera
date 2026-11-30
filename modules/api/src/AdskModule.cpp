@@ -18,6 +18,7 @@
 #include "tsr/sketch/SketchGeometry.h"
 
 #include <cmath>
+#include <set>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <TopExp.hxx>
@@ -220,6 +221,33 @@ struct SketchPoint {
   std::string sketch;
   int index;
 };
+struct SketchDimensions {
+  std::string sketch;
+};
+struct SketchDimension {
+  std::string sketch;
+  int index;   // its constraint
+};
+struct ModelParameter {
+  std::string sketch;
+  int index;
+};
+enum class DimensionOrientations { Aligned = 0, Horizontal = 1, Vertical = 2 };
+// A free model parameter name (d1, d2 ...) for a new dimension.
+std::string nextDimensionName() {
+  const auto& doc = activeSession().document();
+  std::set<std::string> used;
+  for (const auto& m : doc.modelParameters()) used.insert(m.name);
+  for (const auto& u : doc.userParameters()) used.insert(u.name);
+  for (const auto& r : doc.sketches())
+    try {
+      for (const auto& c : nlohmann::json::parse(r.data).value("constraints", nlohmann::json::array()))
+        if (c.contains("name")) used.insert(c["name"].get<std::string>());
+    } catch (const std::exception&) {
+    }
+  for (int i = 1;; ++i)
+    if (!used.count("d" + std::to_string(i))) return "d" + std::to_string(i);
+}
 struct SketchFittedSplines {
   std::string sketch;
 };
@@ -596,8 +624,24 @@ void bindAdsk(py::module_& adsk) {
            },
            py::arg("index"));
 
-  py::class_<SketchLine>(fusion, "SketchLine");
-  py::class_<SketchCircle>(fusion, "SketchCircle");
+  auto entityOf = [](const std::string& sketchName, int index) {
+    const auto rec = activeSession().document().sketch(sketchName);
+    if (!rec) throw std::runtime_error("sketch no longer exists");
+    const auto es = nlohmann::json::parse(rec->data).value("entities", nlohmann::json::array());
+    if (index < 0 || index >= static_cast<int>(es.size())) throw std::runtime_error("curve no longer exists");
+    return es[index];
+  };
+  py::class_<SketchLine>(fusion, "SketchLine")
+      .def_property_readonly("startSketchPoint", [entityOf](const SketchLine& l) {
+        return SketchPoint{l.sketch, entityOf(l.sketch, l.index)["p"][0].get<int>()};
+      })
+      .def_property_readonly("endSketchPoint", [entityOf](const SketchLine& l) {
+        return SketchPoint{l.sketch, entityOf(l.sketch, l.index)["p"][1].get<int>()};
+      });
+  py::class_<SketchCircle>(fusion, "SketchCircle")
+      .def_property_readonly("centerSketchPoint", [entityOf](const SketchCircle& c) {
+        return SketchPoint{c.sketch, entityOf(c.sketch, c.index)["c"].get<int>()};
+      });
 
   py::class_<SketchLines>(fusion, "SketchLines")
       .def("addByTwoPoints",
@@ -617,6 +661,8 @@ void bindAdsk(py::module_& adsk) {
                for (int i = 0; i < 4; ++i) {
                  d["entities"].push_back({{"type", "line"}, {"p", {p[i], p[(i + 1) % 4]}}});
                  out.push_back(SketchLine{l.sketch, static_cast<int>(d["entities"].size() - 1)});
+                 // As the familiar rectangle: its sides kept level and upright.
+                 d["constraints"].push_back({{"type", i % 2 == 0 ? "horizontal" : "vertical"}, {"e", {out.back().index}}});
                }
                return out;
              });
@@ -632,6 +678,8 @@ void bindAdsk(py::module_& adsk) {
                for (int i = 0; i < 4; ++i) {
                  d["entities"].push_back({{"type", "line"}, {"p", {p[i], p[(i + 1) % 4]}}});
                  out.push_back(SketchLine{l.sketch, static_cast<int>(d["entities"].size() - 1)});
+                 // As the familiar rectangle: its sides kept level and upright.
+                 d["constraints"].push_back({{"type", i % 2 == 0 ? "horizontal" : "vertical"}, {"e", {out.back().index}}});
                }
                return out;
              });
@@ -676,6 +724,7 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("name", [](const Sketch& s) { return s.name; })
       .def_property_readonly("sketchCurves", [](const Sketch& s) { return SketchCurves{s.name}; })
       .def_property_readonly("sketchPoints", [](const Sketch& s) { return SketchPoints{s.name}; })
+      .def_property_readonly("sketchDimensions", [](const Sketch& s) { return SketchDimensions{s.name}; })
       .def_property_readonly("profiles", [](const Sketch& s) { return Profiles{s.name}; });
 
   py::class_<Sketches>(fusion, "Sketches")
@@ -811,7 +860,80 @@ void bindAdsk(py::module_& adsk) {
            },
            py::arg("input"));
 
-  py::class_<SketchPoint>(fusion, "SketchPoint");
+  py::class_<SketchPoint>(fusion, "SketchPoint")
+      .def_property_readonly("geometry", [](const SketchPoint& p) {
+        const auto rec = activeSession().document().sketch(p.sketch);
+        if (!rec) throw std::runtime_error("sketch no longer exists");
+        const auto pts = nlohmann::json::parse(rec->data).value("points", nlohmann::json::array());
+        if (p.index < 0 || p.index >= static_cast<int>(pts.size())) throw std::runtime_error("point no longer exists");
+        return Point3D{pts[p.index][0].get<double>(), pts[p.index][1].get<double>(), 0};
+      });
+  py::enum_<DimensionOrientations>(fusion, "DimensionOrientations")
+      .value("AlignedDimensionOrientation", DimensionOrientations::Aligned)
+      .value("HorizontalDimensionOrientation", DimensionOrientations::Horizontal)
+      .value("VerticalDimensionOrientation", DimensionOrientations::Vertical);
+  auto constraintOf = [](const std::string& sketchName, int index) {
+    const auto rec = activeSession().document().sketch(sketchName);
+    if (!rec) throw std::runtime_error("sketch no longer exists");
+    const auto cs = nlohmann::json::parse(rec->data).value("constraints", nlohmann::json::array());
+    if (index < 0 || index >= static_cast<int>(cs.size())) throw std::runtime_error("dimension no longer exists");
+    return cs[index];
+  };
+  py::class_<ModelParameter>(fusion, "ModelParameter")
+      .def_property_readonly("name", [constraintOf](const ModelParameter& m) {
+        return constraintOf(m.sketch, m.index).value("name", std::string());
+      })
+      .def_property_readonly("value", [constraintOf](const ModelParameter& m) {
+        return constraintOf(m.sketch, m.index).value("v", 0.0);
+      })
+      .def_property("expression",
+                    [constraintOf](const ModelParameter& m) {
+                      const auto c = constraintOf(m.sketch, m.index);
+                      if (c.contains("expr")) return c["expr"].get<std::string>();
+                      const bool angle = c.value("type", std::string()) == "angle";
+                      return formatQuantity(c.value("v", 0.0), angle ? Unit::Degree : Unit::Millimeter);
+                    },
+                    [](const ModelParameter& m, const std::string& e) {
+                      editSketch(m.sketch, [&](nlohmann::json& d, auto&) {
+                        d["constraints"][m.index]["expr"] = e;
+                        return 0;
+                      });
+                    });
+  py::class_<SketchDimension>(fusion, "SketchDimension")
+      .def_property_readonly("parameter", [](const SketchDimension& d) { return ModelParameter{d.sketch, d.index}; })
+      .def_property_readonly("value", [constraintOf](const SketchDimension& d) {
+        return constraintOf(d.sketch, d.index).value("v", 0.0);
+      });
+  py::class_<SketchDimensions>(fusion, "SketchDimensions")
+      .def("addDistanceDimension",
+           [](const SketchDimensions& s, const SketchPoint& a, const SketchPoint& b, DimensionOrientations o,
+              py::object /*textPoint*/) {
+             const std::string name = nextDimensionName();
+             return editSketch(s.sketch, [&](nlohmann::json& d, auto&) {
+               const auto& pa = d["points"][a.index];
+               const auto& pb = d["points"][b.index];
+               const double dx = pb[0].get<double>() - pa[0].get<double>(), dy = pb[1].get<double>() - pa[1].get<double>();
+               const char* type = o == DimensionOrientations::Horizontal ? "horizontalDistance"
+                                  : o == DimensionOrientations::Vertical ? "verticalDistance"
+                                                                         : "distance";
+               const double v = o == DimensionOrientations::Horizontal ? dx
+                                : o == DimensionOrientations::Vertical ? dy
+                                                                       : std::hypot(dx, dy);
+               d["constraints"].push_back({{"type", type}, {"p", {a.index, b.index}}, {"v", v}, {"name", name}});
+               return SketchDimension{s.sketch, static_cast<int>(d["constraints"].size() - 1)};
+             });
+           },
+           py::arg("pointOne"), py::arg("pointTwo"), py::arg("orientation"), py::arg("textPoint") = py::none())
+      .def("addDiameterDimension",
+           [](const SketchDimensions& s, const SketchCircle& c, py::object /*textPoint*/) {
+             const std::string name = nextDimensionName();
+             return editSketch(s.sketch, [&](nlohmann::json& d, auto&) {
+               const double r = d["entities"][c.index].value("r", 0.0);
+               d["constraints"].push_back({{"type", "diameter"}, {"e", {c.index}}, {"v", 2 * r}, {"name", name}});
+               return SketchDimension{s.sketch, static_cast<int>(d["constraints"].size() - 1)};
+             });
+           },
+           py::arg("entity"), py::arg("textPoint") = py::none());
   py::class_<SketchPoints>(fusion, "SketchPoints")
       .def("add",
            [](const SketchPoints& p, const Point3D& at) {

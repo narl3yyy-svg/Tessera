@@ -129,4 +129,27 @@ ci.operation = adsk.fusion.FeatureOperations.CutFeatureOperation
 ci.isKeepToolBodies = False
 root.features.combineFeatures.add(ci)
 assert root.bRepBodies.count == 1 and abs(root.bRepBodies.item(0).volume - 7.5) < 1e-9, root.bRepBodies.item(0).volume
+# Parametric: a rectangle's sides dimensioned, one driven by a user parameter.
+tsr.new_document()
+design = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct)
+root = design.rootComponent
+design.userParameters.add("width", adsk.core.ValueInput.createByString("40 mm"), "mm", "")
+s9 = root.sketches.add(root.xYConstructionPlane)
+r = s9.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(0, 0, 0), adsk.core.Point3D.create(4, 3, 0))
+dims = s9.sketchDimensions
+w = dims.addDistanceDimension(r[0].startSketchPoint, r[0].endSketchPoint,
+                              adsk.fusion.DimensionOrientations.HorizontalDimensionOrientation, adsk.core.Point3D.create(2, -1, 0))
+h = dims.addDistanceDimension(r[1].startSketchPoint, r[1].endSketchPoint,
+                              adsk.fusion.DimensionOrientations.VerticalDimensionOrientation, adsk.core.Point3D.create(5, 1.5, 0))
+w.parameter.expression = "width"
+assert w.parameter.expression == "width" and w.parameter.name.startswith("d"), (w.parameter.expression, w.parameter.name)
+assert abs(h.value - 3) < 1e-9
+root.features.extrudeFeatures.addSimple(s9.profiles.item(0), adsk.core.ValueInput.createByReal(1.0),
+                                        adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+assert abs(root.bRepBodies.item(0).volume - 12) < 1e-9
+design.userParameters.itemByName("width").expression = "60 mm"
+assert abs(root.bRepBodies.item(0).volume - 18) < 1e-6, root.bRepBodies.item(0).volume
+c = s9.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(2, 1.5, 0), 0.5)
+dd = dims.addDiameterDimension(c, adsk.core.Point3D.create(3, 3, 0))
+assert abs(dd.value - 1.0) < 1e-9 and c.centerSketchPoint.geometry.x == 2
 print("adsk sketch and extrude: OK")
