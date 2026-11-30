@@ -43,4 +43,22 @@ except RuntimeError as e:
     assert "do not cross" in str(e), e
 else:
     raise AssertionError("split with curves that miss the face")
+# Closest Point: a circle round a cylinder, wider than it, at half its
+# height. Carried along the sketch's normal it misses the side; laid on the
+# side at its nearest points it rings it, cutting the side in two.
+tsr.new_document()
+cmd("tsr.primitive.cylinder", diameter=4.0, height=2.0)
+ring = {"points": [[0, 0], [0, 0]], "entities": [{"type": "circle", "c": 1, "r": 3.0}]}
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(ring))
+before = tsr.mass_properties("Body1")
+try:
+    cmd("tsr.feature.splitFace", body="Body1", faces="2,0,0.5", tool="Sketch")
+    raise AssertionError("a ring that misses the side split it along the normal")
+except RuntimeError as e:
+    assert "do not cross" in str(e), e
+cmd("tsr.feature.splitFace", body="Body1", faces="2,0,0.5", tool="Sketch", splitType="Closest Point")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+after = tsr.mass_properties("Body1")
+assert after["faces"] > before["faces"], (before, after)
+assert abs(after["volume"] - before["volume"]) < 1e-9
 print("split face by sketch: OK")

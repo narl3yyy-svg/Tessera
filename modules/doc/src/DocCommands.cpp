@@ -4257,6 +4257,11 @@ public:
       def_.inputs.push_back({.id = "sketch", .label = "Sketch", .tooltip = "Its curves split the faces.",
                              .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true,
                              .visibleWhen = "tool=Sketch"});
+      InputDef splitType = choice("splitType", "Split Type", {"Along Vector", "Closest Point"},
+                                  "Along Vector: the curves carried along the sketch's normal onto the faces. Closest "
+                                  "Point: each curve laid on the faces at its nearest points.");
+      splitType.visibleWhen = "tool=Sketch";
+      def_.inputs.push_back(splitType);
       def_.inputs.push_back({.id = "toolBody", .label = "Tool body", .tooltip = "The body whose faces split them.",
                              .type = InputType::Body, .defaultValue = std::string{}, .optional = true,
                              .visibleWhen = "tool=Body"});
@@ -4307,7 +4312,10 @@ public:
         const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
         const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(rec->data), frame);
         const gp_Dir n = frame.Direction();
-        doc.replaceBody(name, kernel::splitFacesByCurves(shape, faces, curves, {n.X(), n.Y(), n.Z()}));
+        if (in.count("splitType") && getString(in, "splitType") == "Closest Point")
+          doc.replaceBody(name, kernel::splitFacesByCurvesClosest(shape, faces, curves));
+        else
+          doc.replaceBody(name, kernel::splitFacesByCurves(shape, faces, curves, {n.X(), n.Y(), n.Z()}));
       } else if (kind_ == Kind::Split && in.count("tool") && getString(in, "tool") == "Body") {
         const auto t = doc.body(in.count("toolBody") ? getString(in, "toolBody") : std::string());
         if (!t) throw CommandError("Tool body: choose the body to split with");

@@ -40,6 +40,7 @@
 #include <Contap_Contour.hxx>
 #include <Contap_Line.hxx>
 #include <BRepTopAdaptor_TopolTool.hxx>
+#include <BRepAlgo_NormalProjection.hxx>
 #include <BRepFeat_SplitShape.hxx>
 #include <Geom2dAPI_PointsToBSpline.hxx>
 #include <BRepLib.hxx>
@@ -2916,6 +2917,35 @@ TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<Topo
     return split.Shape();
   });
   if (cuts == 0) throw KernelError("Split Face: the sketch's curves do not cross those faces");
+  if (!isValid(result)) throw KernelError("Split Face: the faces could not be split along those curves");
+  return result;
+}
+
+TopoDS_Shape splitFacesByCurvesClosest(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces,
+                                       const TopoDS_Shape& curves) {
+  if (faces.empty()) throw KernelError("Split Face: select the faces to split");
+  if (curves.IsNull() || !TopExp_Explorer(curves, TopAbs_EDGE).More())
+    throw KernelError("Split Face: the sketch has no curves to split with");
+  int cuts = 0;
+  TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
+    BRepFeat_SplitShape split(body);
+    for (const auto& f : faces) {
+      BRepAlgo_NormalProjection proj(f);
+      for (TopExp_Explorer e(curves, TopAbs_EDGE); e.More(); e.Next()) proj.Add(e.Current());
+      proj.SetParams(1e-6, 1e-6, GeomAbs_C1, 14, 16);
+      proj.Build();
+      if (!proj.IsDone()) continue;
+      for (TopExp_Explorer e(proj.Projection(), TopAbs_EDGE); e.More(); e.Next()) {
+        split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(f));
+        ++cuts;
+      }
+    }
+    if (cuts == 0) return body;
+    split.Build();
+    if (!split.IsDone()) return TopoDS_Shape();
+    return split.Shape();
+  });
+  if (cuts == 0) throw KernelError("Split Face: the sketch's curves do not land on those faces");
   if (!isValid(result)) throw KernelError("Split Face: the faces could not be split along those curves");
   return result;
 }

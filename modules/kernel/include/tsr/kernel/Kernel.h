@@ -331,6 +331,10 @@ TopoDS_Shape splitFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape
 TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool);
 TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& curves,
                                 Vec3 dir);
+// Closest Point: each curve laid on the faces at its nearest points (a
+// normal projection), cutting them there.
+TopoDS_Shape splitFacesByCurvesClosest(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces,
+                                       const TopoDS_Shape& curves);
 
 enum class BooleanOp { Join, Cut, Intersect };
 // Boolean of `target` with `tool`, faces merged afterwards. Throws KernelError
