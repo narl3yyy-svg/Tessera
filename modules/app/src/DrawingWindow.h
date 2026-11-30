@@ -23,6 +23,7 @@ class QLabel;
 class QKeyEvent;
 class QCloseEvent;
 class QTabBar;
+class QSpinBox;
 
 namespace tsr::app {
 
@@ -202,6 +203,7 @@ private:
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   // Break: the middle of the Front and Top views left out (long parts).
   QCheckBox* break_ = nullptr;
+  QSpinBox* breakKeep_ = nullptr;   // % of the length kept at each end
   struct Break {
     double at = 0;        // view-plane x (cm) of the gap's middle, after the break
     double removed = 0;   // model length left out (cm)

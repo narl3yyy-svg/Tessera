@@ -43,6 +43,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTabBar>
+#include <QSpinBox>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QVBoxLayout>
@@ -318,8 +319,15 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   parts_ = check(tr("Parts list and balloons"), true);
   break_ = check(tr("Break long views (Front, Top)"), false);
   break_->setObjectName(QStringLiteral("breakViews"));
-  break_->setToolTip(tr("Leaves out the middle of the Front and Top views, keeping 30% of the length at each end; "
+  break_->setToolTip(tr("Leaves out the middle of the Front and Top views, keeping part of the length at each end; "
                         "dimensions across the break show the true length."));
+  breakKeep_ = new QSpinBox;
+  breakKeep_->setObjectName(QStringLiteral("breakKeep"));
+  breakKeep_->setRange(5, 45);
+  breakKeep_->setValue(30);
+  breakKeep_->setSuffix(QStringLiteral(" %"));
+  breakKeep_->setToolTip(tr("How much of the length each end keeps."));
+  form->addRow(tr("Break: keep at each end"), breakKeep_);
   section_ = new QComboBox;
   section_->setObjectName(QStringLiteral("section"));
   section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
@@ -374,6 +382,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   connect(break_, &QCheckBox::toggled, this, [this] {
+    projections_.clear();
+    rebuild();
+  });
+  connect(breakKeep_, &QSpinBox::valueChanged, this, [this] {
+    if (!break_->isChecked()) return;
     projections_.clear();
     rebuild();
   });
@@ -548,7 +561,8 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     // moved up to a small gap.
     const double len = p.box[2] - p.box[0];
     if (len > 1e-9) {
-      const double x0 = p.box[0] + 0.3 * len, x1 = p.box[2] - 0.3 * len, gap = 0.04 * len;
+      const double keep = breakKeep_ ? breakKeep_->value() / 100.0 : 0.3;
+      const double x0 = p.box[0] + keep * len, x1 = p.box[2] - keep * len, gap = 0.04 * len;
       const double shift = (x1 - x0) - gap;
       auto cut = [&](std::vector<kernel::Polyline2D>& lines) {
         std::vector<kernel::Polyline2D> out;
@@ -904,6 +918,7 @@ QString DrawingWindow::sheetState() const {
         QJsonObject{{QStringLiteral("parent"), auxes_[i].parent},
                     {QStringLiteral("a"), QJsonArray{auxes_[i].a.x(), auxes_[i].a.y()}},
                     {QStringLiteral("b"), QJsonArray{auxes_[i].b.x(), auxes_[i].b.y()}}};
+  o[QStringLiteral("breakKeep")] = breakKeep_->value();
   o[QStringLiteral("title")] = title_->text();
   o[QStringLiteral("number")] = number_->text();
   o[QStringLiteral("author")] = author_->text();
@@ -941,6 +956,11 @@ void DrawingWindow::restoreSheet(const QString& json) {
   index(angle_, "projection");
   const int baseBefore = base_->currentIndex();
   const bool breakBefore = break_->isChecked();
+  const int keepBefore = breakKeep_->value();
+  {
+    const QSignalBlocker quietKeep(breakKeep_);
+    breakKeep_->setValue(o.contains(QLatin1String("breakKeep")) ? o[QLatin1String("breakKeep")].toInt() : 30);
+  }
   base_->setCurrentIndex(std::clamp(o[QLatin1String("base")].toInt(), 0, base_->count() - 1));
   index(scaleBox_, "scale");
   index(section_, "section");
@@ -990,7 +1010,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   }
   quiet.clear();
   if (base_->currentIndex() != baseBefore) applyBaseView();
-  if (break_->isChecked() != breakBefore) projections_.clear();   // broken views drawn whole again, or the other way
+  if (break_->isChecked() != breakBefore || breakKeep_->value() != keepBefore) projections_.clear();   // broken views drawn whole again, or the other way
   projections_.erase(QStringLiteral("section"));
   rebuild();
 }
