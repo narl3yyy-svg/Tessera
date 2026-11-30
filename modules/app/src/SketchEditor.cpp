@@ -295,6 +295,15 @@ void SketchEditor::resetSteps() {
   clearPreview();
 }
 
+int SketchEditor::selectAllCurves() {
+  if (tool_ != Tool::Select) setTool(Tool::Select);
+  selection_.clear();
+  for (int i = 0; i < static_cast<int>(sk_.entities.size()); ++i)
+    if (!sk_.entities[i].projected) selection_.push_back(Hit{Hit::Entity, i});
+  rebuild();
+  return static_cast<int>(selection_.size());
+}
+
 void SketchEditor::escape() {
   if (valueBox_) {
     valueBox_->deleteLater();

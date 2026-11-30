@@ -101,7 +101,7 @@ never needs the network.
 | Command search | **S**: any command, and tools such as Drive Joints or Freeform Selection |
 | Marking menu | Right-click the canvas: Repeat, Undo, Sketch, Extrude, Hole, Press Pull, Fillet, Move/Copy in a ring, more below |
 
-**Shortcuts:** E Extrude · H Hole · Q Press Pull · F Fillet · M Move/Copy · A Appearance · I Measure · J Joint · Delete · Ctrl+Z / Ctrl+Y · Ctrl+A (select all bodies) · Ctrl+C / Ctrl+V (copy bodies; pasted in the same design they are placed with Move/Copy, into another design they come in as an Insert).
+**Shortcuts:** E Extrude · H Hole · Q Press Pull · F Fillet · M Move/Copy · A Appearance · I Measure · J Joint · Delete · Ctrl+Z / Ctrl+Y · Ctrl+A (select all bodies, or all curves of the sketch being edited) · Ctrl+C / Ctrl+V (copy bodies; pasted in the same design they are placed with Move/Copy, into another design they come in as an Insert).
 **In a sketch:** L Line · R Rectangle · C Circle · A Arc · D Dimension · T Trim · O Offset · P Project ·
 X Construction · Q Select · Enter finishes a spline · Esc cancels.
 

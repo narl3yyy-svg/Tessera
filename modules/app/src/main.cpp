@@ -266,6 +266,7 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return n;
   };
   const int tiedBefore = onCurve();
+  if (ed->selectAllCurves() != static_cast<int>(ed->sketch().entities.size())) return fail("sketch select all");
   ed->setTool(Tool::Trim);
   ed->clickAt(30.5, 0);   // on the line, inside the circle
   if (ed->sketch().entities.size() != before + 3) return fail("trim did not split the line");

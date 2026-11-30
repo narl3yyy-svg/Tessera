@@ -93,6 +93,8 @@ public:
   // selected is there (so the menu acts on it). True if anything is selected.
   bool selectAt(const QPointF& widgetPos);
   bool hasSelection() const { return !selection_.empty(); }
+  // Ctrl+A: every curve of the sketch selected (with the Select tool).
+  int selectAllCurves();
   // Esc: abandons the current drawing step, then the tool.
   // 3D Sketch (Sketch Palette): clicks snap to body corners anywhere in
   // space, so curves can leave the plane; double-click a point to set its height.
