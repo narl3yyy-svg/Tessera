@@ -50,4 +50,20 @@ try:
     raise AssertionError("an axis on a missing body")
 except RuntimeError as e:
     assert "axis" in str(e), e
+# A round face's axis: the same pegs round the cylinder's side face.
+tsr.new_document()
+cmd("tsr.primitive.cylinder", diameter=4.0, height=1.0, x=5.0, y=5.0)
+cmd("tsr.primitive.cylinder", diameter=0.4, height=2.0, x=6.5, y=5.0)
+cmd("tsr.feature.circularPattern", patternType="Bodies", body="Body2", axis="face:Body1|7,5,0.5", quantity=4,
+    result="New Bodies")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert count() == 5, count()
+opposite = [tsr.bounding_box("Body%d" % i) for i in range(3, 6)]
+assert any(abs((b[0][0] + b[1][0]) / 2 - 3.5) < 1e-6 for b in opposite), opposite
+# A flat face has no axis.
+try:
+    cmd("tsr.feature.circularPattern", patternType="Bodies", body="Body2", axis="face:Body1|5,5,1", quantity=4)
+    raise AssertionError("a flat face as an axis")
+except RuntimeError as e:
+    assert "round face" in str(e), e
 print("edge axes: OK")

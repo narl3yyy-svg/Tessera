@@ -799,6 +799,8 @@ void CommandDialog::pickAxis(const QString& name) {
     // A body edge shows as "Edge (Body1)".
     const QString label = name.startsWith(QLatin1String("edge:"))
                               ? tr("Edge (%1)").arg(name.mid(5).section(QLatin1Char('|'), 0, 0))
+                          : name.startsWith(QLatin1String("face:"))
+                              ? tr("Round face axis (%1)").arg(name.mid(5).section(QLatin1Char('|'), 0, 0))
                               : name;
     c->addItem(label, name);
     i = c->count() - 1;

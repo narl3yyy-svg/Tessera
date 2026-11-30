@@ -6,6 +6,7 @@
 #include "MainWindow.h"
 
 #include <QDateTime>
+#include <BRepAdaptor_Surface.hxx>
 
 #include <QGuiApplication>
 #include <QMenu>
@@ -597,7 +598,8 @@ void MainWindow::updateEdgePicking() {
   if (active_ && active_->hasVerticesInput()) types.push_back(TopAbs_VERTEX);
   // An axis field takes a body edge too (its line, or a round edge's axis),
   // while no faces or edges are being picked for something else.
-  if (active_ && active_->hasAxisInput() && types.empty() && !active_->picksBodies()) types.push_back(TopAbs_EDGE);
+  if (active_ && active_->hasAxisInput() && types.empty() && !active_->picksBodies())
+    types = {TopAbs_EDGE, TopAbs_FACE};   // an edge's line, or a round face's axis
   if (active_ && active_->hasJointOriginInput()) types = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
   if (active_ && active_->commandId() == QLatin1String(doc::kCmdHole) &&
       active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face"))
@@ -621,6 +623,25 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
     try {
       const std::string ref = kernel::completeEdgeReferences(shape, kernel::edgeReference(shape, toOriginal(body, edge)));
       active_->pickAxis(QStringLiteral("edge:") + body + QLatin1Char('|') + QString::fromStdString(ref));
+    } catch (const std::exception& e) {
+      statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
+    }
+    return;
+  }
+  if (edge.ShapeType() == TopAbs_FACE && active_->hasAxisInput() && !active_->hasEdgesInput() &&
+      !active_->hasJointOriginInput() && !active_->hasFacesInput()) {
+    // An axis field: a round face's axis.
+    const TopoDS_Shape shape = originalShape(body);
+    const TopoDS_Shape face = toOriginal(body, edge);
+    const auto type = BRepAdaptor_Surface(TopoDS::Face(face)).GetType();
+    if (type != GeomAbs_Cylinder && type != GeomAbs_Cone && type != GeomAbs_Torus &&
+        type != GeomAbs_SurfaceOfRevolution) {
+      statusBar()->showMessage(tr("Click a round face for its axis, or an edge."), 4000);
+      return;
+    }
+    try {
+      const std::string ref = kernel::completeFaceReferences(shape, kernel::faceReference(shape, face));
+      active_->pickAxis(QStringLiteral("face:") + body + QLatin1Char('|') + QString::fromStdString(ref));
     } catch (const std::exception& e) {
       statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
     }

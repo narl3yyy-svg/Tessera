@@ -19,6 +19,7 @@
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
 #include <TopoDS.hxx>
 #include "tsr/sketch/Sketch.h"
 #include "tsr/sketch/SketchGeometry.h"
@@ -1527,6 +1528,27 @@ gp_Ax1 Document::axisFrame(const std::string& spec) const {
       if (c.GetType() == GeomAbs_Line) return gp_Ax1(c.Value(c.FirstParameter()), c.Line().Direction());
       if (c.GetType() == GeomAbs_Circle) return c.Circle().Axis();
       throw DocumentError("axis: pick a straight or round edge");
+    } catch (const kernel::KernelError& e) {
+      throw DocumentError(std::string("axis: ") + e.what());
+    }
+  }
+  // A body face: "face:<body>|<face reference>": a cylinder's, cone's or
+  // torus's axis (Revolve about a hole, a pattern round a boss).
+  if (spec.rfind("face:", 0) == 0) {
+    const auto bar = spec.find('|');
+    const auto b = bar == std::string::npos ? std::nullopt : body(spec.substr(5, bar - 5));
+    if (!b) throw DocumentError("axis: the body of that face no longer exists");
+    try {
+      const auto faces = kernel::resolveFaces(b->shape, spec.substr(bar + 1));
+      if (faces.empty()) throw DocumentError("axis: that face no longer exists");
+      BRepAdaptor_Surface s(TopoDS::Face(faces.front()));
+      switch (s.GetType()) {
+        case GeomAbs_Cylinder: return s.Cylinder().Axis();
+        case GeomAbs_Cone: return s.Cone().Axis();
+        case GeomAbs_Torus: return s.Torus().Axis();
+        case GeomAbs_SurfaceOfRevolution: return s.AxeOfRevolution();
+        default: throw DocumentError("axis: pick a round face (cylinder, cone or torus)");
+      }
     } catch (const kernel::KernelError& e) {
       throw DocumentError(std::string("axis: ") + e.what());
     }
