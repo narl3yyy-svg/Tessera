@@ -189,4 +189,11 @@ ri = rp.createInput(blk, root.xConstructionAxis, adsk.core.ValueInput.createByRe
                     adsk.fusion.PatternDistanceType.SpacingPatternDistanceType)
 rp.add(ri)
 assert root.bRepBodies.count == 4 + 3, root.bRepBodies.count
+# The units manager: database units (cm, radians).
+um = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).unitsManager
+assert um.defaultLengthUnits == "mm"
+assert abs(um.evaluateExpression("25 mm + 1 in", "mm") - 5.04) < 1e-9
+assert abs(um.evaluateExpression("10", "mm") - 1.0) < 1e-9          # a bare number in the units given
+assert abs(um.convert(1, "in", "mm") - 25.4) < 1e-9
+assert um.formatInternalValue(1.5, "mm", True).startswith("15"), um.formatInternalValue(1.5, "mm", True)
 print("adsk sketch and extrude: OK")

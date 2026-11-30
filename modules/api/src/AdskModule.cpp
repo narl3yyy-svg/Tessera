@@ -202,6 +202,7 @@ std::vector<BRepEdge> edgesOf(const py::object& o) {
 }
 
 struct ConstructionPlanes {};
+struct UnitsManager {};
 enum class PatternDistanceType { Extent = 0, Spacing = 1 };
 struct RectangularPatternFeatures {};
 struct CircularPatternFeatures {};
@@ -1193,7 +1194,36 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("yConstructionAxis", [](const Component&) { return ConstructionAxis{"Y"}; })
       .def_property_readonly("zConstructionAxis", [](const Component&) { return ConstructionAxis{"Z"}; });
 
+  // Values in the database units (cm, radians), as the familiar UnitsManager.
+  py::class_<UnitsManager>(fusion, "UnitsManager")
+      .def_property_readonly("defaultLengthUnits", [](const UnitsManager&) {
+        return activeSession().document().lengthUnit();
+      })
+      .def("evaluateExpression",
+           [](const UnitsManager&, const std::string& expression, const std::string& units) {
+             const auto u = parseUnit(units.empty() ? activeSession().document().lengthUnit() : units);
+             if (!u) throw std::runtime_error("unknown unit '" + units + "'");
+             return activeSession().document().evaluate(expression, *u);
+           },
+           py::arg("expression"), py::arg("units") = "")
+      .def("convert",
+           [](const UnitsManager&, double value, const std::string& from, const std::string& to) {
+             const auto a = parseUnit(from), b = parseUnit(to);
+             if (!a || !b) throw std::runtime_error("unknown unit");
+             return fromInternal(toInternal(value, *a), *b);
+           },
+           py::arg("valueInInputUnits"), py::arg("inputUnits"), py::arg("outputUnits"))
+      .def("formatInternalValue",
+           [](const UnitsManager&, double value, const std::string& units, bool showUnits) {
+             const auto u = parseUnit(units.empty() ? activeSession().document().lengthUnit() : units);
+             if (!u) throw std::runtime_error("unknown unit '" + units + "'");
+             const std::string text = formatQuantity(value, *u);
+             return showUnits ? text : text.substr(0, text.find(' '));
+           },
+           py::arg("internalValue"), py::arg("units") = "", py::arg("showUnits") = true);
+
   py::class_<Design, Product>(fusion, "Design")
+      .def_property_readonly("unitsManager", [](const Design&) { return UnitsManager{}; })
       .def_static("cast", [](py::object o) -> py::object {
         return py::isinstance<Design>(o) ? o : py::none();
       })
