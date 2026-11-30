@@ -17,6 +17,7 @@
 #include <BRep_Builder.hxx>
 
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepPrimAPI_MakeCylinder.hxx>
 #include <Standard_Failure.hxx>
@@ -6322,6 +6323,7 @@ public:
       const gp_Trsf toFlat = parent * slide * unbend;
       // The bend's centre line on the flat: the picked edge laid flat with its
       // wall, then half the bend along.
+      Json bendJs;
       {
         BRepAdaptor_Curve ec(TopoDS::Edge(edge));
         const gp_Vec half = gp_Vec(flatDir) * (bendLength / 2);
@@ -6336,9 +6338,17 @@ public:
         const gp_Pnt b = e1.Transformed(parent).Translated(half);
         if (!js.contains("bends")) js["bends"] = Json::array();
         js["bends"].push_back({a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z()});
+        // The bend as it lies on the flat, so Refold can wrap a cut made
+        // across it: its strip (from the edge, along flatDir) and its axis.
+        const gp_Pnt ap = gp_Pnt(xyzOf(ef.axisPoint)).Transformed(parent);
+        const gp_Dir ad = gp_Dir(xyzOf(ef.axisDir)).Transformed(parent);
+        const gp_Dir fn = gp_Dir(pn).Transformed(parent);
+        bendJs = {{"p", best}, {"a", vecJson(e0.Transformed(parent).XYZ())}, {"b", vecJson(e1.Transformed(parent).XYZ())},
+                  {"s", vecJson(flatDir.XYZ())}, {"n", vecJson(fn.XYZ())}, {"L", bendLength},
+                  {"ap", vecJson(ap.XYZ())}, {"ad", vecJson(ad.XYZ())}, {"turn", ef.turn}};
       }
       js["walls"].push_back({{"n", vecJson(xyzOf(ef.faceNormal))}, {"c", vecJson(xyzOf(ef.wallCentre))},
-                             {"m", trsfJson(toFlat)}});
+                             {"m", trsfJson(toFlat)}, {"bend", bendJs}});
       // Corner relief: where this flange's edge ends on an earlier flange's
       // edge end (on the same face), a cut through the corner, folded and flat.
       {
@@ -6638,6 +6648,60 @@ public:
     } catch (const kernel::KernelError&) {   // nothing was cut
     }
     int left = 0;
+    // What lies across an edge flange's bend: wrapped round the bend, slab by
+    // slab, each slab turned as far as its place along the bend; the rest
+    // goes with the walls below.
+    if (!removed.IsNull()) {
+      for (const Json& w : js["walls"]) {
+        if (!w.contains("bend") || !w["bend"].is_object()) continue;
+        const Json& bj = w["bend"];
+        const gp_Pnt a(xyzOf(bj["a"])), bp(xyzOf(bj["b"]));
+        const gp_Dir sd(xyzOf(bj["s"])), ad(xyzOf(bj["ad"]));
+        const double L = bj.value("L", 0.0), turn = bj.value("turn", 0.0);
+        if (L < 1e-9 || a.Distance(bp) < 1e-9) continue;
+        const int p = bj.value("p", -1);
+        const gp_Trsf parentNow = p >= 0 && p < static_cast<int>(js["walls"].size()) ? trsfOf(js["walls"][p]["m"]) : gp_Trsf();
+        auto strip = [&](double from, double to) {
+          gp_Dir x(gp_Vec(a, bp)), z(xyzOf(bj["n"]));
+          if (z.Crossed(x).Dot(sd) < 0) z.Reverse();
+          const gp_Pnt o = a.Translated(gp_Vec(sd) * from - gp_Vec(z) * (2 * t));
+          return BRepPrimAPI_MakeBox(gp_Ax2(o, z, x), a.Distance(bp), to - from, 4 * t).Shape();
+        };
+        TopoDS_Shape part;
+        try {
+          part = kernel::boolean(kernel::BooleanOp::Intersect, removed, strip(0, L));
+        } catch (const kernel::KernelError&) {   // nothing across this bend
+          continue;
+        }
+        if (kernel::massProperties(part).volume < 1e-9) continue;
+        try {
+          removed = kernel::boolean(kernel::BooleanOp::Cut, removed, strip(0, L));
+        } catch (const kernel::KernelError&) {   // all of it was in the bend
+          removed.Nullify();
+        }
+        const int n = 12;
+        for (int i = 0; i < n; ++i) {
+          const double s0 = L * i / n, s1 = L * (i + 1) / n, sm = (s0 + s1) / 2, pad = L / n * 0.3;
+          TopoDS_Shape slab;
+          try {
+            slab = kernel::boolean(kernel::BooleanOp::Intersect, part, strip(s0 - pad, s1 + pad));
+          } catch (const kernel::KernelError&) {
+            continue;
+          }
+          gp_Trsf rot, slide;
+          rot.SetRotation(gp_Ax1(gp_Pnt(xyzOf(bj["ap"])), ad), turn * sm / L);
+          slide.SetTranslation(-gp_Vec(sd) * sm);
+          const gp_Trsf toFolded = parentNow.Inverted() * rot * slide;
+          try {
+            folded = kernel::boolean(kernel::BooleanOp::Cut, folded,
+                                     BRepBuilderAPI_Transform(slab, toFolded, true).Shape());
+          } catch (const kernel::KernelError& e) {
+            throw CommandError(e.what());
+          }
+        }
+        if (removed.IsNull()) break;
+      }
+    }
     if (!removed.IsNull() && !nominalFolded.IsNull()) {
       BRepClass3d_SolidClassifier inside(nominalFolded);
       for (TopExp_Explorer ex(removed, TopAbs_SOLID); ex.More(); ex.Next()) {
