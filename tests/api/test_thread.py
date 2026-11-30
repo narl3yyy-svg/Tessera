@@ -46,4 +46,17 @@ before = vol(2)
 cmd("tsr.feature.thread", body="Body3", faces="12.5,0,1")
 assert tsr.features()[-1]["error"] == "" and abs(vol(2) - before) < 1e-12, vol(2)
 tsr.undo()
+# ANSI Unified: a 1/2 inch shaft gets 13 threads per inch (UNC) or 20 (UNF).
+def unified(kind, pitch=0.0):
+    tsr.new_document()
+    cmd("tsr.primitive.cylinder", diameter=1.27, height=2.0)
+    v = vol(0)
+    cmd("tsr.feature.thread", body="Body1", faces="0.635,0,1", modeled=True, type=kind, pitch=pitch)
+    assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+    return v - vol(0)
+
+
+unc, unf = unified("ANSI Unified Coarse (UNC)"), unified("ANSI Unified Fine (UNF)")
+assert abs(unc - unified("ISO Metric profile", 2.54 / 13)) < 1e-9, unc    # the same as 13 TPI typed
+assert 1.3 < unc / unf < 1.8, (unc, unf)
 print("api thread: OK")

@@ -4228,12 +4228,14 @@ private:
 class Thread final : public Command {
 public:
   Thread() {
-    commonDef(def_, kCmdThread, "Thread", "Cuts an ISO metric thread into a shaft or a hole: click its round face.", "thread", "Create");
+    commonDef(def_, kCmdThread, "Thread", "Cuts an ISO metric or ANSI Unified thread into a shaft or a hole: click its "
+              "round face.", "thread", "Create");
     def_.inputs = {
         bodyInput(),
         {.id = "faces", .label = "Face", .tooltip = "Click a cylindrical face (outside of a shaft, inside of a hole).",
          .type = InputType::Faces, .defaultValue = std::string{}},
-        choice("type", "Thread Type", {"ISO Metric profile"}, "60 degree metric threads."),
+        choice("type", "Thread Type", {"ISO Metric profile", "ANSI Unified Coarse (UNC)", "ANSI Unified Fine (UNF)"},
+               "60 degree threads: ISO metric, or ANSI Unified inch sizes (coarse or fine pitch)."),
         {.id = "pitch", .label = "Pitch", .tooltip = "0: the ISO coarse pitch for the face's diameter.", .type = InputType::Real,
          .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0},
         choice("fullLength", "Full Length", {"Yes", "No"}, "No: thread only part of the face."),
@@ -4279,7 +4281,29 @@ public:
           throw CommandError("Thread: select a cylindrical face (a shaft or a hole)");
         return;   // cosmetic: the face is recorded, the body is unchanged
       }
-      doc.replaceBody(name, kernel::thread(shape, faces.front(), getReal(in, "pitch"), full ? 0.0 : getReal(in, "offset"),
+      double pitch = getReal(in, "pitch");
+      const std::string type = in.count("type") ? getString(in, "type") : std::string();
+      if (pitch <= 0 && type.rfind("ANSI", 0) == 0) {
+        // The nearest Unified size to the face's diameter, and its pitch.
+        BRepAdaptor_Surface s(TopoDS::Face(faces.front()), true);
+        if (s.GetType() != GeomAbs_Cylinder) throw CommandError("Thread: select a cylindrical face (a shaft or a hole)");
+        const double inches = 2 * s.Cylinder().Radius() / 2.54;
+        struct Size {
+          double d;          // major diameter, inches
+          double unc, unf;   // threads per inch
+        };
+        static const Size sizes[] = {{0.112, 40, 48}, {0.138, 32, 40}, {0.164, 32, 36}, {0.190, 24, 32}, {0.250, 20, 28},
+                                     {0.3125, 18, 24}, {0.375, 16, 24}, {0.4375, 14, 20}, {0.5, 13, 20}, {0.5625, 12, 18},
+                                     {0.625, 11, 18}, {0.75, 10, 16}, {0.875, 9, 14}, {1.0, 8, 12}, {1.125, 7, 12},
+                                     {1.25, 7, 12}, {1.5, 6, 12}, {2.0, 4.5, 12}};
+        const Size* best = &sizes[0];
+        for (const Size& z : sizes)
+          if (std::abs(z.d - inches) < std::abs(best->d - inches)) best = &z;
+        const bool fine = type.find("UNF") != std::string::npos;
+        const double tpi = fine ? best->unf : best->unc;
+        pitch = 2.54 / tpi;
+      }
+      doc.replaceBody(name, kernel::thread(shape, faces.front(), pitch, full ? 0.0 : getReal(in, "offset"),
                                            full ? 0.0 : getReal(in, "length"), getString(in, "hand") != "Left hand"));
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
