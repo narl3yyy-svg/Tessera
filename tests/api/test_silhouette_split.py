@@ -35,10 +35,25 @@ cmd("tsr.feature.silhouetteSplit", body="Body1", faces="0,0,2", direction="XZ", 
 assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
 assert abs(tsr.mass_properties("Body2")["volume"] - 4 / 3 * math.pi * 8 / 2) < 1e-6
 
+# A cone (40 mm across, 40 mm high) seen from the front: its outline is the
+# two lines through the apex in the XZ plane, so it splits into two halves.
+tsr.new_document()
+cmd("tsr.primitive.cone", diameter=4.0, height=4.0)
+cmd("tsr.feature.silhouetteSplit", body="Body1", faces="1,0,2", direction="XZ", operation="Split Solid Body")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+for b in ("Body1", "Body2"):
+    assert abs(tsr.mass_properties(b)["volume"] - math.pi * 4 * 4 / 3 / 2) < 1e-6, tsr.mass_properties(b)
+# Seen down its axis it has no side outline.
+try:
+    tsr.edit_feature(tsr.features()[-1]["id"], direction="XY")
+    raise AssertionError("split a cone seen along its axis")
+except RuntimeError as e:
+    assert "cone's axis" in str(e), e
+
 # Seen straight along a cylinder's axis, or on a flat face: explained.
 tsr.new_document()
 cmd("tsr.primitive.cylinder", diameter=2.0, height=2.0)
-for faces_, why in [("1,0,1", "along the cylinder's axis"), ("0,0,2", "cylinders and spheres")]:
+for faces_, why in [("1,0,1", "along the cylinder's axis"), ("0,0,2", "so far")]:
     try:
         cmd("tsr.feature.silhouetteSplit", body="Body1", faces=faces_, direction="XY")
     except RuntimeError as e:

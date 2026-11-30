@@ -171,7 +171,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Silhouette Split
 
-- Cylinders and spheres only (their outline lies in a plane); cones, tori and free-form faces are refused. No Split Shelled Body. Split Solid Body needs the picked faces' outlines in one plane.
+- Cylinders, cones and spheres only (their outline lies in a plane); tori and free-form faces are refused. No Split Shelled Body. Split Solid Body needs the picked faces' outlines in one plane.
 
 ## Physical Material
 

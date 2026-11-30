@@ -2337,7 +2337,28 @@ std::pair<Vec3, Vec3> silhouettePlane(const TopoDS_Shape& face, Vec3 dirv) {
       throw KernelError("Silhouette Split: seen straight along the cylinder's axis, it has no outline on its side");
     return {vec(ax.Location().XYZ()), vec(gp_Dir(across).XYZ())};
   }
-  throw KernelError("Silhouette Split: works on cylinders and spheres so far");
+  if (s.GetType() == GeomAbs_Cone) {
+    // The outline is two lines through the apex where the surface's normal is
+    // square to the view; both lie in one plane through the apex.
+    const gp_Cone cone = s.Cone();
+    gp_Vec a(cone.Axis().Direction());
+    const gp_Pnt apex = cone.Apex();
+    // The axis pointing from the apex into the cone.
+    if (gp_Vec(apex, cone.Location()).Dot(a) < 0) a.Reverse();
+    const double alpha = std::abs(cone.SemiAngle());
+    const gp_Vec dn = d.Normalized();
+    const gp_Vec across = dn - a * dn.Dot(a);
+    const double m = across.Magnitude();
+    if (m < 1e-9) throw KernelError("Silhouette Split: seen straight along the cone's axis, it has no outline on its side");
+    const gp_Vec u = across / m;
+    const double c = std::tan(alpha) * dn.Dot(a) / m;
+    if (std::abs(c) >= 1) throw KernelError("Silhouette Split: seen from inside the cone's angle, it has no outline");
+    const gp_Vec v = a.Crossed(u);
+    const gp_Vec w = a * std::cos(alpha) + u * (std::sin(alpha) * c);
+    const gp_Vec n = v.Crossed(w);
+    return {vec(apex.XYZ()), vec(gp_Dir(n).XYZ())};
+  }
+  throw KernelError("Silhouette Split: works on cylinders, cones and spheres so far");
 }
 
 bool touching(const TopoDS_Shape& a, const TopoDS_Shape& b) {
