@@ -22,6 +22,7 @@ Script lines (blank lines and # comments ignored):
   sdrag X1 Y1 X2 Y2          press at one sketch point, drag to another, release
   spress X Y / srelease      press (and hold) / release the left button at a sketch point
   wbox X1 Y1 Z1 X2 Y2 Z2 window|cross   selection box round a world box (mm)
+  wlasso X1 Y1 Z1 X2 Y2 Z2   a freeform outline dragged round a world box (mm) on screen
   vdrag FX1 FY1 FX2 FY2      the same in canvas fractions
   wdrag NAME DX DY           press on widget NAME, drag by DX, DY pixels, release
   adrag DX DY                drag the in-canvas arrow by DX, DY pixels
@@ -250,6 +251,40 @@ def main():
                 drag(x0, y0, x1, y1)
             else:
                 drag(x1, y0, x0, y1)
+        elif cmd == "wlasso":
+            # The world box's outline on screen (the hull of its corners),
+            # pushed out 20 px, dragged as one stroke from its leftmost
+            # corner (Freeform Selection).
+            lo, hi = [float(v) for v in a[0:3]], [float(v) for v in a[3:6]]
+            pts = sorted(set((round(p[0], 1), round(p[1], 1)) for p in
+                             (world_point(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2]))))
+
+            def cross(o, p, q):
+                return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+            lower, upper = [], []
+            for p in pts:
+                while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+                    lower.pop()
+                lower.append(p)
+            for p in reversed(pts):
+                while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+                    upper.pop()
+                upper.append(p)
+            hull = lower[:-1] + upper[:-1]   # starts at the leftmost point
+            cx = sum(p[0] for p in hull) / len(hull)
+            cy = sum(p[1] for p in hull) / len(hull)
+            out = []
+            for p in hull:
+                d = math.hypot(p[0] - cx, p[1] - cy) or 1
+                out.append((p[0] + (p[0] - cx) / d * 20, p[1] + (p[1] - cy) / d * 20))
+            out.append(out[0])
+            move(*out[0])
+            button(True)
+            for p, q in zip(out, out[1:]):
+                for k in range(1, 9):
+                    move(p[0] + (q[0] - p[0]) * k / 8, p[1] + (q[1] - p[1]) * k / 8)
+            button(False)
+            time.sleep(0.2)
         elif cmd == "menu":
             # A split button's arrow (its right edge), then the entry.
             r = geometry()["widgets"].get(a[0])

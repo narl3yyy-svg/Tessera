@@ -1,0 +1,20 @@
+# Live: Freeform Selection, then a lasso round the whole box while Fillet
+# picks edges takes all twelve edges at once.
+waitfor tsr.feature.extrude
+wait 600
+vclick 0.05 0.95
+key s
+wait 300
+type Freeform Selection
+wait 300
+key Return
+wait 300
+vclick 0.05 0.95
+key f
+waitfor panelOk
+wait 300
+wlasso 0 0 0 40 30 20
+wait 800
+shot /tmp/live_lasso_fillet.png
+click panelOk
+wait 1000

@@ -149,6 +149,16 @@ void MainWindow::buildUiCommands() {
       "Click a face or edge; drag a window (left to right) or crossing (right to left) box; click and hold for "
       "everything under the cursor (Select Other). Esc clears.", "",
       [this] { viewport_->setOrbitTool(false); viewport_->setPanTool(false); });
+  add("Select", "ui.windowSelect", "Window Selection", "select",
+      "Dragging draws a box: left to right picks what is wholly inside, right to left what it touches.", "", [this] {
+        viewport_->setFreeformSelect(false);
+        statusBar()->showMessage(tr("Window selection."), 3000);
+      });
+  add("Select", "ui.freeformSelect", "Freeform Selection", "select",
+      "Dragging draws a free outline; what lies inside it is picked.", "", [this] {
+        viewport_->setFreeformSelect(true);
+        statusBar()->showMessage(tr("Freeform selection: drag an outline round what to pick."), 3000);
+      });
   add("Select", "ui.filterDefault", "No Selection Priority", "face", "The default: a click picks the face or edge under the cursor.", "",
       [this] { setSelectionFilter({TopAbs_FACE, TopAbs_EDGE}); });
   add("Select", "ui.filterBodies", "Select Body Priority", "body", "A click picks whole bodies.", "",

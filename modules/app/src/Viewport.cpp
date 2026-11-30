@@ -599,9 +599,11 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
     leftDown_ = false;
     const bool box = boxDrag_;
     boxDrag_ = false;
+    QPolygonF lasso = lasso_;
     hideSelectionBox();
     if (glReady_) {
-      if (box) boxSelect(pressPos_, e->position(), e->modifiers());
+      if (box && freeform_ && lasso.size() >= 3) polygonSelect(lasso << e->position(), e->modifiers());
+      else if (box) boxSelect(pressPos_, e->position(), e->modifiers());
       else clickSelect(e->position(), e->modifiers());
     }
     return;
@@ -690,10 +692,21 @@ public:
     setObjectName(QStringLiteral("selectionBox"));
   }
   bool crossing = false;
+  QPolygonF lasso;   // freeform: the outline drawn so far (own coordinates); empty: a box
 
 protected:
   void paintEvent(QPaintEvent*) override {
     QPainter p(this);
+    if (!lasso.isEmpty()) {
+      p.setRenderHint(QPainter::Antialiasing);
+      const QColor c(47, 143, 232);
+      QColor fill = c;
+      fill.setAlpha(40);
+      p.setBrush(fill);
+      p.setPen(QPen(c, 1.5));
+      p.drawPolygon(lasso);
+      return;
+    }
     const QColor c = crossing ? QColor(60, 176, 67) : QColor(47, 143, 232);
     QColor fill = c;
     fill.setAlpha(40);
@@ -709,6 +722,18 @@ void Viewport::showSelectionBox(const QPointF& from, const QPointF& to) {
   auto* box = static_cast<SelectionBox*>(selectionBox_);
   if (!box) selectionBox_ = box = new SelectionBox(this);
   box->crossing = to.x() < from.x();
+  if (freeform_) {
+    // The lasso covers the whole canvas and draws the outline so far.
+    if (lasso_.isEmpty()) lasso_ << from;
+    if ((lasso_.back() - to).manhattanLength() >= 3) lasso_ << to;
+    box->lasso = lasso_;
+    box->setGeometry(rect());
+    box->show();
+    box->raise();
+    box->update();
+    return;
+  }
+  box->lasso.clear();
   box->setGeometry(QRectF(from, to).normalized().toAlignedRect());
   box->show();
   box->raise();
@@ -717,6 +742,7 @@ void Viewport::showSelectionBox(const QPointF& from, const QPointF& to) {
 
 void Viewport::hideSelectionBox() {
   if (selectionBox_) selectionBox_->hide();
+  lasso_.clear();
 }
 
 // The edge or vertex picked at the last MoveTo that lies on the frontmost
@@ -787,6 +813,24 @@ void Viewport::boxSelect(const QPointF& from, const QPointF& to, Qt::KeyboardMod
   context_->SelectRectangle(Graphic3d_Vec2i(std::min(a.x(), b.x()), std::min(a.y(), b.y())),
                             Graphic3d_Vec2i(std::max(a.x(), b.x()), std::max(a.y(), b.y())), view_, scheme);
   context_->MainSelector()->AllowOverlapDetection(false);
+  afterAreaSelect(scheme);
+}
+
+void Viewport::polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods) {
+  if (!glReady_ || context_.IsNull() || poly.size() < 3) return;
+  const AIS_SelectionScheme scheme = (mods & Qt::ShiftModifier)     ? AIS_SelectionScheme_Add
+                                     : (mods & Qt::ControlModifier) ? AIS_SelectionScheme_Remove
+                                                                    : AIS_SelectionScheme_Replace;
+  TColgp_Array1OfPnt2d pts(1, static_cast<int>(poly.size()));
+  for (int i = 0; i < poly.size(); ++i) {
+    const Graphic3d_Vec2i p = toPixels(poly[i]);
+    pts.SetValue(i + 1, gp_Pnt2d(p.x(), p.y()));
+  }
+  context_->SelectPolygon(pts, view_, scheme);
+  afterAreaSelect(scheme);
+}
+
+void Viewport::afterAreaSelect(AIS_SelectionScheme scheme) {
   // While a command picks profiles, faces or edges, each one boxed is
   // reported as a pick (adding to the command's selection).
   std::vector<std::pair<QString, int>> profiles;

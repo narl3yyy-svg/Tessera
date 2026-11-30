@@ -97,7 +97,7 @@ never needs the network.
 | Sheet metal | The **SHEET METAL** tab: sketch a profile, *Flange* (set the thickness, bend radius, K-factor), *Edge Flange*: click edges along the sheet's top or bottom side, set Height and Bend Angle; *Flat Pattern* lays it flat (sketch on it and Project to save a DXF) |
 | Lock parts together | *Assemble → Rigid Group*, click a body of each component, **OK**: a joint moving one moves them all; the group is listed under *Joints* in the Browser |
 | Drive sizes from parameters | *Modify → Change Parameters* → **Add**; then type the name or an expression (`width / 2`) into any value or dimension |
-| Command search | **S** |
+| Command search | **S**: any command, and tools such as Drive Joints or Freeform Selection |
 | Marking menu | Right-click the canvas: Repeat, Undo, Sketch, Extrude, Hole, Press Pull, Fillet, Move/Copy in a ring, more below |
 
 **Shortcuts:** E Extrude · H Hole · Q Press Pull · F Fillet · M Move/Copy · A Appearance · I Measure · J Joint · Delete · Ctrl+Z / Ctrl+Y.
@@ -119,7 +119,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | **Assemble** | Motion Study, Contact Sets; separate component files |
 | **Inspect** | Accessibility with shadowing (faces hidden behind others) |
 | **Insert** | Decal; Canvas calibration by two clicked points |
-| **Select** | Freeform and paint selection, select through |
+| **Select** | Paint selection, select through |
 | **Surface** | Extend of trimmed faces keeping their trim, Fill / Boundary surface |
 | **Sheet Metal** | Bend along a sketch line, corner reliefs, Unfold / Refold, flat pattern following later cuts and holes |
 | **Drawings** | Angle dimensions, notes and GD&T, several sheets or drawings per design |

@@ -180,6 +180,11 @@ public:
   void hideSelectionBox();
   // True while a box's picks are being reported: they add, never toggle off.
   bool boxPicking() const { return boxPicking_; }
+  // Freeform (lasso) selection instead of the window / crossing box.
+  void setFreeformSelect(bool on) { freeform_ = on; }
+  bool freeformSelect() const { return freeform_; }
+  // Selects what lies inside a polygon (widget coordinates), as a lasso drag does.
+  void polygonSelect(const QPolygonF& poly, Qt::KeyboardModifiers mods);
 
   // Sketches and their profiles (closed regions).
   void setSketches(std::vector<SketchDisplay> sketches);
@@ -436,12 +441,15 @@ private:
   bool onViewCube(const QPointF& pos);
   void clickSelect(const QPointF& pos, Qt::KeyboardModifiers mods);
   void boxSelect(const QPointF& from, const QPointF& to, Qt::KeyboardModifiers mods);
+  void afterAreaSelect(AIS_SelectionScheme scheme);
   QWidget* selectionBox_ = nullptr;
   QTimer* hoverTimer_ = nullptr;   // a short rest over a body shows its name
   QPointF hoverPos_;
   bool leftDown_ = false;
   bool boxDrag_ = false;
   bool boxPicking_ = false;
+  bool freeform_ = false;
+  QPolygonF lasso_;
   bool glReady_ = false;
   bool fittedOnce_ = false;
   QString reason_;

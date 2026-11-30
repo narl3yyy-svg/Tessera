@@ -563,6 +563,10 @@ void MainWindow::buildAppBar() {
   search_->setFixedWidth(260);
   QStringList names;
   for (const Command* c : session_.commands().all()) names << qs(c->def().name);
+  // The ribbon's own tools (Drive Joints, Freeform Selection ...) too.
+  for (const auto& u : uiCommands_)
+    if (u.enabled && u.run) names << qs(u.name);
+  names.removeDuplicates();
   auto* completer = new QCompleter(names, search_);
   completer->setCaseSensitivity(Qt::CaseInsensitive);
   completer->setFilterMode(Qt::MatchContains);
@@ -572,6 +576,13 @@ void MainWindow::buildAppBar() {
       if (qs(c->def().name).compare(text, Qt::CaseInsensitive) == 0) {
         search_->clear();
         startCommand(qs(c->def().id));
+        return;
+      }
+    for (const auto& u : uiCommands_)
+      if (u.enabled && u.run && qs(u.name).compare(text, Qt::CaseInsensitive) == 0) {
+        search_->clear();
+        if (viewport_) viewport_->setFocus();
+        u.run();
         return;
       }
   };
@@ -628,7 +639,8 @@ void MainWindow::buildRibbon() {
                               return e.id != QLatin1String(doc::kCmdComponentsFromBodies) &&
                                      e.id != QLatin1String(doc::kCmdJointOrigin) &&
                                      e.id != QLatin1String(doc::kCmdRuleFillet) &&
-                                     e.id != QLatin1String("ui.componentColors");
+                                     e.id != QLatin1String("ui.componentColors") &&
+                                     e.id != QLatin1String("ui.windowSelect") && e.id != QLatin1String("ui.freeformSelect");
                             });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.
