@@ -974,6 +974,41 @@ std::vector<std::pair<QString, TopoDS_Shape>> Viewport::selectedSubShapes() cons
   return out;
 }
 
+int Viewport::selectItems(const QStringList& bodies, const std::vector<std::pair<QString, TopoDS_Shape>>& subs) {
+  if (context_.IsNull()) return 0;
+  context_->ClearSelected(false);
+  int n = 0;
+  for (const auto& [name, obj] : shapes_) {
+    const QString qn = QString::fromStdString(name);
+    if (bodies.contains(qn)) {
+      context_->AddOrRemoveSelected(obj, false);
+      ++n;
+    }
+    for (const auto& [body, sub] : subs) {
+      if (body != qn) continue;
+      // The owner of that face / edge / vertex among the object's selections.
+      bool found = false;
+      for (const TopAbs_ShapeEnum t : {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX}) {
+        const int mode = AIS_Shape::SelectionMode(t);
+        if (found || !obj->HasSelection(mode)) continue;
+        for (const auto& ent : obj->Selection(mode)->Entities()) {
+          const Handle(StdSelect_BRepOwner) owner =
+              Handle(StdSelect_BRepOwner)::DownCast(ent->BaseSensitive()->OwnerId());
+          if (owner.IsNull() || !owner->HasShape() || !owner->Shape().IsSame(sub)) continue;
+          if (!owner->IsSelected()) context_->AddOrRemoveSelected(owner, false);
+          found = true;
+          ++n;
+          break;
+        }
+      }
+    }
+  }
+  refreshSelectionOverlay();
+  redrawAll();
+  emit selectionChanged();
+  return n;
+}
+
 void Viewport::clearSelection() {
   if (context_.IsNull()) return;
   context_->ClearSelected(false);

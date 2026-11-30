@@ -173,6 +173,9 @@ public:
   QString bodyNameAt(const QPointF& pos);
   // Faces, edges and vertices selected (with a selection filter), by body.
   std::vector<std::pair<QString, TopoDS_Shape>> selectedSubShapes() const;
+  // Selects these bodies and these faces / edges / vertices of bodies (as a
+  // click would), replacing the selection. Returns how many were found.
+  int selectItems(const QStringList& bodies, const std::vector<std::pair<QString, TopoDS_Shape>>& subs);
   void clearSelection();
 
   // Window / crossing selection, as in the familiar tool: drag left to right

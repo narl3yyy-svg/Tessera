@@ -186,6 +186,11 @@ void MainWindow::buildUiCommands() {
         viewport_->setPaintSelect(true);
         statusBar()->showMessage(tr("Paint selection: drag across the faces or edges to pick."), 3000);
       });
+  add("Select", "ui.createSelectionSet", "Create Selection Set", "select",
+      "Keeps what is selected under a name (Browser > Selection Sets): click it there to select it again.", "",
+      [this] {
+        if (auto err = createSelectionSet(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
+      });
   add("Select", "ui.selectThrough", "Select Through", "select",
       "On: boxes and lassos also take what lies behind. Off: only what can be seen (again to turn it back).", "",
       [this] {

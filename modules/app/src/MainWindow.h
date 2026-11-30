@@ -127,6 +127,10 @@ private:
   bool calibrationClick(const QPointF& widgetPos);   // Isolate: every body's visibility before it (empty: not isolated)
 public:
   void isolateBody(const QString& body);   // empty: Unisolate
+  // Selection Sets: the selection kept under a name (empty: done, else why
+  // not), and a set selected again (how many items were found).
+  QString createSelectionSet();
+  int selectSelectionSet(const QString& name);
 private:
   bool namedViewsOpen_ = false;
   void goToNamedView(const QString& name);

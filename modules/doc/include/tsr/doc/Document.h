@@ -241,6 +241,9 @@ public:
   // Section Analysis (INSPECT) kept with the design, as JSON; empty: none.
   std::string sectionAnalysis() const;
   void setSectionAnalysis(const std::string& json);
+  // Selection Sets: [{"name", "items": ["Body1", "Body1|face|<ref>", ...]}].
+  std::string selectionSets() const;
+  void setSelectionSets(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);

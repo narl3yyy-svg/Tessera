@@ -1,5 +1,7 @@
 #include "ProfileCache.h"
 #include "MainWindow.h"
+
+#include <nlohmann/json.hpp>
 #include <QPushButton>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -87,6 +89,7 @@ constexpr int kGroupRole = Qt::UserRole + 13;         // a timeline group's fold
 constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed, its feature ids
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
+constexpr int kSelectionSetRole = Qt::UserRole + 17;  // a selection set in the Browser: its name
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -179,6 +182,12 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
   });
   connect(browser_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem* item, int) {
+    // A selection set: its items selected again.
+    if (const QString set = item->data(0, kSelectionSetRole).toString(); !set.isEmpty() && !editor_) {
+      const int n = selectSelectionSet(set);
+      statusBar()->showMessage(tr("%n item(s) of %1 selected.", nullptr, n).arg(set), 3000);
+      return;
+    }
     if (item->data(0, kUnitsRole).toBool())
       QTimer::singleShot(0, this, [this, item] { chooseUnits(QCursor::pos()); });
   });
@@ -662,7 +671,8 @@ void MainWindow::buildRibbon() {
                                      e.id != QLatin1String("ui.componentColors") &&
                                      e.id != QLatin1String("ui.windowSelect") && e.id != QLatin1String("ui.freeformSelect") &&
                                      e.id != QLatin1String("ui.paintSelect") &&
-                                     e.id != QLatin1String("ui.selectThrough");
+                                     e.id != QLatin1String("ui.selectThrough") &&
+                                     e.id != QLatin1String("ui.createSelectionSet");
                             });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.
@@ -1410,7 +1420,10 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
             ui(tr("Change Parameters"), "parameters", [this] { showParameters(); }),
             ui(tr("Fit"), "fit", [this] { viewport_->fitAll(); }),
             ui(tr("Home View"), "home", [this] { viewport_->home(); }),
-            ui(tr("Command Search"), "select", [this] { focusSearch(); })};
+            ui(tr("Command Search"), "select", [this] { focusSearch(); }),
+            ui(tr("Create Selection Set"), "select", [this] {
+              if (auto err = createSelectionSet(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
+            }, !viewport_->selectedBodies().isEmpty() || !viewport_->selectedSubShapes().empty())};
   }
   auto* m = new MarkingMenu(std::move(ring), std::move(list), this);
   m->popupAt(globalPos);
@@ -1674,6 +1687,21 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       if (auto err = session_.removeCanvas(canvas.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
     })->setEnabled(!active_ && !editor_);
   }
+  if (const QString set = it->data(0, kSelectionSetRole).toString(); !set.isEmpty()) {
+    QAction* sel = m.addAction(icon(QStringLiteral("select")), tr("Select"), this, [this, set] { selectSelectionSet(set); });
+    sel->setObjectName(QStringLiteral("browserSelectSet"));
+    m.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), this, [this, set] {
+      try {
+        const auto all = nlohmann::json::parse(session_.document().selectionSets());
+        nlohmann::json sets = nlohmann::json::array();
+        for (const auto& s : all)
+          if (qs(s.value("name", std::string())) != set) sets.push_back(s);
+        if (auto err = session_.setSelectionSets(sets.empty() ? std::string() : sets.dump()); !err.empty())
+          statusBar()->showMessage(qs(err), 5000);
+      } catch (const std::exception&) {
+      }
+    });
+  }
   if (const QString comp = it->data(0, kComponentRole).toString(); !comp.isEmpty()) {
     const bool grounded = session_.document().isGrounded(comp.toStdString());
     QAction* g = m.addAction(grounded ? tr("Unground") : tr("Ground"), this, [this, comp, grounded] {
@@ -1756,6 +1784,80 @@ void MainWindow::isolateBody(const QString& body) {
     for (const auto& b : session_.document().bodies()) viewport_->setBodyVisible(qs(b.name), qs(b.name) == body);
   }
   refresh();   // the Browser's boxes follow
+}
+
+// Selection Sets: what is selected now kept under a name, and selected again.
+QString MainWindow::createSelectionSet() {
+  const auto subs = viewport_->selectedSubShapes();
+  // A body counts as itself only when none of its faces / edges is what is picked.
+  QStringList bodies;
+  for (const QString& b : viewport_->selectedBodies())
+    if (std::none_of(subs.begin(), subs.end(), [&](const auto& s) { return s.first == b; })) bodies << b;
+  if (bodies.isEmpty() && subs.empty()) return tr("Select bodies, faces or edges first.");
+  nlohmann::json items = nlohmann::json::array();
+  for (const QString& b : bodies) items.push_back(b.toStdString());
+  for (const auto& [body, s] : subs) {
+    const auto b = session_.document().body(body.toStdString());
+    if (!b) continue;
+    try {
+      if (s.ShapeType() == TopAbs_FACE)
+        items.push_back(b->name + "|face|" + kernel::completeFaceReferences(b->shape, kernel::faceReference(b->shape, s)));
+      else if (s.ShapeType() == TopAbs_EDGE)
+        items.push_back(b->name + "|edge|" + kernel::completeEdgeReferences(b->shape, kernel::edgeReference(b->shape, s)));
+      else if (s.ShapeType() == TopAbs_VERTEX)
+        items.push_back(b->name + "|vertex|" + kernel::vertexReference(s));
+    } catch (const std::exception&) {
+    }
+  }
+  nlohmann::json sets = nlohmann::json::array();
+  try {
+    if (!session_.document().selectionSets().empty()) sets = nlohmann::json::parse(session_.document().selectionSets());
+  } catch (const std::exception&) {
+  }
+  std::string name;
+  for (int n = 1;; ++n) {
+    name = "Selection Set " + std::to_string(n);
+    if (std::none_of(sets.begin(), sets.end(), [&](const nlohmann::json& s) { return s.value("name", std::string()) == name; }))
+      break;
+  }
+  sets.push_back({{"name", name}, {"items", items}});
+  if (auto err = session_.setSelectionSets(sets.dump()); !err.empty()) return qs(err);
+  statusBar()->showMessage(tr("%1 made.").arg(qs(name)), 3000);
+  return {};
+}
+
+int MainWindow::selectSelectionSet(const QString& name) {
+  nlohmann::json sets;
+  try {
+    sets = nlohmann::json::parse(session_.document().selectionSets());
+  } catch (const std::exception&) {
+    return 0;
+  }
+  QStringList bodies;
+  std::vector<std::pair<QString, TopoDS_Shape>> subs;
+  for (const auto& set : sets) {
+    if (qs(set.value("name", std::string())) != name) continue;
+    for (const auto& item : set.value("items", nlohmann::json::array())) {
+      const std::string spec = item.get<std::string>();
+      const auto bar1 = spec.find('|');
+      if (bar1 == std::string::npos) {
+        bodies << qs(spec);
+        continue;
+      }
+      const auto bar2 = spec.find('|', bar1 + 1);
+      const auto b = session_.document().body(spec.substr(0, bar1));
+      if (!b || bar2 == std::string::npos) continue;
+      const std::string kind = spec.substr(bar1 + 1, bar2 - bar1 - 1), ref = spec.substr(bar2 + 1);
+      try {
+        std::vector<TopoDS_Shape> found = kind == "face"   ? kernel::resolveFaces(b->shape, ref)
+                                          : kind == "edge" ? kernel::resolveEdges(b->shape, ref)
+                                                           : kernel::resolveVertices(b->shape, ref);
+        for (const auto& f : found) subs.emplace_back(qs(b->name), f);
+      } catch (const std::exception&) {
+      }
+    }
+  }
+  return viewport_->selectItems(bodies, subs);
 }
 
 void MainWindow::goToNamedView(const QString& name) {
@@ -1943,6 +2045,22 @@ void MainWindow::refreshBrowser(const QString& docName) {
       it->setToolTip(0, tr("Reference image on %1; right-click to edit").arg(qs(c.plane)));
     }
     folder->setExpanded(true);
+  }
+  try {
+    const auto sets = nlohmann::json::parse(d.selectionSets().empty() ? std::string("[]") : d.selectionSets());
+    if (!sets.empty()) {
+      auto* folder = new QTreeWidgetItem(root, {tr("Selection Sets (%1)").arg(sets.size())});
+      folder->setIcon(0, icon(QStringLiteral("select")));
+      for (const auto& set : sets) {
+        auto* it = new QTreeWidgetItem(folder, {qs(set.value("name", std::string()))});
+        it->setIcon(0, icon(QStringLiteral("select")));
+        it->setData(0, kSelectionSetRole, qs(set.value("name", std::string())));
+        it->setToolTip(0, tr("%n item(s); click to select them again", nullptr,
+                             static_cast<int>(set.value("items", nlohmann::json::array()).size())));
+      }
+      folder->setExpanded(true);
+    }
+  } catch (const std::exception&) {
   }
   const auto sketches = d.sketches();
   if (!sketches.empty()) {
