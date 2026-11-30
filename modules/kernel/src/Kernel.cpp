@@ -97,6 +97,7 @@
 #include <Geom_BezierSurface.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepTools_WireExplorer.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <TopLoc_Location.hxx>
 #include <functional>
 #include <BRepAdaptor_CompCurve.hxx>
@@ -1654,6 +1655,71 @@ TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<Top
     }
   }
   if (distance <= 1e-9 || distance > 1 + 1e-9) throw KernelError("Sweep: the distance must be more than 0 and at most 1");
+  // A profile partway along the path (its middle on the path, away from
+  // both ends): swept both ways from there, along the path's two parts.
+  if (std::abs(twist) < 1e-12 && std::abs(taper) < 1e-12 && distance > 1 - 1e-12) {
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(faces.front(), g);
+    const gp_Pnt c = g.CentreOfMass();
+    TopoDS_Vertex v1, v2;
+    TopExp::Vertices(path, v1, v2);
+    const double tol = 1e-5;
+    if (!v1.IsNull() && !v2.IsNull() && c.Distance(BRep_Tool::Pnt(v1)) > tol && c.Distance(BRep_Tool::Pnt(v2)) > tol) {
+      // The edge and parameter where the path passes through the middle.
+      std::vector<TopoDS_Edge> es;
+      for (BRepTools_WireExplorer x(path); x.More(); x.Next()) es.push_back(x.Current());
+      int hit = -1;
+      double at = 0;
+      for (size_t i = 0; i < es.size() && hit < 0; ++i) {
+        double f0, f1;
+        const Handle(Geom_Curve) cu = BRep_Tool::Curve(es[i], f0, f1);
+        if (cu.IsNull()) continue;
+        GeomAPI_ProjectPointOnCurve pr(c, cu, f0, f1);
+        if (pr.NbPoints() > 0 && pr.LowerDistance() < tol) {
+          const double t = pr.LowerDistanceParameter();
+          if (t > f0 + 1e-9 && t < f1 - 1e-9) hit = static_cast<int>(i), at = t;
+        }
+      }
+      if (hit >= 0) {
+        double f0, f1;
+        const Handle(Geom_Curve) cu = BRep_Tool::Curve(es[hit], f0, f1);
+        const bool rev = es[hit].Orientation() == TopAbs_REVERSED;
+        TopoDS_Edge a = BRepBuilderAPI_MakeEdge(cu, f0, at).Edge(), b = BRepBuilderAPI_MakeEdge(cu, at, f1).Edge();
+        if (rev) std::swap(a, b), a.Reverse(), b.Reverse();
+        BRepBuilderAPI_MakeWire before, after;
+        for (int i = 0; i < hit; ++i) before.Add(es[i]);
+        before.Add(a);
+        after.Add(b);
+        for (size_t i = hit + 1; i < es.size(); ++i) after.Add(es[i]);
+        if (before.IsDone() && after.IsDone()) {
+          const TopoDS_Wire back = TopoDS::Wire(before.Wire().Reversed()), ahead = after.Wire();
+          TopoDS_Shape result;
+          for (const auto& fs : faces) {
+            const TopoDS_Face& f = TopoDS::Face(fs);
+            TopoDS_Shape s = guarded("Sweep", [&]() -> TopoDS_Shape {
+              TopoDS_Shape both;
+              for (const TopoDS_Wire& w : {ahead, back}) {
+                const TopoDS_Wire outer = BRepTools::OuterWire(f);
+                TopoDS_Shape solid = sweepWire(w, outer);
+                if (solid.IsNull()) return solid;
+                for (TopExp_Explorer x(f, TopAbs_WIRE); x.More(); x.Next()) {
+                  const TopoDS_Wire inner = TopoDS::Wire(x.Current());
+                  if (inner.IsSame(outer)) continue;
+                  const TopoDS_Shape hole = sweepWire(w, inner);
+                  if (!hole.IsNull()) solid = boolean(BooleanOp::Cut, solid, hole);
+                }
+                both = both.IsNull() ? solid : boolean(BooleanOp::Join, both, solid);
+              }
+              return both;
+            });
+            if (!isValid(s)) throw KernelError("Sweep: the result is not a valid solid");
+            result = result.IsNull() ? s : boolean(BooleanOp::Join, result, s);
+          }
+          return result;
+        }
+      }
+    }
+  }
   if (std::abs(taper) >= std::numbers::pi / 2 - 1e-6) throw KernelError("Sweep: the taper angle must be under 90 deg");
   const bool plain = std::abs(twist) < 1e-12 && std::abs(taper) < 1e-12 && distance > 1 - 1e-12;
   double pathLength = 0;

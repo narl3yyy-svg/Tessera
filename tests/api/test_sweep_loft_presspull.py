@@ -56,3 +56,15 @@ assert abs(vol() - (10.0 - 0.2 * 2 * 2.5)) < 1e-6, vol()
 tsr.edit_feature(tsr.features()[0]["id"], length=3.0)
 assert all(x["error"] == "" for x in tsr.features()), tsr.features()
 print("api sweep/loft/press pull: OK")
+
+# A profile partway along its path: swept both ways from where it is. A
+# 10 mm circle on XY at the origin, the path a line from z = -20 to z = 30 mm.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({"points": [[0, 0]], "entities": [{"type": "circle", "c": 0, "r": 0.5}]}))
+cmd("tsr.sketch.create", plane="XZ", data=json.dumps({"points": [[0, 0], [0, -2], [0, 3]], "entities": [{"type": "line", "p": [1, 2]}]}))
+cmd("tsr.feature.sweep")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert abs(vol() - math.pi * 0.25 * 5) < 1e-4, vol()
+lo, hi = tsr.bounding_box("Body1")
+assert abs(abs(lo[2]) + abs(hi[2]) - 5) < 1e-4 and min(abs(lo[2]), abs(hi[2])) > 1.9, (lo, hi)
+print("sweep from partway along: OK")

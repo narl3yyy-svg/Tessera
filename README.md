@@ -114,7 +114,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | Area | Planned |
 |---|---|
 | **Sketch** | 3D sketch: constraints in space |
-| **Create** | Sweep guide rails, and a profile partway along its path; Create Form (T-spline free-form bodies) |
+| **Create** | Sweep guide rails, and twisted or tapered sweeps from partway along a path; Create Form (T-spline free-form bodies) |
 | **Modify** | Setback fillet corners |
 | **Assemble** | Components in files of their own, Activate Component |
 | **Drawings** | Several breaks per view |
