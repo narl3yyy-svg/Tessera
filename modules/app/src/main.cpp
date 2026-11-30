@@ -198,6 +198,18 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     while (sweep <= 0) sweep += 2 * pi;
     if (std::abs(sweep - pi / 2) > 1e-9) return fail("typed arc sweep");
   }
+  // 3-Point Arc: the chord, then the radius, typed.
+  ed->setTool(Tool::ThreePointArc);
+  ed->clickAt(100, 0);
+  (void)ed->typeValue(QStringLiteral("40"));   // the end, 40 mm along
+  if (!ed->typeValue(QStringLiteral("40, 30"))) return fail("typed 3-point arc");
+  {
+    const auto& ak = ed->sketch();
+    const auto& arc = ak.entities.back();
+    const double chord = std::hypot(ak.points[arc.a].x - ak.points[arc.b].x, ak.points[arc.a].y - ak.points[arc.b].y);
+    if (arc.type != tsr::sketch::EntityType::Arc || std::abs(arc.radius - 3.0) > 1e-6 || std::abs(chord - 4.0) > 1e-6)
+      return fail("typed 3-point arc sizes");
+  }
   w.cancelSketch();
 
   // Sizes typed into the boxes before the shape exists.

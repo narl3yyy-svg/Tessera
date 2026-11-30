@@ -2016,11 +2016,13 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
     case Tool::ThreePointArc: {
       if (steps_.size() < 2) {
         if (!steps_.empty() && std::hypot(x - steps_[0].x, y - steps_[0].y) < tolerance() / 2) return;
-        steps_.push_back(pickPoint(x, y));
+        // The end at a typed chord goes exactly there.
+        steps_.push_back(steps_.size() == 1 && hudLocked(0) ? Pick{{}, x, y} : pickPoint(x, y));
         return;
       }
       const Pick s = steps_[0], e = steps_[1];
-      const Pick m = pickPoint(x, y);   // the point it passes through snaps too
+      const bool lockR = hudLocked(1);
+      const Pick m = lockR ? Pick{{}, x, y} : pickPoint(x, y);   // the point it passes through snaps too
       x = m.x;
       y = m.y;
       double cx, cy, r;
@@ -2036,8 +2038,8 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       const double as = std::atan2(sk_.points[ps].y - cy, sk_.points[ps].x - cx);
       const double ae = std::atan2(sk_.points[pe].y - cy, sk_.points[pe].x - cx);
       const double am = std::atan2(y - cy, x - cx);
-      if (ccwContains(as, ae, am)) sk_.addArc(pc, ps, pe, construction_);
-      else sk_.addArc(pc, pe, ps, construction_);
+      const int arc = ccwContains(as, ae, am) ? sk_.addArc(pc, ps, pe, construction_) : sk_.addArc(pc, pe, ps, construction_);
+      if (lockR) (void)sketch::addConstraintChecked(sk_, {ConstraintType::Radius, {}, {arc}, r});
       resetSteps();
       solveAndShow();
       if (!res_.ok) undo();
@@ -3168,6 +3170,7 @@ bool SketchEditor::hudTool() const {
     case Tool::CenterRectangle:
     case Tool::Circle:
     case Tool::Arc:
+    case Tool::ThreePointArc:
     case Tool::Polygon:
     case Tool::CircumscribedPolygon:
     case Tool::EdgePolygon:
@@ -3217,6 +3220,7 @@ void SketchEditor::ensureHud() {
     case Tool::CenterRectangle: fields = {{HudField::Length, tr("Width")}, {HudField::Length, tr("Height")}}; break;
     case Tool::Circle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::Arc: fields = {{HudField::Length, tr("Radius")}, {HudField::Angle, tr("Sweep")}}; break;
+    case Tool::ThreePointArc: fields = {{HudField::Length, tr("Chord")}, {HudField::Length, tr("Radius")}}; break;
     case Tool::Polygon:
     case Tool::CircumscribedPolygon: fields = {{HudField::Length, tr("Diameter")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::EdgePolygon: fields = {{HudField::Length, tr("Length")}, {HudField::Count, tr("Sides")}}; break;
@@ -3328,6 +3332,24 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       if (hudLocked(1)) sweep = hudValue(1);
       return {c.x + r * std::cos(a0 + sweep), c.y + r * std::sin(a0 + sweep)};
     }
+    case Tool::ThreePointArc: {
+      // First the end (the chord from the start), then the point it passes
+      // through: on the cursor's side, the arc of the typed radius.
+      if (steps_.size() == 1) {
+        const double len = hudLocked(0) ? hudValue(0) : dist;
+        return {a.x + ux * len, a.y + uy * len};
+      }
+      if (!hudLocked(1)) return {x, y};
+      const Pick &s0 = steps_[0], &e0 = steps_[1];
+      const double cx = e0.x - s0.x, cy = e0.y - s0.y, chord = std::hypot(cx, cy);
+      const double r = hudValue(1);
+      if (chord < 1e-12 || r < chord / 2) return {x, y};
+      const double mx = (s0.x + e0.x) / 2, my = (s0.y + e0.y) / 2;
+      double nx = -cy / chord, ny = cx / chord;
+      if ((x - mx) * nx + (y - my) * ny < 0) nx = -nx, ny = -ny;   // toward the cursor
+      const double h = std::sqrt(r * r - chord * chord / 4);
+      return {mx + nx * (r - h), my + ny * (r - h)};   // the short arc's middle
+    }
     case Tool::EdgePolygon: {
       if (steps_.size() != 1) return {x, y};   // the third click only picks a side
       const double len = hudLocked(0) ? hudValue(0) : dist;
@@ -3377,6 +3399,19 @@ void SketchEditor::updateHud(double x, double y) {
         double sweep = std::atan2(y - c.y, x - c.x) - std::atan2(st.y - c.y, st.x - c.x);
         while (sweep <= 0) sweep += 2 * kPi;
         live = {{r, {(c.x + st.x) / 2, (c.y + st.y) / 2 - off}}, {sweep, {c.x - off * 3, c.y - off}}};
+      }
+      break;
+    }
+    case Tool::ThreePointArc: {
+      const Pick& s0 = steps_.front();
+      if (steps_.size() == 1) {
+        live = {{dist, {(s0.x + x) / 2, (s0.y + y) / 2 + off}}, {0.0, {x + off * 3, y}}};
+      } else {
+        const Pick& e0 = steps_[1];
+        double ccx = 0, ccy = 0, r = 0;
+        if (!circumcircle(s0.x, s0.y, e0.x, e0.y, x, y, ccx, ccy, r)) r = 0;
+        live = {{std::hypot(e0.x - s0.x, e0.y - s0.y), {(s0.x + e0.x) / 2, (s0.y + e0.y) / 2 - off}},
+                {r, {x + off * 3, y}}};
       }
       break;
     }
