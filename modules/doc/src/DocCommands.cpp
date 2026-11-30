@@ -934,8 +934,52 @@ public:
     return {faces, *normal};
   }
 
+  // Picked body faces facing different ways: each way extruded in turn (its
+  // faces' references, in the order picked), else one group.
+  static std::vector<std::string> faceGroups(const Document& doc, const Inputs& in) {
+    std::string target = getString(in, "target");
+    if (target.empty() && !doc.bodies().empty()) target = doc.bodies().back().name;
+    const auto body = doc.body(target);
+    if (!body) return {facesOf(in)};
+    std::vector<std::string> refs;
+    std::stringstream ss(facesOf(in));
+    for (std::string r; std::getline(ss, r, ';');)
+      if (!r.empty()) refs.push_back(r);
+    std::vector<std::pair<gp_Dir, std::string>> groups;
+    for (const auto& r : refs) {
+      std::vector<TopoDS_Shape> f;
+      try {
+        f = kernel::resolveFaces(body->shape, r);
+      } catch (const kernel::KernelError&) {
+        return {facesOf(in)};
+      }
+      if (f.size() != 1) return {facesOf(in)};
+      BRepAdaptor_Surface s(TopoDS::Face(f.front()), true);
+      if (s.GetType() != GeomAbs_Plane) return {facesOf(in)};
+      gp_Dir n = s.Plane().Axis().Direction();
+      if (f.front().Orientation() == TopAbs_REVERSED) n.Reverse();
+      auto g = std::find_if(groups.begin(), groups.end(), [&](const auto& x) { return x.first.IsEqual(n, 1e-6); });
+      if (g == groups.end()) groups.push_back({n, r});
+      else g->second += ";" + r;
+    }
+    std::vector<std::string> out;
+    for (const auto& g : groups) out.push_back(g.second);
+    return out.empty() ? std::vector<std::string>{facesOf(in)} : out;
+  }
+
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
+    if (!facesOf(in).empty()) {
+      const auto groups = faceGroups(doc, in);
+      if (groups.size() > 1) {
+        for (const auto& g : groups) {
+          Inputs one = in;
+          one["faces"] = g;
+          apply(one, ctx);
+        }
+        return;
+      }
+    }
     std::vector<TopoDS_Shape> faces;
     gp_Dir n;
     bool openWalls = false;   // walls along open curves (Thin Extrude)

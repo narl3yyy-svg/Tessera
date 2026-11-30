@@ -38,4 +38,14 @@ cmd("tsr.primitive.box", length=2.0, width=2.0, height=2.0)
 cmd("tsr.feature.extrude", faces="1,1,2", target="Body1", distance=1.0, operation="New Body")
 assert abs(tsr.mass_properties("Body1")["volume"] - 8.0) < 1e-9
 assert abs(tsr.mass_properties("Body2")["volume"] - 4.0) < 1e-9
+# Faces facing different ways: each pushed out along its own normal.
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=2.0, height=2.0)
+cmd("tsr.feature.extrude", faces="1,1,2;2,1,1", distance=0.5, operation="Join")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+# One way after the other: the side face has grown with the top's extrusion
+# (2.5 tall) when its turn comes, so the corner between them fills too.
+assert abs(tsr.mass_properties("Body1")["volume"] - (8 + 4 * 0.5 + 2 * 2.5 * 0.5)) < 1e-9, tsr.mass_properties("Body1")
+lo, hi = tsr.bounding_box("Body1")
+assert abs(hi[0] - 2.5) < 1e-9 and abs(hi[2] - 2.5) < 1e-9, (lo, hi)
 print("api extrude faces: OK")
