@@ -1068,6 +1068,13 @@ CommandDialog* MainWindow::startCommand(const QString& commandId) {
     statusBar()->showMessage(tr("Finish the current command first (OK or Esc)."), 3000);
     return nullptr;
   }
+  // A SURFACE or SHEET METAL tool (from search or a shortcut) shows its tab.
+  if (const Command* c = session_.commands().find(commandId.toStdString()); c && ribbon_) {
+    const QString tab = qs(c->def().tab).toUpper();
+    if (tab == QLatin1String("SURFACE") || tab == QLatin1String("SHEET METAL"))
+      for (int i = 0; i < ribbon_->count(); ++i)
+        if (ribbon_->tabText(i) == tab) ribbon_->setCurrentIndex(i);
+  }
   // What was selected before: goes into the command.
   const auto preSubs = viewport_->selectedSubShapes();
   const QStringList preBodies = preSubs.empty() ? viewport_->selectedBodies() : QStringList();

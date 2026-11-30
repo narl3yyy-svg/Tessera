@@ -313,9 +313,25 @@ void MainWindow::updateDragArrow() {
     viewport_->setDragArrow(end, z, *offset, active_->displayText(arrowInput2_), 1);
     attachArrowCompleters();
     return;
-  } else if (id == QLatin1String(doc::kCmdPressPull) || id == QLatin1String(doc::kCmdOffsetFace)) {
+  } else if (id == QLatin1String(doc::kCmdPressPull) || id == QLatin1String(doc::kCmdOffsetFace) ||
+             id == QLatin1String(doc::kCmdSurfOffset)) {
     input = QStringLiteral("distance");
     place = facesPlacement(pickedFaces());
+  } else if (id == QLatin1String(doc::kCmdSurfExtrude)) {
+    // Surface Extrude: from the middle of the sketch's curves, along its normal.
+    QString sketchName = active_->currentSketch();
+    if (sketchName.isEmpty() && !doc.sketches().empty()) sketchName = QString::fromStdString(doc.sketches().back().name);
+    const auto rec = doc.sketch(sketchName.toStdString());
+    if (!rec) return off();
+    try {
+      const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
+      const auto bb = kernel::boundingBox(sketch::curves(sketch::Sketch::fromJson(rec->data), frame));
+      place = ArrowPlacement{gp_Pnt((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2),
+                             frame.Direction()};
+    } catch (const std::exception&) {
+      return off();
+    }
+    input = QStringLiteral("distance");
   } else if (id == QLatin1String(doc::kCmdCircPattern)) {
     // A ring round the pattern's axis through what is patterned; its ball sets
     // the total angle.
@@ -417,7 +433,7 @@ void MainWindow::updateDragArrow() {
   viewport_->setDragArrow(place->base, place->dir, *value, active_->displayText(input));
   attachArrowCompleters();
   // Two Sides: a second arrow pointing the other way sets side 2's distance.
-  const auto value2 = id == QLatin1String(doc::kCmdExtrude) &&
+  const auto value2 = (id == QLatin1String(doc::kCmdExtrude) || id == QLatin1String(doc::kCmdSurfExtrude)) &&
                               active_->textInput(QStringLiteral("direction")) == QLatin1String("Two Sides")
                           ? active_->realInput(QStringLiteral("distance2"))
                           : std::nullopt;
