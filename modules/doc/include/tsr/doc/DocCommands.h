@@ -94,6 +94,7 @@ inline constexpr const char* kCmdSurfUntrim = "tsr.surface.untrim";
 inline constexpr const char* kCmdSheetFlange = "tsr.sheet.flange";
 inline constexpr const char* kCmdSheetEdgeFlange = "tsr.sheet.edgeFlange";
 inline constexpr const char* kCmdSheetContourFlange = "tsr.sheet.contourFlange";
+inline constexpr const char* kCmdSheetBend = "tsr.sheet.bend";
 inline constexpr const char* kCmdSheetFlatPattern = "tsr.sheet.flatPattern";
 inline constexpr const char* kCmdSphere = "tsr.primitive.sphere";
 

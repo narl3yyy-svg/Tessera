@@ -414,6 +414,20 @@ struct ContourFlange {
 };
 ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double thickness, double radius,
                             double kFactor, double distance, bool right, bool flip);
+// Bend: a sheet bent along a line on one of its faces (the line's point and
+// direction, that face's outward normal). The bend's middle is on the line;
+// the part on the `moving` side (+across = direction x normal, or the other
+// way) turns `angle` away from the face (toward it when flipped) about an
+// axis that keeps the sheet's length on the neutral layer. `move` is the
+// rigid move the moving part made (gp_Trsf values, row by row).
+struct SheetBend {
+  TopoDS_Shape folded;
+  std::array<double, 12> move;
+  Vec3 across;          // unit, in the sheet, square to the line, toward the moving side
+  double allowance = 0; // the bend's length on the neutral layer
+};
+SheetBend bendSheet(const TopoDS_Shape& body, Vec3 point, Vec3 direction, Vec3 faceNormal, double thickness,
+                    double radius, double kFactor, double angle, bool flip, bool otherSide);
 // The flat strip a flange becomes: the side face swept `length` along `dir`.
 TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
 TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);

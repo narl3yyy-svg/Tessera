@@ -5,6 +5,10 @@
 
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <Bnd_Box.hxx>
+#include <BRepBndLib.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
@@ -391,6 +395,78 @@ ContourFlange contourFlange(const std::vector<Vec3>& points, Vec3 normal, double
     return out;
   } catch (const Standard_Failure& e) {
     throw KernelError(std::string("Contour Flange failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
+}
+
+SheetBend bendSheet(const TopoDS_Shape& body, Vec3 point, Vec3 direction, Vec3 faceNormal, double thickness,
+                    double radius, double kFactor, double angle, bool flip, bool otherSide) {
+  if (angle <= 1e-6 || angle >= std::numbers::pi - 1e-6) throw KernelError("Bend: the angle must be between 0 and 180 deg");
+  try {
+    const gp_Pnt P(point.x, point.y, point.z);
+    const gp_Dir L(direction.x, direction.y, direction.z), nF(faceNormal.x, faceNormal.y, faceNormal.z);
+    if (std::abs(gp_Vec(L).Dot(gp_Vec(nF))) > 1e-6) throw KernelError("Bend: the line must lie on a face of the sheet");
+    gp_Dir A = L.Crossed(nF);
+    if (otherSide) A.Reverse();
+    const double ba = angle * (radius + kFactor * thickness);
+    Bnd_Box box;
+    BRepBndLib::Add(body, box);
+    const double size = 4 * std::sqrt(box.SquareExtent()) + 1;
+    // Slabs either side of the bend zone (along A), reaching well past the sheet.
+    auto slab = [&](double a0, double a1) {
+      const gp_Pnt o = P.Translated(gp_Vec(A) * a0 - gp_Vec(L) * size - gp_Vec(nF) * size);
+      const gp_Ax2 frame(o, A, L);   // X along L, Z along A, Y = A x L (+nF or -nF)
+      gp_Pnt base = o;
+      const gp_Dir y = frame.YDirection();
+      if (gp_Vec(y).Dot(gp_Vec(nF)) < 0) base = o.Translated(gp_Vec(nF) * (2 * size));
+      return BRepPrimAPI_MakeBox(gp_Ax2(base, A, L), 2 * size, 2 * size, a1 - a0).Shape();
+    };
+    const TopoDS_Shape fixedZone = slab(-size, -ba / 2), movingZone = slab(ba / 2, size);
+    BRepAlgoAPI_Common fixedCut(body, fixedZone), movingCut(body, movingZone);
+    if (!fixedCut.IsDone() || !movingCut.IsDone()) throw KernelError("Bend: the kernel could not cut the sheet at the line");
+    const TopoDS_Shape fixed = fixedCut.Shape(), moving = movingCut.Shape();
+    if (area(fixed) < 1e-12 || area(moving) < 1e-12) throw KernelError("Bend: the line must cross the sheet");
+    // The faces of the fixed part on the bend zone's edge: what the bend sweeps.
+    std::vector<TopoDS_Face> sides;
+    const gp_Pnt edgePoint = P.Translated(-gp_Vec(A) * (ba / 2));
+    for (TopExp_Explorer fx(fixed, TopAbs_FACE); fx.More(); fx.Next()) {
+      BRepAdaptor_Surface sf(TopoDS::Face(fx.Current()), true);
+      if (sf.GetType() != GeomAbs_Plane) continue;
+      const gp_Pln pl = sf.Plane();
+      if (!pl.Axis().Direction().IsParallel(A, 1e-9) || pl.Distance(edgePoint) > 1e-7) continue;
+      TopoDS_Face f = TopoDS::Face(fx.Current());
+      // Outward along A (toward the moving side).
+      gp_Dir n = pl.Axis().Direction();
+      if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      if (n.Dot(A) < 0) f.Reverse();
+      sides.push_back(f);
+    }
+    if (sides.empty()) throw KernelError("Bend: the sheet has no section at the line");
+    const gp_Vec toward = flip ? gp_Vec(nF) : -gp_Vec(nF);
+    const double axisDepth = flip ? radius : thickness + radius;
+    const gp_Ax1 axis(edgePoint.Translated(toward * axisDepth), L);
+    const double sign = gp_Vec(L).Crossed(-toward).Dot(gp_Vec(A)) > 0 ? 1.0 : -1.0;
+    const double turn = sign * angle;
+    TopoDS_Shape result = fixed;
+    for (const auto& f : sides) {
+      BRepPrimAPI_MakeRevol rev(f, axis, turn, true);
+      if (!rev.IsDone()) throw KernelError("Bend: the kernel could not make the bend");
+      result = fuseClean(result, rev.Shape());
+    }
+    gp_Trsf back, rot;
+    back.SetTranslation(-gp_Vec(A) * ba);
+    rot.SetRotation(axis, turn);
+    const gp_Trsf move = rot * back;
+    result = fuseClean(result, BRepBuilderAPI_Transform(moving, move, true).Shape());
+    if (!BRepCheck_Analyzer(result).IsValid()) throw KernelError("Bend: the result is not a valid solid");
+    SheetBend out;
+    out.folded = result;
+    for (int r = 1, k = 0; r <= 3; ++r)
+      for (int c = 1; c <= 4; ++c) out.move[k++] = move.Value(r, c);
+    out.across = v3(A.XYZ());
+    out.allowance = ba;
+    return out;
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Bend failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
   }
 }
 

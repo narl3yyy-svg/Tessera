@@ -5876,6 +5876,147 @@ private:
   CommandDef def_;
 };
 
+// Bend: a sheet bent along a line sketched on one of its faces. The flat
+// pattern does not change; the walls on the side that moves get new moves.
+class SheetBend final : public Command {
+public:
+  SheetBend() {
+    sheetDef(def_, kCmdSheetBend, "Bend", "Bends a sheet metal body along a line sketched on its face.", "sheet-bend",
+             "Create");
+    def_.inputs = {bodyInput(), sketchInput("sketch", "Bend Line", "A sketch with a line on a face of the sheet. Empty: "
+                                            "the most recent sketch."),
+                   {.id = "angle", .label = "Bend Angle", .tooltip = "90 deg: square to the sheet.",
+                    .type = InputType::Real, .defaultValue = 3.14159265358979323846 / 2, .unit = Unit::Degree,
+                    .min = 0.0, .max = 3.14159265358979323846, .minExclusive = true},
+                   {.id = "flip", .label = "Flip Direction", .tooltip = "Bend toward the face the line is on.",
+                    .type = InputType::Bool, .defaultValue = false},
+                   {.id = "otherSide", .label = "Flip Side", .tooltip = "Keep the other side still.",
+                    .type = InputType::Bool, .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
+    if (const auto b = doc.body(name); b && b->sheet.empty())
+      return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    return sketchError(doc, in);
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    defaultBody(in, doc);
+    if (getString(in, "sketch").empty())
+      if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    const auto body = doc.body(name);
+    Json js = sheetOf(doc, name);
+    const double t = js.value("t", 0.1), r = js.value("r", 0.1), k = js.value("k", 0.44);
+    const auto rec = sketchFor(doc, getString(in, "sketch"));
+    if (!rec) throw CommandError("Bend Line: '" + getString(in, "sketch") + "' does not exist");
+    // The sketch's first line.
+    gp_Pnt p0, p1;
+    bool found = false;
+    try {
+      const sketch::Sketch sk = sketch::Sketch::fromJson(rec->data);
+      const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
+      for (const auto& e : sk.entities)
+        if (e.type == sketch::EntityType::Line && !e.construction) {
+          p0 = sketch::toWorld(frame, sk.points[e.a].x, sk.points[e.a].y);
+          p1 = sketch::toWorld(frame, sk.points[e.b].x, sk.points[e.b].y);
+          found = true;
+          break;
+        }
+    } catch (const std::exception& e) {
+      throw CommandError(std::string("Bend Line: ") + e.what());
+    }
+    if (!found || p0.Distance(p1) < 1e-9) throw CommandError("Bend Line: draw a line across the sheet in " + rec->name);
+    const gp_Pnt mid((p0.XYZ() + p1.XYZ()) / 2);
+    const gp_Dir L(gp_Vec(p0, p1));
+    // The flat face of the sheet the line lies on.
+    std::optional<gp_Dir> normal;
+    for (TopExp_Explorer fx(body->shape, TopAbs_FACE); fx.More() && !normal; fx.Next()) {
+      BRepAdaptor_Surface sf(TopoDS::Face(fx.Current()), true);
+      if (sf.GetType() != GeomAbs_Plane) continue;
+      gp_Dir n = sf.Plane().Axis().Direction();
+      if (std::abs(n.Dot(L)) > 1e-6 || sf.Plane().Distance(mid) > 1e-6) continue;
+      if (!kernel::touching(fx.Current(), BRepBuilderAPI_MakeVertex(mid).Vertex())) continue;
+      if (fx.Current().Orientation() == TopAbs_REVERSED) n.Reverse();
+      normal = n;
+    }
+    if (!normal) throw CommandError("Bend Line: the line must lie on a flat face of the sheet");
+    const auto bend = [&](const TopoDS_Shape& s) {
+      return kernel::bendSheet(s, {mid.X(), mid.Y(), mid.Z()}, {L.X(), L.Y(), L.Z()},
+                               {normal->X(), normal->Y(), normal->Z()}, t, r, k, getReal(in, "angle"),
+                               getBool(in, "flip"), getBool(in, "otherSide"));
+    };
+    kernel::SheetBend b;
+    try {
+      b = bend(body->shape);
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    TopoDS_Shape nominal = b.folded;
+    if (!body->sheetFolded.IsNull()) {
+      try {
+        nominal = bend(body->sheetFolded).folded;
+      } catch (const kernel::KernelError&) {
+      }
+    }
+    gp_Trsf move;
+    move.SetValues(b.move[0], b.move[1], b.move[2], b.move[3], b.move[4], b.move[5], b.move[6], b.move[7], b.move[8],
+                   b.move[9], b.move[10], b.move[11]);
+    const gp_XYZ across = xyzOf(b.across);
+    // The wall the line is on keeps its move; the bend line goes on the flat there.
+    int parent = -1;
+    double best = 1e300;
+    for (size_t i = 0; i < js["walls"].size(); ++i) {
+      const Json& w = js["walls"][i];
+      const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
+      if (std::abs((mid.XYZ() - c).Dot(n)) > t * 1.01 + 1e-6) continue;
+      const double d = (mid.XYZ() - c).Modulus();
+      if (d < best) {
+        best = d;
+        parent = static_cast<int>(i);
+      }
+    }
+    if (parent >= 0) {
+      const gp_Trsf m = trsfOf(js["walls"][parent]["m"]);
+      const gp_Pnt a = p0.Transformed(m), c = p1.Transformed(m);
+      if (!js.contains("bends")) js["bends"] = Json::array();
+      js["bends"].push_back({a.X(), a.Y(), a.Z(), c.X(), c.Y(), c.Z()});
+    }
+    // Walls on the side that moved: moved with it, laid flat by undoing that first.
+    const gp_Trsf undo = move.Inverted();
+    for (size_t i = 0; i < js["walls"].size(); ++i) {
+      if (static_cast<int>(i) == parent) continue;
+      Json& w = js["walls"][i];
+      const gp_XYZ c = xyzOf(w["c"]);
+      if ((c - mid.XYZ()).Dot(across) <= 0) continue;
+      gp_Dir n(xyzOf(w["n"]));
+      n.Transform(move);
+      w["n"] = vecJson(n.XYZ());
+      w["c"] = vecJson(gp_Pnt(c).Transformed(move).XYZ());
+      w["m"] = trsfJson(trsfOf(w["m"]) * undo);
+    }
+    // The part that moved was part of the parent wall: it becomes a wall of its own.
+    if (parent >= 0) {
+      const Json& pw = js["walls"][parent];
+      gp_Dir n(xyzOf(pw["n"]));
+      n.Transform(move);
+      const gp_Pnt c = mid.Translated(gp_Vec(across) * (b.allowance / 2 + 1e-3)).Transformed(move);
+      js["walls"].push_back({{"n", vecJson(n.XYZ())}, {"c", vecJson(c.XYZ())}, {"m", trsfJson(trsfOf(pw["m"]) * undo)}});
+    }
+    doc.replaceBody(name, b.folded);
+    doc.setBodySheet(name, js.dump(), body->flat, nominal);
+  }
+
+private:
+  CommandDef def_;
+};
+
 // Flat Pattern: the sheet laid flat, as a body of its own (beside the folded
 // one, or in place); sketch on its face and Project it to save a DXF.
 class SheetFlatPattern final : public Command {
@@ -6127,6 +6268,7 @@ void registerDocCommands(CommandRegistry& registry) {
   // SHEET METAL tab.
   registry.add(std::make_unique<SheetFlange>());
   registry.add(std::make_unique<SheetContourFlange>());
+  registry.add(std::make_unique<SheetBend>());
   registry.add(std::make_unique<SheetEdgeFlange>());
   registry.add(std::make_unique<SheetFlatPattern>());
 }
