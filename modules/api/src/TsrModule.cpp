@@ -820,6 +820,15 @@ void bindTsr(py::module_& m) {
     for (const auto& b : activeSession().document().bodies()) bodies.emplace_back(b.name, b.shape);
     kernel::exportShapes(path, bodies, *format, refinement);
   }, py::arg("path"), py::arg("refinement") = 1, "Export all bodies (STEP, IGES, STL, OBJ, 3MF, BREP; mm).");
+  m.def("export_configurations", [](const std::string& folder, const std::string& extension) {
+    std::vector<std::filesystem::path> written;
+    if (auto err = activeSession().exportConfigurations(folder, extension, &written); !err.empty())
+      throw std::runtime_error(err);
+    py::list out;
+    for (const auto& p : written) out.append(p.string());
+    return out;
+  }, py::arg("folder"), py::arg("extension") = ".step",
+     "Every configuration exported in turn, one file each in `folder`; the design is left as it was. Returns the files.");
   m.def("insert", [](const std::string& path) {
     const TopoDS_Shape s = kernel::importShape(path);
     if (auto err = activeSession().run(doc::kCmdInsert, {{"source", path}, {"brep", kernel::toBrep(s)}}); !err.empty())

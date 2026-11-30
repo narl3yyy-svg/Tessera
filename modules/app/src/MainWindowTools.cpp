@@ -1361,6 +1361,10 @@ QDialog* MainWindow::openConfigurations() {
   addAppearance->setToolTip(tr("A column of body colours: #rrggbb, optionally ;matte, ;glossy or ;metal."));
   QPushButton* removeCol = button(tr("Remove Column"));
   buttons->addStretch();
+  QPushButton* exportAll = button(tr("Export All…"));
+  exportAll->setObjectName(QStringLiteral("exportConfigurations"));
+  exportAll->setToolTip(tr("Every configuration exported in turn, one file each (STEP, IGES, STL ...); the design "
+                           "stays as it is."));
   QPushButton* activate = button(tr("Activate"));
   activate->setObjectName(QStringLiteral("activateConfiguration"));
   activate->setDefault(true);
@@ -1546,6 +1550,21 @@ QDialog* MainWindow::openConfigurations() {
     for (auto& r : t.rows) r.values.push_back(now);
     store(t);
   };
+  connect(exportAll, &QPushButton::clicked, d, [this, d] {
+    const QString folder = QFileDialog::getExistingDirectory(d, tr("Export All Configurations"));
+    if (folder.isEmpty()) return;
+    bool ok = false;
+    const QString type = QInputDialog::getItem(d, tr("Export All Configurations"), tr("File type:"),
+                                               {QStringLiteral(".step"), QStringLiteral(".iges"), QStringLiteral(".stl"),
+                                                QStringLiteral(".3mf"), QStringLiteral(".obj"), QStringLiteral(".brep")},
+                                               0, false, &ok);
+    if (!ok) return;
+    std::vector<std::filesystem::path> written;
+    if (auto err = session_.exportConfigurations(folder.toStdString(), type.toStdString(), &written); !err.empty())
+      QMessageBox::warning(d, tr("Export All Configurations"), qs(err));
+    else
+      statusBar()->showMessage(tr("Exported %n configuration(s) to %1.", nullptr, static_cast<int>(written.size())).arg(folder), 5000);
+  });
   connect(addParam, &QPushButton::clicked, d, [addColumn] { addColumn(false); });
   connect(addSuppress, &QPushButton::clicked, d, [addColumn] { addColumn(true); });
   auto addBodyColumn = [this, d, read, store](const std::string& kind) {

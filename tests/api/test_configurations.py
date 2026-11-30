@@ -118,4 +118,24 @@ try:
     raise AssertionError("accepted a missing dimension")
 except RuntimeError as e:
     assert "d9" in str(e), e
+# Export every configuration (one file each); the design is left as it was.
+import os, tempfile
+tsr.new_document()
+tsr.run_command("tsr.primitive.box", length=1.0, width=1.0, height=1.0)
+box = tsr.features()[-1]["id"]
+tsr.set_configurations({"columns": [{"kind": "feature", "target": "%d:height" % box}],
+                        "rows": [{"name": "Short", "values": ["10 mm"]}, {"name": "Tall", "values": ["30 mm"]}]})
+before = tsr.mass_properties("Body1")["volume"]
+out = tempfile.mkdtemp()
+files = tsr.export_configurations(out, ".stl")
+assert [os.path.basename(f) for f in files] == ["Design_Short.stl", "Design_Tall.stl"], files
+sizes = [os.path.getsize(f) for f in files]
+assert all(s > 0 for s in sizes), sizes
+assert abs(tsr.mass_properties("Body1")["volume"] - before) < 1e-9
+try:
+    tsr.new_document()
+    tsr.export_configurations(out, ".step")
+    raise AssertionError("exported a design with no configurations")
+except RuntimeError as e:
+    assert "no configurations" in str(e), e
 print("configurations: OK")

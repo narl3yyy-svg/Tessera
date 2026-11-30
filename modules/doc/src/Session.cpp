@@ -1,6 +1,7 @@
 #include "tsr/doc/Session.h"
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
+#include "tsr/kernel/Io.h"
 
 #include <nlohmann/json.hpp>
 
@@ -601,6 +602,42 @@ std::string Session::activateConfiguration(const std::string& row) {
     doc_->setConfigurations(t);
   });
   if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::exportConfigurations(const std::filesystem::path& folder, const std::string& extension,
+                                          std::vector<std::filesystem::path>* written) {
+  const ConfigTable t = doc_->configurations();
+  if (t.rows.empty()) return "there are no configurations to export";
+  const auto format = kernel::formatForPath("x" + extension);
+  if (!format) return "unsupported export type '" + extension + "'";
+  std::error_code ec;
+  std::filesystem::create_directories(folder, ec);
+  const std::string base = path_ ? path_->stem().string() : std::string("Design");
+  auto safe = [](std::string s) {
+    for (char& c : s)
+      if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') c = '_';
+    return s;
+  };
+  int activated = 0;
+  std::string err;
+  for (const auto& r : t.rows) {
+    if ((err = activateConfiguration(r.name)); !err.empty()) break;
+    ++activated;
+    std::vector<kernel::NamedShape> bodies;
+    for (const auto& b : doc_->bodies()) bodies.emplace_back(b.name, b.shape);
+    const auto file = folder / (safe(base) + "_" + safe(r.name) + extension);
+    try {
+      kernel::exportShapes(file, bodies, *format);
+      if (written) written->push_back(file);
+    } catch (const std::exception& e) {
+      err = e.what();
+      break;
+    }
+  }
+  // Back as it was: each activation was one step.
+  for (int i = 0; i < activated; ++i) doc_->undo();
+  notifyChanged();
   return err;
 }
 

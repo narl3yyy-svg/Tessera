@@ -203,4 +203,4 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Configurations
 
-- One table per design. Columns are user parameters, feature suppression, feature values (a distance, count, choice or switch of one feature, typed per row), sketch dimensions (named ones: d1, d2 ...), body materials and body appearances. Activating a row changes the design itself (there are no per-configuration exports or a configured Browser).
+- One table per design. Columns are user parameters, feature suppression, feature values (a distance, count, choice or switch of one feature, typed per row), sketch dimensions (named ones: d1, d2 ...), body materials and body appearances. Activating a row changes the design itself (no configured Browser); Export All writes one file per row (the design is put back after).

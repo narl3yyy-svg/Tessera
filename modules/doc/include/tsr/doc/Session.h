@@ -110,6 +110,11 @@ public:
   // on), else emptied.
   std::vector<Body> motionStudyFrame(double t, const std::string& study = {}, std::string* contact = nullptr);
   std::string activateConfiguration(const std::string& row);
+  // Every configuration exported in turn (one file per row, named
+  // <design>_<row><extension> in `folder`: STEP, IGES, STL ...), the design
+  // left as it was. `written` gets the files.
+  std::string exportConfigurations(const std::filesystem::path& folder, const std::string& extension,
+                                   std::vector<std::filesystem::path>* written = nullptr);
   // Motion Link: joint 2's motion follows joint 1's (amount1 of joint 1 moves
   // joint 2 by amount2, e.g. "360 deg" and "10 mm"), as an expression of joint
   // 1's motion parameter. Empty amounts remove the link (joint 2 keeps its value).
