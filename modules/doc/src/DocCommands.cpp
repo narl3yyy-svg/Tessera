@@ -4199,6 +4199,9 @@ public:
       def_.inputs.push_back(planeChoice("Pull direction (its normal) and neutral plane (where faces keep their size)."));
       // The familiar Direction: One Side, Two Sides (an angle each side of
       // the neutral plane) or Symmetric (the same angle both sides).
+      def_.inputs.push_back(choice("fixed", "Fixed Edge", {"Plane", "Each face's bottom", "Each face's top"},
+                                   "Plane: faces keep their size at the plane. Each face's bottom / top: each face "
+                                   "keeps its own lowest / highest edge along the pull (faces at different heights)."));
       def_.inputs.push_back(choice("sides", "Direction", {"One Side", "Two Sides", "Symmetric"},
                                    "Two Sides / Symmetric: the faces are split at the neutral plane and each half tilts "
                                    "away from it."));
@@ -4256,8 +4259,13 @@ public:
         if (getString(in, "flip") == "Flipped") n.Reverse();
         const gp_Pnt o = f.Location();
         const std::string sides = in.count("sides") ? getString(in, "sides") : "One Side";
+        const std::string fixed = in.count("fixed") ? getString(in, "fixed") : std::string("Plane");
+        const int fixedEdge = fixed == "Each face's bottom" ? 1 : fixed == "Each face's top" ? 2 : 0;
+        if (fixedEdge != 0 && sides != "One Side")
+          throw CommandError("Fixed Edge: a face's own edge is kept for one-side drafts only");
         if (sides == "One Side")
-          doc.replaceBody(name, kernel::draft(shape, faces, {n.X(), n.Y(), n.Z()}, {o.X(), o.Y(), o.Z()}, getReal(in, "angle")));
+          doc.replaceBody(name, kernel::draft(shape, faces, {n.X(), n.Y(), n.Z()}, {o.X(), o.Y(), o.Z()}, getReal(in, "angle"),
+                                              true, fixedEdge));
         else
           doc.replaceBody(name, kernel::draftTwoSides(shape, faces, {n.X(), n.Y(), n.Z()}, {o.X(), o.Y(), o.Z()},
                                                       getReal(in, "angle"),

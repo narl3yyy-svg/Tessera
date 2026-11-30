@@ -41,3 +41,20 @@ except RuntimeError:
 else:
     raise AssertionError("drafted a face parallel to the neutral plane")
 print("api offset face and draft: OK")
+
+# Draft keeping each face's own edge: the bottom edge (the same as a plane at
+# the base) or the top edge (the base edge moves instead).
+def drafted(fixed):
+    tsr.new_document()
+    cmd("tsr.primitive.box", length=4.0, width=4.0, height=2.0)
+    v0 = tsr.mass_properties("Body1")["volume"]
+    cmd("tsr.feature.draft", body="Body1", faces="2,0,1", plane="XY", angle=math.radians(5), fixed=fixed)
+    assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+    return tsr.mass_properties("Body1")["volume"] - v0
+
+
+wedge = 0.5 * 2 * 2 * math.tan(math.radians(5)) * 4
+plane, bottom, top = drafted("Plane"), drafted("Each face's bottom"), drafted("Each face's top")
+assert abs(plane - bottom) < 1e-9 and abs(abs(plane) - wedge) < 1e-6, (plane, bottom, wedge)
+assert abs(abs(top) - wedge) < 1e-6 and abs(top - plane) > wedge, (top, plane)
+print("draft fixed edge: OK")

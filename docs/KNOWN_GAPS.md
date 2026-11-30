@@ -159,7 +159,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Draft
 
-- Fixed Plane drafts only (no Parting Line type). Clicks pick the faces; press Select beside the plane box to click the plane instead.
+- Fixed Plane drafts, or each face keeping its own bottom or top edge along the pull (faces at different heights, one side); no Parting Line from picked edges or a sketch. Clicks pick the faces; press Select beside the plane box to click the plane instead.
 
 ## Replace Face
 

@@ -2859,7 +2859,7 @@ TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<Topo
 }
 
 TopoDS_Shape draft(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, Vec3 pullDir, Vec3 planeOrigin,
-                   double angle, bool withTangentFaces) {
+                   double angle, bool withTangentFaces, int fixedEdge) {
   if (faces.empty()) throw KernelError("Draft: select the faces to tilt");
   if (std::abs(angle) < 1e-9) throw KernelError("Draft: the angle must not be zero");
   if (std::abs(angle) >= 1.5) throw KernelError("Draft: the angle must be less than 85 degrees");
@@ -2868,7 +2868,19 @@ TopoDS_Shape draft(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& fa
   TopoDS_Shape result = guarded("Draft", [&]() -> TopoDS_Shape {
     BRepOffsetAPI_DraftAngle d(body);
     for (const auto& f : faces) {
-      d.Add(TopoDS::Face(f), dir, angle, neutral, withTangentFaces);
+      gp_Pln own = neutral;
+      if (fixedEdge != 0) {
+        // The face's own lowest (or highest) point along the pull: its plane.
+        double lo = 1e300, hi = -1e300;
+        for (TopExp_Explorer v(f, TopAbs_VERTEX); v.More(); v.Next()) {
+          const double h = gp_Vec(BRep_Tool::Pnt(TopoDS::Vertex(v.Current())).XYZ()).Dot(gp_Vec(dir));
+          lo = std::min(lo, h);
+          hi = std::max(hi, h);
+        }
+        if (lo > hi) throw KernelError("Draft: a face has no corners to keep");
+        own = gp_Pln(gp_Pnt((gp_Vec(dir) * (fixedEdge == 1 ? lo : hi)).XYZ()), dir);
+      }
+      d.Add(TopoDS::Face(f), dir, angle, own, withTangentFaces);
       if (!d.AddDone()) throw KernelError("Draft: a face cannot be drafted in that direction (is it parallel to the plane?)");
     }
     d.Build();

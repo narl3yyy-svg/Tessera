@@ -244,9 +244,12 @@ TopoDS_Shape offsetFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shap
 // plane (through `planeOrigin`, normal `pullDir`), measured from the pull
 // direction. Positive adds material above the plane. Faces tangent to
 // a picked face are drafted with it unless `withTangentFaces` is false.
+// `fixedEdge`: 0 the plane through planeOrigin; 1 each face keeps its own
+// lowest edge along the pull direction (a parting line at each face's
+// bottom); 2 its highest.
 TopoDS_Shape draft(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, Vec3 pullDir, Vec3 planeOrigin,
                    double angle,
-                   bool withTangentFaces = true);
+                   bool withTangentFaces = true, int fixedEdge = 0);
 // Two-sided draft: the faces are split where the neutral plane crosses them;
 // the parts on the pull side tilt by `angle`, the parts on the other side by
 // `angle2` the other way (each half released in its own direction).
