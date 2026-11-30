@@ -33,6 +33,11 @@ assert abs((x0 + x1) / 2 - 5) < 0.3 and abs((y0 + y1) / 2 - 2) < 0.4, (x0, y0, x
 (x0, y0, x1, y1), n = letters([{"p": 1, "corner": 2, "text": "HI\nHI", "h": 1.0, "valign": "top"}], box)
 assert n == 4 and y1 - y0 > 1.6 and y1 <= 4.05, (x0, y0, x1, y1)
 
+# A line too long for a narrow box wraps at a word: two lines, inside the box's width.
+narrow = [[0, 0], [0, 0], [4, 4]]
+(x0, y0, x1, y1), n = letters([{"p": 1, "corner": 2, "text": "HI HI HI", "h": 1.0, "valign": "top"}], narrow)
+assert x1 <= 4.05 and y1 - y0 > 1.6, (x0, y0, x1, y1)
+
 # On a path: a line from (0,0) to (10,0); the letters stand on it.
 line = [[0, 0], [0, 0], [10, 0]]
 (x0, y0, x1, y1), n = letters([{"p": 1, "path": 0, "text": "HI", "h": 1.0}], line,

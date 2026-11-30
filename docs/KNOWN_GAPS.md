@@ -104,7 +104,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Sketch text
 
-- A text box aligns its lines between the corners but does not wrap or shrink text to fit; text longer than the box runs past it.
+- A text box aligns its lines between the corners and wraps long lines at words to its width; it does not shrink text to fit, so too many lines run past its bottom (or top).
 - Text on Path starts at the curve's start (a circle: its rightmost point, anticlockwise); letters past the curve's end pile up at the end. Bold, italic and character spacing are there (spacing not in text boxes).
 
 ## Emboss

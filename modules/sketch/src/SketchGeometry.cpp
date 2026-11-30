@@ -479,6 +479,11 @@ TopoDS_Shape textShape(const Sketch& s, const gp_Ax3& f, int id) {
                                                                                             : Graphic3d_HTA_LEFT,
                          t.vAlign == "middle" ? Graphic3d_VTA_CENTER : t.vAlign == "top" ? Graphic3d_VTA_TOP
                                                                                         : Graphic3d_VTA_BOTTOM);
+      // Lines longer than the box wrap at a word (the box's width).
+      if (u1 - u0 > 1e-9) {
+        fmt->SetWrapping(static_cast<Standard_ShortReal>(u1 - u0));
+        fmt->SetWordWrapping(true);
+      }
       fmt->Append(NCollection_String(t.text.c_str()), *font.FTFont());
       fmt->Format();
       return builder.Perform(font, fmt, gp_Ax3(anchor, f.Direction(), x));
