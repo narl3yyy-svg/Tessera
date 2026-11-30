@@ -939,7 +939,9 @@ QDialog* MainWindow::openMotionStudy() {
     for (const auto& [t, v] : steps) j["steps"].push_back({{"t", t}, {"values", v}});
     return {j.dump(), {}};
   };
-  // Shows the frame at `t` (0..1): the study as typed, applied without keeping it.
+  // Shows the frame at `t` (0..1): the study as typed, applied without keeping
+  // it. With Contact Sets on, a frame where parts collide is not shown: the
+  // last one that was clear stays.
   auto show = [this, study, status](double t) {
     const auto [json, err] = study();
     if (!err.isEmpty()) {
@@ -947,7 +949,13 @@ QDialog* MainWindow::openMotionStudy() {
       return;
     }
     try {
-      viewport_->setBodies(session_.motionStudyFrame(t, json));
+      std::string contact;
+      auto bodies = session_.motionStudyFrame(t, json, &contact);
+      if (!contact.empty()) {
+        status->setText(tr("%1 %: contact (%2)").arg(t * 100, 0, 'f', 1).arg(qs(contact)));
+        return;
+      }
+      viewport_->setBodies(bodies);
       status->setText(tr("%1 %").arg(t * 100, 0, 'f', 1));
     } catch (const std::exception& e) {
       status->setText(QString::fromUtf8(e.what()));

@@ -333,7 +333,8 @@ std::string Session::setMotionStudy(const std::string& json) {
   return err;
 }
 
-std::vector<Body> Session::motionStudyFrame(double t, const std::string& study) {
+std::vector<Body> Session::motionStudyFrame(double t, const std::string& study, std::string* contact) {
+  if (contact) contact->clear();
   const std::string text = study.empty() ? doc_->motionStudy() : study;
   if (text.empty()) throw DocumentError("there is no motion study");
   if (doc_->hasOpenTransaction()) throw DocumentError("finish the current command first");
@@ -369,6 +370,7 @@ std::vector<Body> Session::motionStudyFrame(double t, const std::string& study) 
     }
     doc_->recompute(commands_);
     out = doc_->bodies();
+    if (contact) *contact = contactCollision();
   } catch (...) {
     doc_->abortTransaction();
     throw;

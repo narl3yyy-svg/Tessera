@@ -37,6 +37,15 @@ tsr.undo()
 near(tsr.bounding_box("Body2")[0][2], before[0][2])
 near(tsr.motion_frame(0.5)["Body2"][0][2], before[0][2] + 1.0)
 
+# Contact Sets: the frame where the block would sink into the plate is reported.
+tsr.set_motion_study(json.dumps({"duration": 1.0, "joints": [joint],
+                                 "steps": [{"t": 0.0, "values": [0.0]}, {"t": 1.0, "values": [-0.5]}]}))
+tsr.set_contact_set(True, ["Plate", "Block"])
+assert tsr.motion_contact(0.0) == ""
+assert tsr.motion_contact(1.0) == "Plate meets Block", tsr.motion_contact(1.0)
+tsr.set_contact_set(False, ["Plate", "Block"])
+assert tsr.motion_contact(1.0) == ""
+
 # Bad studies are refused.
 for bad in ({"duration": 1, "joints": [1], "steps": []},                                   # not a joint
             {"duration": 1, "joints": [joint], "steps": [{"t": 0.5, "values": [0]}, {"t": 0.2, "values": [0]}]},

@@ -218,6 +218,15 @@ void bindTsr(py::module_& m) {
   m.def("set_motion_study", [](const std::string& json) {
     if (auto err = activeSession().setMotionStudy(json); !err.empty()) throw std::runtime_error(err);
   });
+  m.def("motion_contact", [](double t) {
+    std::string contact;
+    try {
+      (void)activeSession().motionStudyFrame(t, {}, &contact);
+    } catch (const std::exception& e) {
+      throw std::runtime_error(e.what());
+    }
+    return contact;
+  }, "What collides t (0..1) of the way through the motion study (Contact Sets on), else ''.");
   m.def("motion_frame", [](double t) {
     std::vector<tsr::doc::Body> bodies;
     try {

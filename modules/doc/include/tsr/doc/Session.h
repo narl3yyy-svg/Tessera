@@ -95,7 +95,9 @@ public:
   // each joint's value interpolated between the steps either side. The design
   // itself is not changed. Throws DocumentError.
   // `study`: a study to use instead of the one kept (the same JSON).
-  std::vector<Body> motionStudyFrame(double t, const std::string& study = {});
+  // `contact`, when given: set to what collides in that frame (Contact Sets
+  // on), else emptied.
+  std::vector<Body> motionStudyFrame(double t, const std::string& study = {}, std::string* contact = nullptr);
   std::string activateConfiguration(const std::string& row);
   // Motion Link: joint 2's motion follows joint 1's (amount1 of joint 1 moves
   // joint 2 by amount2, e.g. "360 deg" and "10 mm"), as an expression of joint
