@@ -470,7 +470,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   auxTool->setToolTip(tr("Click two points along a slanted edge of a front, top or right view: a view square to it."));
   QAction* det = bar->addAction(tr("Detail View"));
   det->setToolTip(tr("Click the middle of the detail on a view, then how far it reaches."));
-  for (QAction* a : {sel, dim, angleTool, noteTool, auxTool, det}) {
+  QAction* cutTool = bar->addAction(tr("Section Line"));
+  cutTool->setToolTip(tr("Click on the section's parent view where the cutting line goes."));
+  connect(cutTool, &QAction::triggered, this, [this] { setTool(Tool::SectionLine); });
+  for (QAction* a : {sel, dim, angleTool, noteTool, auxTool, det, cutTool}) {
     a->setCheckable(true);
     tools->addAction(a);
   }
@@ -742,6 +745,9 @@ void DrawingWindow::setTool(Tool t) {
                  : t == Tool::Auxiliary
                      ? tr("Auxiliary view: click two points (ends, corners) along a slanted edge of a front, top or "
                           "right view.")
+                 : t == Tool::SectionLine
+                     ? tr("Section Line: click on the section's parent view where the cut goes (a corner or end "
+                          "nearby is snapped to).")
                      : tr("Click two points of a view (corners, ends, circle centres), then where the dimension goes; "
                           "hold Shift for an aligned one. Click a circle for its diameter. Esc stops."));
 }
@@ -751,6 +757,35 @@ double DrawingWindow::unitCm() const {
   if (unit_ == QLatin1String("m")) return 100;
   if (unit_ == QLatin1String("in")) return 2.54;
   return 1;
+}
+
+double DrawingWindow::sectionOffset() const { return sectionAt_->value() * unitCm(); }
+
+bool DrawingWindow::placeSectionLine(QPointF at) {
+  const int kind = section_->currentIndex();
+  if (kind <= 0) return false;
+  const SectionDir& sd = kSections[kind];
+  const Dir* d = dirOf(QString::fromLatin1(sd.parent));
+  if (!d) return false;
+  for (const auto& v : views_) {
+    if (v.key != QLatin1String(sd.parent)) continue;
+    // The view-plane point, then how far along the cut's normal it is from the middle.
+    const double u = at.x() / v.k + v.cx, w = -at.y() / v.k + v.cy;
+    const gp_Vec R(d->right.x, d->right.y, d->right.z), Tv(d->toward.x, d->toward.y, d->toward.z);
+    const gp_Vec U = Tv.Crossed(R);
+    const gp_Vec T(sd.toward.x, sd.toward.y, sd.toward.z);
+    kernel::Vec3 lo{1e300, 1e300, 1e300}, hi{-1e300, -1e300, -1e300};
+    for (const auto& b : bodies_) {
+      const auto bb = kernel::boundingBox(b.shape);
+      lo = {std::min(lo.x, bb.min.x), std::min(lo.y, bb.min.y), std::min(lo.z, bb.min.z)};
+      hi = {std::max(hi.x, bb.max.x), std::max(hi.y, bb.max.y), std::max(hi.z, bb.max.z)};
+    }
+    const gp_Vec mid((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2);
+    const double off = u * R.Dot(T) + w * U.Dot(T) - mid.Dot(T);
+    setSection(kind, off);
+    return true;
+  }
+  return false;
 }
 
 void DrawingWindow::setSection(int kind, double offset) {
@@ -1922,6 +1957,24 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       bool ok = false;
       const QString t = QInputDialog::getText(this, tr("Note"), tr("Text:"), QLineEdit::Normal, QString(), &ok);
       if (ok && !t.trimmed().isEmpty()) addNote(sp, t.trimmed());
+      return true;
+    }
+    if (tool_ == Tool::SectionLine) {
+      if (section_->currentIndex() <= 0) {
+        statusBar()->showMessage(tr("Choose a Section A-A first (on the left)."), 4000);
+        return true;
+      }
+      const QString parent = QString::fromLatin1(kSections[section_->currentIndex()].parent);
+      for (const auto& v : views_)
+        if (v.key == parent && v.group) {
+          // A corner or end nearby is snapped to.
+          const double tolS = 10 / std::max(view_->transform().m11(), 1e-9);
+          QPointF lp = v.group->mapFromScene(sp);
+          if (const auto hit = snapAt(sp, tolS); hit && views_[hit->first].key == parent) lp = hit->second;
+          placeSectionLine(lp);
+          return true;
+        }
+      statusBar()->showMessage(tr("Show the section's parent view (%1) first.").arg(parent), 4000);
       return true;
     }
     if (tool_ == Tool::Auxiliary) {

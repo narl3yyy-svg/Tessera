@@ -63,6 +63,10 @@ public:
   // 2 horizontal cut on Front (seen from above), 3 horizontal cut on Top
   // (seen from the front); `offset` (cm) from the model's middle.
   void setSection(int kind, double offset);
+  // Section Line: the cut moved to where `at` (group coordinates, sheet mm)
+  // is on the section's parent view. False without a section or that view.
+  bool placeSectionLine(QPointF at);
+  double sectionOffset() const;   // cm from the model's middle
   void setHalfSection(bool on);
   // Detail B of a view: a circle round `centre` (view group coordinates,
   // sheet mm) reaching `edge`, drawn `factor` times larger.
@@ -117,7 +121,7 @@ protected:
   void keyPressEvent(QKeyEvent* e) override;
 
 private:
-  enum class Tool { Select, Dimension, Detail, Angle, Note, Auxiliary };
+  enum class Tool { Select, Dimension, Detail, Angle, Note, Auxiliary, SectionLine };
   // An auxiliary view: seen square to a line of another view (two points on
   // it, that view's plane cm), showing slanted faces in their true shape.
   struct Aux {

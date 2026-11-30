@@ -1517,6 +1517,15 @@ int main(int argc, char** argv) {
         d->setDetailRectangular(false);
       }
       const int hatches = d->hatchCount();
+      // Section Line: clicked 10 mm right of the Front view's middle, the
+      // vertical cut moves there (and back to the middle).
+      {
+        const bool placed = d->placeSectionLine(QPointF(10, 0));
+        const double off = d->sectionOffset();
+        detail = detail && placed && off > 0.05 && off < 100;
+        if (!(placed && off > 0.05)) std::fprintf(stderr, "section line: %d %g\n", placed, off);
+        d->setSection(1, 0.0);
+      }
       // A half section: half the cut faces' hatching.
       d->setHalfSection(true);
       const int halfHatches = d->hatchCount();
