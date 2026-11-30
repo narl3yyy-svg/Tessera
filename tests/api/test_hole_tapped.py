@@ -38,4 +38,14 @@ assert abs((v0 - vol(2)) - math.pi * r1 ** 2 * 2) < 1e-6, v0 - vol(2)
 hole(names[3], 16.5, tapType="Tapped", size="M6", threadModeled=True)
 removed = v0 - vol(3)
 assert math.pi * r1 ** 2 * 2 + 0.02 < removed < math.pi * 0.3 ** 2 * 2 + 0.02, removed
+# Inch sizes: a 1/4-20 clearance hole (normal fit 0.2660 in) and a tapped
+# 1/4-20 (minor diameter 0.25 in - 1.08253 x 1/20 in).
+for i in range(2):
+    tsr.run_command("tsr.primitive.box", length=3.0, width=3.0, height=2.0, x=5.0 * (4 + i))
+names = [root.bRepBodies.item(i).name for i in range(root.bRepBodies.count)]
+hole(names[4], 21.5, tapType="Clearance", size="1/4-20", fit="Normal")
+assert abs((v0 - vol(4)) - math.pi * (0.2660 * 2.54 / 2) ** 2 * 2) < 1e-4, v0 - vol(4)
+hole(names[5], 26.5, tapType="Tapped", size="1/4-20")
+minor = (0.25 - 1.08253 / 20) * 2.54
+assert abs((v0 - vol(5)) - math.pi * (minor / 2) ** 2 * 2) < 1e-4, v0 - vol(5)
 print("tapped holes: OK", round(removed, 5))

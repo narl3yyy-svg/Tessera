@@ -2008,6 +2008,14 @@ constexpr MetricSize kMetric[] = {
     {"M8", 8, 1.25, 8.4, 9.0, 10.0},     {"M10", 10, 1.5, 10.5, 11.0, 12.0}, {"M12", 12, 1.75, 13.0, 13.5, 14.5},
     {"M14", 14, 2.0, 15.0, 15.5, 16.5},  {"M16", 16, 2.0, 17.0, 17.5, 18.5}, {"M20", 20, 2.5, 21.0, 22.0, 24.0},
     {"M24", 24, 3.0, 25.0, 26.0, 28.0},
+    // ANSI Unified inch screws (UNC, and #10-32 UNF): the same 60 deg thread,
+    // ASME B18.2.8 clearance holes, all in mm.
+    {"#2-56", 2.184, 0.4536, 2.438, 2.705, 2.946},   {"#4-40", 2.845, 0.635, 2.946, 3.264, 3.571},
+    {"#6-32", 3.505, 0.79375, 3.658, 3.797, 4.305},  {"#8-32", 4.166, 0.79375, 4.305, 4.496, 4.915},
+    {"#10-24", 4.826, 1.0583, 4.978, 5.105, 5.613},  {"#10-32", 4.826, 0.79375, 4.978, 5.105, 5.613},
+    {"1/4-20", 6.35, 1.27, 6.528, 6.756, 7.137},     {"5/16-18", 7.9375, 1.4111, 8.204, 8.433, 8.839},
+    {"3/8-16", 9.525, 1.5875, 9.804, 10.084, 10.490}, {"1/2-13", 12.7, 1.9538, 13.096, 13.492, 14.288},
+    {"5/8-11", 15.875, 2.3091, 16.271, 16.668, 17.463}, {"3/4-10", 19.05, 2.54, 19.446, 19.843, 20.638},
 };
 
 struct HoleSize {
@@ -2030,7 +2038,7 @@ HoleSize holeSize(const Inputs& in) {
     const double minor = m.d - 1.08253 * m.pitch;   // ISO 68-1 internal minor diameter
     return {minor / 20, m.pitch / 10, in.count("threadModeled") && getBool(in, "threadModeled")};
   }
-  throw CommandError("Size: '" + name + "' is not an ISO metric size");
+  throw CommandError("Size: '" + name + "' is not an ISO metric or ANSI Unified size");
 }
 
 class Hole final : public Command {
@@ -2057,9 +2065,11 @@ public:
         // for a screw (ISO 273), or a tapped hole (ISO metric coarse thread).
         choice("tapType", "Hole Tap Type", {"Simple", "Clearance", "Tapped"},
                "Clearance: sized to pass a screw. Tapped: drilled for a thread."),
-        choice("size", "Size", {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24"},
-               "ISO metric screw size."),
-        choice("fit", "Fit", {"Normal", "Close", "Loose"}, "ISO 273 clearance: medium, fine or coarse."),
+        choice("size", "Size", {"M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12", "M14", "M16", "M20", "M24",
+                                "#2-56", "#4-40", "#6-32", "#8-32", "#10-24", "#10-32", "1/4-20", "5/16-18",
+                                "3/8-16", "1/2-13", "5/8-11", "3/4-10"},
+               "ISO metric (M...) or ANSI Unified inch (#4-40, 1/4-20 ...) screw size."),
+        choice("fit", "Fit", {"Normal", "Close", "Loose"}, "Clearance (ISO 273 / ASME B18.2.8): medium, fine or coarse."),
         InputDef{.id = "threadModeled", .label = "Modeled", .tooltip = "Off: a cosmetic thread. On: real thread geometry.",
                  .type = InputType::Bool, .defaultValue = false, .visibleWhen = "tapType=Tapped"},
         len("diameter", "Diameter", 0.5, "tapType=Simple"),
