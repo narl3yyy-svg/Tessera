@@ -2852,9 +2852,47 @@ TopoDS_Shape draftTwoSides(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
   return result;
 }
 
-TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool) {
+TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& toolIn,
+                              bool extend) {
   if (faces.empty()) throw KernelError("Split Face: select the faces to split");
-  if (tool.IsNull()) throw KernelError("Split Face: pick the body to split with");
+  if (toolIn.IsNull()) throw KernelError("Split Face: pick the body to split with");
+  TopoDS_Shape tool = toolIn;
+  if (extend) {
+    // Extend Splitting Tool: each of its faces carried on past its edges, over
+    // the whole body (a plane as far as needed; a curved face over twice its
+    // own span, a closed direction kept to its period).
+    Bnd_Box box;
+    BRepBndLib::Add(body, box);
+    const double reach = std::sqrt(box.SquareExtent()) + 1;
+    TopoDS_Compound c;
+    BRep_Builder bb;
+    bb.MakeCompound(c);
+    for (TopExp_Explorer fx(toolIn, TopAbs_FACE); fx.More(); fx.Next()) {
+      const TopoDS_Face f = TopoDS::Face(fx.Current());
+      const Handle(Geom_Surface) s = BRep_Tool::Surface(f);
+      double u0, u1, v0, v1;
+      BRepTools::UVBounds(f, u0, u1, v0, v1);
+      BRepAdaptor_Surface sa(f, false);
+      if (sa.GetType() == GeomAbs_Plane) {
+        const double cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, h = reach + std::max(u1 - u0, v1 - v0);
+        u0 = cu - h, u1 = cu + h, v0 = cv - h, v1 = cv + h;
+      } else {
+        const double du = (u1 - u0) / 2, dv = (v1 - v0) / 2;
+        double su0, su1, sv0, sv1;
+        s->Bounds(su0, su1, sv0, sv1);
+        if (s->IsUPeriodic()) u0 = su0, u1 = su1;
+        else u0 -= du, u1 += du;
+        if (s->IsVPeriodic()) v0 = sv0, v1 = sv1;
+        else if (sa.GetType() == GeomAbs_Cylinder || sa.GetType() == GeomAbs_Cone) {
+          const double mid = (v0 + v1) / 2;
+          v0 = mid - reach, v1 = mid + reach;   // straight along: as far as needed
+        } else v0 -= dv, v1 += dv;
+      }
+      BRepBuilderAPI_MakeFace mf(s, u0, u1, v0, v1, 1e-7);
+      bb.Add(c, mf.IsDone() ? TopoDS_Shape(mf.Face()) : TopoDS_Shape(f));
+    }
+    tool = c;
+  }
   int cuts = 0;
   TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
     BRepFeat_SplitShape split(body);

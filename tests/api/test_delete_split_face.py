@@ -41,4 +41,18 @@ n = tsr.mass_properties("Body1")["faces"]
 cmd("tsr.feature.splitFace", body="Body1", faces="0.5,0.5,1", tool="Body", toolBody="Body2")
 assert tsr.mass_properties("Body1")["faces"] == n + 1, tsr.mass_properties("Body1")
 assert abs(tsr.mass_properties("Body1")["volume"] - v) < 1e-9
+# Extend Splitting Tool: a cylinder hanging above the box does not reach
+# its top; carried on past its ends it rings the top all the same.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=4.0, height=1.0)
+cmd("tsr.primitive.cylinder", diameter=2.0, height=2.0, x=2.0, y=2.0, z=3.0)
+n = tsr.mass_properties("Body1")["faces"]
+try:
+    cmd("tsr.feature.splitFace", body="Body1", faces="0.5,0.5,1", tool="Body", toolBody="Body2")
+    raise AssertionError("a tool that misses split the face")
+except RuntimeError as e:
+    assert "does not cross" in str(e), e
+cmd("tsr.feature.splitFace", body="Body1", faces="0.5,0.5,1", tool="Body", toolBody="Body2", extendTool=True)
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert tsr.mass_properties("Body1")["faces"] == n + 1, tsr.mass_properties("Body1")
 print("delete / split face: OK")

@@ -328,7 +328,8 @@ TopoDS_Shape splitFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape
 // Curves that cross a face only part way leave it whole.
 // Split Face by another body (a solid or a surface): cut where its faces
 // cross the picked faces.
-TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool);
+TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool,
+                              bool extend = false);   // extend: the tool's faces carried on past their edges
 TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& curves,
                                 Vec3 dir);
 // Closest Point: each curve laid on the faces at its nearest points (a

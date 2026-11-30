@@ -4305,6 +4305,10 @@ public:
       def_.inputs.push_back({.id = "toolBody", .label = "Tool body", .tooltip = "The body whose faces split them.",
                              .type = InputType::Body, .defaultValue = std::string{}, .optional = true,
                              .visibleWhen = "tool=Body"});
+      def_.inputs.push_back({.id = "extendTool", .label = "Extend Splitting Tool",
+                             .tooltip = "Carries the tool body's faces on past their edges, so a small surface splits "
+                                        "faces it only points at.",
+                             .type = InputType::Bool, .defaultValue = false, .visibleWhen = "tool=Body"});
     } else if (kind == Kind::Draft) {
       def_.inputs.push_back(planeChoice("Pull direction (its normal) and neutral plane (where faces keep their size)."));
       // The familiar Direction: One Side, Two Sides (an angle each side of
@@ -4360,7 +4364,7 @@ public:
         const auto t = doc.body(in.count("toolBody") ? getString(in, "toolBody") : std::string());
         if (!t) throw CommandError("Tool body: choose the body to split with");
         if (t->name == name) throw CommandError("Tool body: must be another body");
-        doc.replaceBody(name, kernel::splitFacesByBody(shape, faces, t->shape));
+        doc.replaceBody(name, kernel::splitFacesByBody(shape, faces, t->shape, in.count("extendTool") && getBool(in, "extendTool")));
       } else if (kind_ == Kind::Split) {
         const gp_Ax3 f = planeOf(doc, in, "plane", "-");
         const gp_Dir n = f.Direction();
