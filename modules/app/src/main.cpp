@@ -218,6 +218,22 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (std::abs(volume() - (8 - (0.25 - pi * 0.25 / 4) * 2)) > 1e-6) return fail("fillet volume");
   if (s.document().features().back().name != "Fillet1") return fail("fillet feature");
 
+  // Fillet selection sets: a second set takes the next clicks, with its own radius.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");
+  auto* fs = w.startCommand(QStringLiteral("tsr.feature.fillet"));
+  if (!fs) return fail("fillet dialog (sets)");
+  fs->setEdges(QStringLiteral("1,0,2"));
+  if (!fs->setInputForTest(QStringLiteral("sets"), QStringLiteral("2"))) return fail("fillet sets choice");
+  fs->setEdges(QStringLiteral("1,2,2"));   // goes to set 2 now
+  if (!fs->textInput(QStringLiteral("edges")).startsWith(QLatin1String("1,0,2")) ||
+      !fs->textInput(QStringLiteral("edges2")).startsWith(QLatin1String("1,2,2")))
+    return fail("second selection set did not take the click");
+  if (!fs->setInputForTest(QStringLiteral("radius2"), 4.0)) return fail("fillet radius 2");
+  fs->accept();
+  QApplication::processEvents();
+  if (std::abs(volume() - (8 - (1 - pi / 4) * (0.01 + 0.16) * 2)) > 1e-6) return fail("fillet sets volume");
+
   // Parameters: expressions typed into a panel's fields, Change Parameters
   // driving the model, and a sketch dimension given as an expression.
   s.newDocument();

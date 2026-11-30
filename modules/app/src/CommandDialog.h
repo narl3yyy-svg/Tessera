@@ -118,7 +118,14 @@ private:
   QLabel* profilesLabel_ = nullptr;
   std::string profilesId_;
   QLabel* edgesLabel_ = nullptr;
-  std::string edgesId_;
+  std::string edgesId_;   // the edge set clicks go to
+  struct EdgeSet {
+    std::string id;
+    QLabel* label;
+    class QToolButton* select;   // null when the command has one edge set
+  };
+  std::vector<EdgeSet> edgeSets_;
+  void activateEdgeSet(size_t index);
   QLabel* facesLabel_ = nullptr;
   std::string facesId_;
   std::vector<std::pair<std::string, QLabel*>> jointIds_;

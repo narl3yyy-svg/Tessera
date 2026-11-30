@@ -401,9 +401,28 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         row->addWidget(label, 1);
         row->addWidget(clear);
         if (in.type == InputType::Edges) {
-          edgesLabel_ = label;
-          edgesId_ = id;
-          clear->setObjectName(QStringLiteral("clearEdges"));
+          // Several edge sets (Fillet's selection sets): a Select button
+          // says which one clicks go to; the first starts active.
+          const bool sets = std::count_if(def.inputs.begin(), def.inputs.end(),
+                                          [](const InputDef& d) { return d.type == InputType::Edges; }) > 1;
+          QToolButton* select = nullptr;
+          if (sets) {
+            select = new QToolButton;
+            select->setText(tr("Select"));
+            select->setCheckable(true);
+            select->setObjectName(QStringLiteral("select_") + QString::fromStdString(id));
+            row->insertWidget(0, select);
+            const size_t index = edgeSets_.size();
+            connect(select, &QToolButton::clicked, this, [this, index] { activateEdgeSet(index); });
+          }
+          edgeSets_.push_back({id, label, select});
+          if (edgesId_.empty()) {
+            edgesLabel_ = label;
+            edgesId_ = id;
+            if (select) select->setChecked(true);
+          }
+          clear->setObjectName(edgeSets_.size() == 1 ? QStringLiteral("clearEdges")
+                                                     : QStringLiteral("clear_") + QString::fromStdString(id));
         } else if (in.type == InputType::Faces) {
           facesLabel_ = label;
           facesId_ = id;
@@ -557,7 +576,24 @@ void CommandDialog::onInputChanged(const std::string& id, const Value& v) {
     return;
   }
   if (cellsList_ && (id == "tools" || id == "plane" || id == "withPlane")) refreshCells();
+  // More selection sets shown: the newest takes the clicks.
+  if (id == "sets" && edgeSets_.size() > 1) {
+    size_t last = 0;
+    for (size_t i = 0; i < edgeSets_.size(); ++i)
+      if (const InputDef* d = cmd_->def().input(edgeSets_[i].id); d && isInputVisible(*d, cmd_->inputs())) last = i;
+    activateEdgeSet(last);
+  }
   refreshPreview();
+}
+
+void CommandDialog::activateEdgeSet(size_t index) {
+  if (index >= edgeSets_.size()) return;
+  edgesId_ = edgeSets_[index].id;
+  edgesLabel_ = edgeSets_[index].label;
+  for (size_t i = 0; i < edgeSets_.size(); ++i)
+    if (edgeSets_[i].select) edgeSets_[i].select->setChecked(i == index);
+  updateProfilesLabel();
+  emit inputsChanged();   // the canvas shows this set's edges
 }
 
 void CommandDialog::adjustAfterResize() {
@@ -812,9 +848,11 @@ void CommandDialog::setProfiles(const QString& sketch, const QString& profiles) 
 
 void CommandDialog::updateProfilesLabel() {
   auto count = [](const QString& s) { return s.isEmpty() ? 0 : static_cast<int>(s.count(QLatin1Char(';'))) + 1; };
-  if (edgesLabel_) {
-    const int n = count(currentEdges());
-    edgesLabel_->setText(n == 0 ? tr("Click edges in the canvas") : tr("%n edge(s)", nullptr, n));
+  for (const auto& set : edgeSets_) {
+    const int n = count(stringInput(set.id));
+    set.label->setText(n == 0 ? (set.select && !set.select->isChecked() ? tr("Press Select, then click edges")
+                                                                         : tr("Click edges in the canvas"))
+                              : tr("%n edge(s)", nullptr, n));
   }
   if (facesLabel_) {
     const int n = count(currentFaces());

@@ -143,7 +143,7 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] Hole positions show as "N selected" with Clear.
 - [ ] Hole: drag the placed centre; snap it to circle centres; dimension it to edges.
 - [x] Chamfer types: Equal Distance, Two Distances, Distance and Angle, with Flip (Day 8).
-- [ ] Fillet: several radius sets in one fillet (+ in the panel) (Days 8, 9).
+- [x] Fillet: several radius sets in one fillet (Selection Sets 1-3 in the panel, Select picks the set clicks go to) (Days 8, 9).
 - [ ] Sweep path: Chain Selection checkbox, on by default (Day 3); Loft rails (Day 4).
 - [x] Emboss / Deboss (Days 7, 8): profiles or text on a face, wrapped round a cylinder.
 - [x] Pattern Type Faces in the patterns and Mirror: click a boss's or pocket's faces to copy it.
@@ -178,7 +178,7 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] Space repeats the last command; in a sketch, the last sketch tool after Esc (Day 11).
 - [x] Typing in a value box suggests matching parameter names; Enter takes one, Enter again applies (Day 17).
 - [ ] Hover a dimension to see its name (d1, d2 ...); click a constraint glyph to see its name in the status bar (Day 13).
-- [ ] Fillet selection sets: + adds another set of edges with its own radius (Days 8, 9, 11, 12).
+- [x] Fillet selection sets: another set of edges with its own radius (Days 8, 9, 11, 12).
 - [ ] Components: the activate radio button in the Browser; Copy / Paste New; Unground from Parent (Days 11, 12, 13, 15).
 - [ ] Hold Ctrl over a face to snap to points on it when placing joints (Day 17).
 - [x] Marking menu changes with what is under the cursor (Lesson 3).

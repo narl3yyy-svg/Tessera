@@ -1111,6 +1111,20 @@ public:
       def_.inputs.push_back({.id = "endRadius", .label = "End Radius", .tooltip = "The radius at each edge's end.",
                              .type = InputType::Real, .defaultValue = 0.2, .unit = Unit::Millimeter, .min = 0.0,
                              .max = std::nullopt, .minExclusive = true, .visibleWhen = "radiusType=Variable"});
+      // More selection sets, as the familiar panel's +: edges with a radius of their own.
+      InputDef sets = choice("sets", "Selection Sets", {"1", "2", "3"},
+                             "More sets of edges, each with its own radius (Constant radius type).");
+      sets.visibleWhen = "radiusType=Constant";
+      def_.inputs.push_back(sets);
+      for (const char* k : {"2", "3"}) {
+        const std::string when = std::string("sets=") + (k[0] == '2' ? "2|3" : "3");
+        def_.inputs.push_back({.id = std::string("edges") + k, .label = std::string("Edges ") + k,
+                               .tooltip = "Press Select, then click this set's edges.", .type = InputType::Edges,
+                               .defaultValue = std::string{}, .optional = true, .visibleWhen = when});
+        def_.inputs.push_back({.id = std::string("radius") + k, .label = std::string("Radius ") + k, .tooltip = {},
+                               .type = InputType::Real, .defaultValue = 0.2, .unit = Unit::Millimeter, .min = 0.0,
+                               .max = std::nullopt, .minExclusive = true, .visibleWhen = when});
+      }
     }
     if (!f) {
       // The familiar Chamfer Type; the panel shows its two extra fields.
@@ -1149,6 +1163,8 @@ public:
     // Record a signature for each picked edge so replays find it again.
     if (const auto body = doc.body(getString(in, "body"))) {
       try {
+        for (const char* k : {"edges2", "edges3"})
+          if (!stringOr(in, k, "").empty()) in[k] = kernel::completeEdgeReferences(body->shape, getString(in, k));
         in["edges"] = kernel::completeEdgeReferences(body->shape, getString(in, "edges"));
       } catch (const kernel::KernelError& e) {
         throw CommandError(std::string("Edges: ") + e.what());
@@ -1175,8 +1191,17 @@ public:
           result = kernel::fillet(body->shape, edges, getReal(in, "radius"), getReal(in, "endRadius"));
         else if (type == "Chord Length")
           result = kernel::filletChord(body->shape, edges, getReal(in, "chord"));
-        else
-          result = kernel::fillet(body->shape, edges, getReal(in, "radius"));
+        else {
+          // Selection sets 2 and 3 (when shown and picked) round in the same operation.
+          std::vector<std::pair<std::vector<TopoDS_Shape>, double>> sets{{edges, getReal(in, "radius")}};
+          const int n = std::stoi(stringOr(in, "sets", "1"));
+          for (int k = 2; k <= n; ++k) {
+            const std::string e = stringOr(in, "edges" + std::to_string(k), "");
+            if (!e.empty()) sets.push_back({kernel::resolveEdges(body->shape, e), getReal(in, "radius" + std::to_string(k))});
+          }
+          result = sets.size() == 1 ? kernel::fillet(body->shape, edges, getReal(in, "radius"))
+                                    : kernel::filletSets(body->shape, sets);
+        }
       } else {
         // Chamfers made before the Chamfer Type existed are equal distance.
         std::string type = "Equal Distance";

@@ -944,6 +944,29 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& 
   return r;
 }
 
+TopoDS_Shape filletSets(const TopoDS_Shape& shape, const std::vector<std::pair<std::vector<TopoDS_Shape>, double>>& sets) {
+  size_t n = 0;
+  for (const auto& [edges, radius] : sets) {
+    requirePositive(radius, "fillet radius");
+    n += edges.size();
+  }
+  if (n == 0) throw KernelError("Fillet: select at least one edge");
+  TopoDS_Shape r;
+  try {
+    r = guarded("Fillet", [&]() -> TopoDS_Shape {
+      BRepFilletAPI_MakeFillet mk(shape);
+      for (const auto& [edges, radius] : sets)
+        for (const auto& e : edges) mk.Add(radius, TopoDS::Edge(e));
+      mk.Build();
+      return mk.IsDone() ? mk.Shape() : TopoDS_Shape();
+    });
+  } catch (const KernelError& e) {
+    throw KernelError(std::string("Fillet: a radius is too large for its edges, or they cannot be rounded (") + e.what() + ")");
+  }
+  if (!isValid(r)) throw KernelError("Fillet: a radius is too large for its edges");
+  return r;
+}
+
 TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, double start, double end) {
   requirePositive(start, "fillet start radius");
   requirePositive(end, "fillet end radius");
