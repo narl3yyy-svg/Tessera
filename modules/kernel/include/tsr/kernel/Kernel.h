@@ -287,6 +287,10 @@ TopoDS_Shape replaceFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Sha
 // axis facing the view; for a sphere, the plane through its centre. Returns
 // that plane's origin and normal; KernelError for other faces, or a
 // cylinder seen straight along its axis.
+// A free-form face (or any) split along its outline seen along `dir`: the
+// curves on it where the surface turns edge-on to the view. Throws when the
+// outline does not cross the face.
+TopoDS_Shape silhouetteSplitFace(const TopoDS_Shape& body, const TopoDS_Shape& face, Vec3 dir);
 std::pair<Vec3, Vec3> silhouettePlane(const TopoDS_Shape& face, Vec3 dir);
 
 // Whether two solids overlap or touch.

@@ -3885,6 +3885,25 @@ public:
     }
     try {
       const auto faces = kernel::resolveFaces(shape, getString(in, "faces"));
+      // Free-form faces (no flat outline): split along the computed outline.
+      const bool freeForm = std::any_of(faces.begin(), faces.end(), [](const TopoDS_Shape& f) {
+        const auto t = BRepAdaptor_Surface(TopoDS::Face(f), true).GetType();
+        return t == GeomAbs_BSplineSurface || t == GeomAbs_BezierSurface || t == GeomAbs_SurfaceOfRevolution ||
+               t == GeomAbs_SurfaceOfExtrusion || t == GeomAbs_OffsetSurface || t == GeomAbs_OtherSurface;
+      });
+      if (freeForm) {
+        if (getString(in, "operation") == "Split Solid Body")
+          throw CommandError("Operation: a free-form face's outline is not flat; use Split Faces");
+        TopoDS_Shape result = shape;
+        std::vector<std::string> each;
+        for (const auto& f : faces) each.push_back(kernel::faceReference(shape, f));
+        for (const auto& ref : each) {
+          const auto now = kernel::resolveFaces(result, ref);
+          result = kernel::silhouetteSplitFace(result, now.front(), {view.X(), view.Y(), view.Z()});
+        }
+        doc.replaceBody(name, result);
+        return;
+      }
       std::vector<std::pair<kernel::Vec3, kernel::Vec3>> planes;
       for (const auto& f : faces) planes.push_back(kernel::silhouettePlane(f, {view.X(), view.Y(), view.Z()}));
       if (getString(in, "operation") == "Split Solid Body") {

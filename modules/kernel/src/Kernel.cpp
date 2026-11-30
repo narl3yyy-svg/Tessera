@@ -37,6 +37,14 @@
 #include <ShapeAnalysis_Surface.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <BRepAdaptor_Curve2d.hxx>
+#include <Contap_Contour.hxx>
+#include <Contap_Line.hxx>
+#include <BRepTopAdaptor_TopolTool.hxx>
+#include <BRepFeat_SplitShape.hxx>
+#include <Geom2dAPI_PointsToBSpline.hxx>
+#include <BRepLib.hxx>
+#include <TColgp_Array1OfPnt2d.hxx>
+
 #include <gp_Pnt2d.hxx>
 
 #include <cstdio>
@@ -2339,6 +2347,54 @@ TopoDS_Shape replaceFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Sha
   if (!isValid(result) || massProperties(result).volume < 1e-12)
     throw KernelError("Replace Face: the target does not meet the body there");
   return result;
+}
+
+TopoDS_Shape silhouetteSplitFace(const TopoDS_Shape& body, const TopoDS_Shape& faceShape, Vec3 dirv) {
+  if (faceShape.IsNull() || faceShape.ShapeType() != TopAbs_FACE) throw KernelError("Silhouette Split: select a face");
+  const gp_Vec d(dirv.x, dirv.y, dirv.z);
+  if (d.Magnitude() < 1e-12) throw KernelError("Silhouette Split: no view direction");
+  const TopoDS_Face face = TopoDS::Face(faceShape);
+  return guarded("Silhouette Split", [&]() -> TopoDS_Shape {
+    Handle(BRepAdaptor_Surface) surf = new BRepAdaptor_Surface(face, true);
+    Handle(Adaptor3d_TopolTool) domain = new BRepTopAdaptor_TopolTool(surf);
+    Contap_Contour contour(d);
+    contour.Perform(surf, domain);
+    if (!contour.IsDone() || contour.NbLines() == 0)
+      throw KernelError("Silhouette Split: the face's outline does not cross it from that direction");
+    const Handle(Geom_Surface) gs = BRep_Tool::Surface(face);
+    double u0, u1, v0, v1;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    BRepFeat_SplitShape split(body);
+    int added = 0;
+    for (int i = 1; i <= contour.NbLines(); ++i) {
+      const Contap_Line& line = contour.Line(i);
+      if (line.TypeContour() != Contap_Walking || line.NbPnts() < 3) continue;
+      // Points of the line as (u, v) on the face, a smooth curve through them.
+      TColgp_Array1OfPnt2d uv(1, line.NbPnts());
+      int n = 0;
+      for (int k = 1; k <= line.NbPnts(); ++k) {
+        GeomAPI_ProjectPointOnSurf proj(line.Point(k).Value(), gs, u0, u1, v0, v1);
+        if (proj.NbPoints() == 0) continue;
+        double u, v;
+        proj.LowerDistanceParameters(u, v);
+        if (n > 0 && uv(n).Distance(gp_Pnt2d(u, v)) < 1e-9) continue;
+        uv.SetValue(++n, gp_Pnt2d(u, v));
+      }
+      if (n < 3) continue;
+      TColgp_Array1OfPnt2d pts(1, n);
+      for (int k = 1; k <= n; ++k) pts.SetValue(k, uv(k));
+      Geom2dAPI_PointsToBSpline fit(pts, 3, 8, GeomAbs_C2, 1e-7);
+      if (!fit.IsDone()) continue;
+      TopoDS_Edge e = BRepBuilderAPI_MakeEdge(fit.Curve(), gs).Edge();
+      BRepLib::BuildCurves3d(e);
+      split.Add(e, face);
+      ++added;
+    }
+    if (added == 0) throw KernelError("Silhouette Split: the face's outline does not cross it from that direction");
+    split.Build();
+    if (!split.IsDone()) throw KernelError("Silhouette Split: could not split the face along its outline");
+    return split.Shape();
+  });
 }
 
 std::pair<Vec3, Vec3> silhouettePlane(const TopoDS_Shape& face, Vec3 dirv) {

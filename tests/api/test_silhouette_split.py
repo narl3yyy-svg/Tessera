@@ -75,4 +75,22 @@ try:
     raise AssertionError("split a torus seen from its side")
 except RuntimeError as e:
     assert "along its axis" in str(e), e
+# A free-form face: a vase turned from a spline. Seen from above its outline
+# is its widest circle, so its side splits in two (Split Faces only).
+import json
+tsr.new_document()
+prof = {"points": [[0, 0], [1, 0], [1.6, 1], [1, 2], [0, 2]],
+        "entities": [{"type": "line", "p": [0, 1]}, {"type": "spline", "fit": [1, 2, 3]},
+                     {"type": "line", "p": [3, 4]}, {"type": "line", "p": [4, 0]}]}
+cmd("tsr.sketch.create", plane="XZ", data=json.dumps(prof))
+cmd("tsr.feature.revolve", axis="Z", angle=2 * math.pi)
+n0, v0 = faces(), tsr.mass_properties("Body1")["volume"]
+cmd("tsr.feature.silhouetteSplit", body="Body1", faces="1.6,0,1", direction="XY")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+assert faces() == n0 + 1 and abs(tsr.mass_properties("Body1")["volume"] - v0) < 1e-9, (faces(), n0)
+try:
+    tsr.edit_feature(tsr.features()[-1]["id"], operation="Split Solid Body")
+    raise AssertionError("cut a body along a free-form outline")
+except RuntimeError as e:
+    assert "free-form" in str(e), e
 print("silhouette split: OK")
