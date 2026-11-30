@@ -4457,6 +4457,19 @@ std::optional<JointPick> savedJointOrigin(const Document& doc, const std::string
     const std::string pick = o == f.inputs.end() ? std::string{} : std::get<std::string>(o->second);
     if (pick.find('|') == std::string::npos) throw CommandError(std::string(label) + ": " + name + " has no place");
     JointPick p = jointOrigin(doc, pick, label);
+    // Between Two Faces: midway between the two picks, facing as the first.
+    if (const auto m = f.inputs.find("mode");
+        m != f.inputs.end() && std::get<std::string>(m->second) == "Between Two Faces") {
+      const auto o2 = f.inputs.find("origin2");
+      const std::string pick2 = o2 == f.inputs.end() ? std::string{} : std::get<std::string>(o2->second);
+      if (pick2.find('|') == std::string::npos) throw CommandError(std::string(label) + ": " + name + " needs its second face");
+      const JointPick q = jointOrigin(doc, pick2, label);
+      const gp_Pnt mid((p.frame.Location().XYZ() + q.frame.Location().XYZ()) / 2);
+      // Onto the first face's axis line: the middle measured along its normal.
+      const gp_Vec n(p.frame.Direction());
+      const gp_Pnt at = p.frame.Location().Translated(n * gp_Vec(p.frame.Location(), mid).Dot(n));
+      p.frame = gp_Ax3(at, p.frame.Direction(), p.frame.XDirection());
+    }
     const gp_Ax3 base = p.frame;
     gp_Pnt at = base.Location().Translated(gp_Vec(base.XDirection()) * real("offsetX") +
                                            gp_Vec(base.YDirection()) * real("offsetY") +
@@ -4599,8 +4612,13 @@ public:
     commonDef(def_, kCmdJointOrigin, "Joint Origin", "Saves a place on a body for joints: click a face, edge or point, "
               "then move or turn it.", "joint-origin", "Assemble");
     def_.inputs = {
+        choice("mode", "Mode", {"Simple", "Between Two Faces"},
+               "Simple: on one face, edge or point. Between Two Faces: midway between two (e.g. a slot's sides)."),
         {.id = "origin", .label = "Origin", .tooltip = "Click a face, edge or point of a body.",
          .type = InputType::JointOrigin, .defaultValue = std::string{}},
+        {.id = "origin2", .label = "Second face", .tooltip = "Click the face opposite the first.",
+         .type = InputType::JointOrigin, .defaultValue = std::string{}, .optional = true,
+         .visibleWhen = "mode=Between Two Faces"},
         {.id = "offsetX", .label = "Offset X", .tooltip = "Along the origin's X.", .type = InputType::Real,
          .defaultValue = 0.0, .unit = Unit::Millimeter},
         {.id = "offsetY", .label = "Offset Y", .tooltip = "Along the origin's Y.", .type = InputType::Real,
@@ -4615,6 +4633,9 @@ public:
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
     const std::string o = getString(in, "origin");
     if (o.find('|') == std::string::npos) return "Origin: click a face, edge or point of a body";
+    if (in.count("mode") && getString(in, "mode") == "Between Two Faces" &&
+        (!in.count("origin2") || getString(in, "origin2").find('|') == std::string::npos))
+      return "Second face: click the face opposite the first";
     try {
       (void)jointOrigin(docOf(ctx), o, "Origin");
     } catch (const CommandError& e) {
@@ -4626,17 +4647,20 @@ public:
   // same face again after the body changes.
   void prepare(Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
-    const std::string spec = getString(in, "origin");
-    const auto bar1 = spec.find('|'), bar2 = spec.find('|', bar1 == std::string::npos ? 0 : bar1 + 1);
-    if (bar1 == std::string::npos || bar2 == std::string::npos) return;
-    const std::string body = spec.substr(0, bar1), kind = spec.substr(bar1 + 1, bar2 - bar1 - 1);
-    const auto b = doc.body(body);
-    if (!b) return;
-    try {
-      if (kind == "face") in["origin"] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
-      if (kind == "edge") in["origin"] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
-    } catch (const kernel::KernelError& e) {
-      throw CommandError(std::string("Origin: ") + e.what());
+    for (const char* id : {"origin", "origin2"}) {
+      if (!in.count(id)) continue;
+      const std::string spec = getString(in, id);
+      const auto bar1 = spec.find('|'), bar2 = spec.find('|', bar1 == std::string::npos ? 0 : bar1 + 1);
+      if (bar1 == std::string::npos || bar2 == std::string::npos) continue;
+      const std::string body = spec.substr(0, bar1), kind = spec.substr(bar1 + 1, bar2 - bar1 - 1);
+      const auto b = doc.body(body);
+      if (!b) continue;
+      try {
+        if (kind == "face") in[id] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
+        if (kind == "edge") in[id] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(std::string("Origin: ") + e.what());
+      }
     }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {

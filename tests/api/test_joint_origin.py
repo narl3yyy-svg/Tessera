@@ -58,4 +58,16 @@ try:
     raise AssertionError("a missing joint origin was accepted")
 except RuntimeError:
     pass
+# Between Two Faces: midway between a slot's two sides.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=2.0, height=2.0)                      # Body1
+cmd("tsr.primitive.box", length=1.0, width=4.0, height=1.0, x=1.5, y=-1.0, z=1.0, operation="Cut", target="Body1")
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=10.0)               # Body2: a key
+cmd("tsr.assemble.newComponent", name="Base", bodies="Body1")
+cmd("tsr.assemble.newComponent", name="Key", bodies="Body2")
+cmd("tsr.assemble.jointOrigin", mode="Between Two Faces", origin="Body1|face|1.5,1,1.5", origin2="Body1|face|2.5,1,1.5")
+cmd("tsr.assemble.joint", origin1="Body2|face|10,0.5,0.5", origin2="JointOrigin1", type="Rigid")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+lo, hi = tsr.bounding_box("Body2")
+assert abs(lo[0] - 2.0) < 1e-6, (lo, hi)   # its face on the slot's middle plane (x = 20 mm)
 print("joint origin: OK")
