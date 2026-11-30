@@ -36,7 +36,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Surface**: Extrude ✅ · Revolve ✅ · Sweep ✅ · Loft ✅ · Patch ✅ (sketch profiles, edge loops) · Offset ✅ · Stitch ✅ (closed: solid) · Unstitch ✅ · Trim ✅ (body or plane tool) · Extend ✅ (natural) · Thicken ✅ · Ruled ✅ (tangent / normal, angle) · Untrim ✅ (holes, or the whole surface) · Reverse Normal ✅
 
-**Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ (bend lines, holes and cuts) · Contour Flange ✅ · Bend ✅ (along a sketched line) · Unfold / Refold · Corner relief
+**Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ (bend lines, holes and cuts) · Contour Flange ✅ · Bend ✅ (along a sketched line) · Corner relief ✅ (round or square, where edge flanges meet) · Unfold / Refold
 
 **Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study ✅ (steps of joint values in time, played; kept with the design) · Contact Sets ✅ (Drive Joints stops where ticked components would overlap)
 

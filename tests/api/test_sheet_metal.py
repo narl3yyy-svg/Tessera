@@ -117,3 +117,33 @@ try:
 except RuntimeError:
     pass
 print("sheet metal: OK")
+
+# Corner relief: two flanges meeting at a corner; Round / Square cut through
+# the corner (bends and base, not the walls), folded and flat alike.
+def corner(relief, size=0.0):
+    tsr.new_document()
+    cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+        "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+        "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                     {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}],
+        "constraints": []}))
+    cmd("tsr.sheet.flange", thickness=0.1, bendRadius=0.1, kFactor=0.5)
+    cmd("tsr.sheet.edgeFlange", body="Body1", edges="2,0,0.1;0,1.5,0.1", height=1.0,
+        cornerRelief=relief, reliefSize=size)
+    folded = vol("Body1")
+    cmd("tsr.sheet.flatPattern", body="Body1", placement="In Place")
+    assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+    return folded, vol("Body2")
+
+
+plain = corner("None")
+rnd = corner("Round")                     # 4 mm across: 2 x (radius + thickness)
+sq = corner("Square")
+quarter_r = math.pi * 0.2 ** 2 / 4 * 0.1   # the base's corner, round
+quarter_s = 0.2 * 0.2 * 0.1
+near(plain[1] - rnd[1], 3 * quarter_r)     # flat: base corner and both strips' ends
+near(plain[1] - sq[1], 3 * quarter_s)
+assert plain[0] - rnd[0] > quarter_r, (plain, rnd)   # folded: the corner and both bends there
+assert plain[0] - sq[0] > plain[0] - rnd[0]
+small = corner("Round", 0.2)              # a 2 mm relief
+near(plain[1] - small[1], 3 * math.pi * 0.1 ** 2 / 4 * 0.1)

@@ -5969,7 +5969,14 @@ public:
                     .visibleWhen = "width=Offsets"},
                    {.id = "offset2", .label = "Offset (end)", .tooltip = "How far from the edge's end the flange stops.",
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
-                    .visibleWhen = "width=Offsets"}};
+                    .visibleWhen = "width=Offsets"},
+                   choice("cornerRelief", "Corner Relief", {"None", "Round", "Square"},
+                          "Where this flange meets an earlier one at a corner: cut a round or square relief through "
+                          "the corner so the bends do not tear."),
+                   {.id = "reliefSize", .label = "Relief Size", .tooltip = "Across the relief. 0: twice the bend "
+                    "radius plus thickness (the whole bend).",
+                    .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
+                    .visibleWhen = "cornerRelief=Round|Square"}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -6016,6 +6023,7 @@ public:
       marks.push_back({kernel::edgeMidpoint(e), c.Line().Direction()});
     }
     const double height = getReal(in, "height"), angle = getReal(in, "angle");
+    std::vector<TopoDS_Shape> reliefs;
     for (const auto& [mid, dir] : marks) {
       TopoDS_Shape edge;
       for (const auto& cand : kernel::edgesNear(shape, {mid}, 1e-4)) {
@@ -6089,6 +6097,45 @@ public:
       }
       js["walls"].push_back({{"n", vecJson(xyzOf(ef.faceNormal))}, {"c", vecJson(xyzOf(ef.wallCentre))},
                              {"m", trsfJson(toFlat)}});
+      // Corner relief: where this flange's edge ends on an earlier flange's
+      // edge end (on the same face), a cut through the corner, folded and flat.
+      {
+        BRepAdaptor_Curve ec(TopoDS::Edge(edge));
+        gp_Pnt e0 = ec.Value(ec.FirstParameter()), e1 = ec.Value(ec.LastParameter());
+        if (in.count("width") && getString(in, "width") == "Offsets") {
+          const gp_Vec u(e0, e1);
+          const double len = u.Magnitude();
+          e0.Translate(u * (getReal(in, "offset1") / len));
+          e1.Translate(-u * (getReal(in, "offset2") / len));
+        }
+        const std::string relief = in.count("cornerRelief") ? getString(in, "cornerRelief") : "None";
+        if (relief != "None") {
+          const double size = getReal(in, "reliefSize") > 1e-9 ? getReal(in, "reliefSize") : 2 * (r + t);
+          const double reach = t + r;   // the bends, not the walls past them
+          const gp_Dir along = ec.Line().Direction();
+          for (const Json& f : js.value("flangeEdges", Json::array())) {
+            if (std::abs(xyzOf(f["n"]).Dot(pn)) < 0.999) continue;
+            for (const gp_Pnt& p : {e0, e1}) {
+              bool meets = false;
+              for (const char* key : {"a", "b"})
+                if (p.XYZ().IsEqual(xyzOf(f[key]), 1e-6)) meets = true;
+              if (!meets) continue;
+              try {
+                const auto tool = kernel::cornerRelief(kernel::Vec3{p.X(), p.Y(), p.Z()}, kernel::Vec3{pn.X(), pn.Y(), pn.Z()},
+                                                       kernel::Vec3{along.X(), along.Y(), along.Z()}, size, reach,
+                                                       relief == "Square");
+                shape = kernel::boolean(kernel::BooleanOp::Cut, shape, tool);
+                reliefs.push_back(tool);
+                flat = kernel::boolean(kernel::BooleanOp::Cut, flat, BRepBuilderAPI_Transform(tool, parent, true).Shape());
+              } catch (const kernel::KernelError& e) {
+                throw CommandError(std::string("Corner Relief: ") + e.what());
+              }
+            }
+          }
+        }
+        if (!js.contains("flangeEdges")) js["flangeEdges"] = Json::array();
+        js["flangeEdges"].push_back({{"a", vecJson(e0.XYZ())}, {"b", vecJson(e1.XYZ())}, {"n", vecJson(pn)}});
+      }
     }
     doc.replaceBody(name, shape);
     // The sheet as its features made it: what this flange added, on the sheet
@@ -6097,6 +6144,7 @@ public:
     try {
       const TopoDS_Shape added = kernel::boolean(kernel::BooleanOp::Cut, shape, before);
       nominal = kernel::boolean(kernel::BooleanOp::Join, nominalBefore, added);
+      for (const auto& tool : reliefs) nominal = kernel::boolean(kernel::BooleanOp::Cut, nominal, tool);
     } catch (const kernel::KernelError&) {
       nominal = shape;
     }

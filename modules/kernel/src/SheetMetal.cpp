@@ -8,6 +8,7 @@
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
 #include <BRepPrimAPI_MakeBox.hxx>
+#include <BRepPrimAPI_MakeCylinder.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -199,6 +200,26 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edgeShape, d
     return out;
   } catch (const Standard_Failure& e) {
     throw KernelError(std::string("Flange failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
+}
+
+TopoDS_Shape cornerRelief(Vec3 corner, Vec3 normal, Vec3 along, double size, double reach, bool square) {
+  if (size <= 1e-9) throw KernelError("Corner relief: the size must be more than 0");
+  try {
+    const gp_Dir n(normal.x, normal.y, normal.z);
+    gp_Vec a(along.x, along.y, along.z);
+    a -= gp_Vec(n) * a.Dot(gp_Vec(n));
+    if (a.Magnitude() < 1e-9) throw KernelError("Corner relief: the edge runs along the normal");
+    const gp_Dir x(a);
+    const gp_Dir y = n.Crossed(x);
+    const gp_Pnt c(corner.x, corner.y, corner.z);
+    if (square) {
+      const gp_Pnt o = c.Translated(-gp_Vec(x) * (size / 2) - gp_Vec(y) * (size / 2) - gp_Vec(n) * reach);
+      return BRepPrimAPI_MakeBox(gp_Ax2(o, n, x), size, size, 2 * reach).Shape();
+    }
+    return BRepPrimAPI_MakeCylinder(gp_Ax2(c.Translated(-gp_Vec(n) * reach), n, x), size / 2, 2 * reach).Shape();
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Corner relief failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
   }
 }
 

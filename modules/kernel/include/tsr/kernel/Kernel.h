@@ -434,6 +434,11 @@ struct SheetBend {
 };
 SheetBend bendSheet(const TopoDS_Shape& body, Vec3 point, Vec3 direction, Vec3 faceNormal, double thickness,
                     double radius, double kFactor, double angle, bool flip, bool otherSide);
+// Corner relief where two flanges meet: the tool to cut away, centred on the
+// corner (on the face the flanges' edges lie on), `reach` either way along
+// the face normal. Round: a cylinder `size` across; square: a `size` square
+// with sides along `along` and normal x along.
+TopoDS_Shape cornerRelief(Vec3 corner, Vec3 normal, Vec3 along, double size, double reach, bool square);
 // The flat strip a flange becomes: the side face swept `length` along `dir`.
 TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
 TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);
