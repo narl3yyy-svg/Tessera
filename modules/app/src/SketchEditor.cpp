@@ -3319,6 +3319,7 @@ bool SketchEditor::hudTool() const {
     case Tool::Slot:
     case Tool::Ellipse:
     case Tool::TwoPointCircle:
+    case Tool::ThreePointRectangle:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3372,6 +3373,7 @@ void SketchEditor::ensureHud() {
     case Tool::Slot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
     case Tool::Ellipse: fields = {{HudField::Length, tr("Major radius")}, {HudField::Length, tr("Minor radius")}}; break;
     case Tool::TwoPointCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
+    case Tool::ThreePointRectangle: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
@@ -3539,6 +3541,22 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double len = hudLocked(0) ? hudValue(0) : dist;
       return {a.x + ux * len, a.y + uy * len};
     }
+    case Tool::ThreePointRectangle: {
+      // The first side (its length), then the width across it, on the cursor's side.
+      if (steps_.size() == 1) {
+        const double len = hudLocked(0) ? hudValue(0) : dist;
+        return {a.x + ux * len, a.y + uy * len};
+      }
+      const Pick& p0 = steps_[0];
+      const Pick& p1 = steps_[1];
+      const double len = std::hypot(p1.x - p0.x, p1.y - p0.y);
+      if (len < 1e-12) return {x, y};
+      const double nx = -(p1.y - p0.y) / len, ny = (p1.x - p0.x) / len;
+      const double across = (x - p0.x) * nx + (y - p0.y) * ny;
+      const double h = hudLocked(1) ? hudValue(1) : std::abs(across);
+      const double side = across < 0 ? -1 : 1;
+      return {p1.x + nx * h * side, p1.y + ny * h * side};
+    }
     default:
       return {x, y};
   }
@@ -3572,6 +3590,18 @@ void SketchEditor::updateHud(double x, double y) {
     case Tool::TwoPointCircle:
       live = {{dist, {(a.x + x) / 2 + off, (a.y + y) / 2 + off}}};
       break;
+    case Tool::ThreePointRectangle: {
+      const Pick& p0 = steps_.front();
+      if (steps_.size() == 1) {
+        live = {{dist, {(p0.x + x) / 2, (p0.y + y) / 2 + off}}, {0.0, {p0.x - off * 3, p0.y - off}}};
+      } else {
+        const Pick& p1 = steps_[1];
+        const double len = std::hypot(p1.x - p0.x, p1.y - p0.y);
+        const double h = len > 1e-12 ? std::abs((x - p0.x) * -(p1.y - p0.y) / len + (y - p0.y) * (p1.x - p0.x) / len) : 0.0;
+        live = {{len, {(p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - off}}, {h, {x + off, y + off}}};
+      }
+      break;
+    }
     case Tool::Ellipse: {
       const Pick& c = steps_.front();
       if (steps_.size() == 1) {

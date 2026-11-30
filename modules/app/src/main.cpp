@@ -946,6 +946,32 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (ed->sketch().entities.size() != 5 || std::abs(ed->sketch().entities.back().radius - 1.25) > 1e-9)
       return fail("2-point circle from its size box");
     ed->undo();
+    // 3-Point Rectangle: its first side's length, then its width.
+    ed->setTool(Tool::ThreePointRectangle);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    ed->clickAt(10, 10);
+    ed->hoverAt(11, 11);
+    auto* len3 = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudLength"));
+    auto* wid3 = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudWidth"));
+    if (!len3 || !wid3) return fail("3-point rectangle size boxes");
+    len3->setText(QStringLiteral("30"));
+    emit len3->textEdited(len3->text());
+    key(len3, Qt::Key_Return);
+    ed->hoverAt(9.5, 12);
+    wid3->setText(QStringLiteral("10"));
+    emit wid3->textEdited(wid3->text());
+    key(wid3, Qt::Key_Return);
+    {
+      const auto& sk3 = ed->sketch();
+      if (sk3.entities.size() != 8) return fail("3-point rectangle from its size boxes");
+      double total = 0;
+      for (size_t i = 4; i < 8; ++i)
+        total += std::hypot(sk3.points[sk3.entities[i].b].x - sk3.points[sk3.entities[i].a].x,
+                            sk3.points[sk3.entities[i].b].y - sk3.points[sk3.entities[i].a].y);
+      if (std::abs(total - 8.0) > 1e-6) return fail("3-point rectangle size");
+    }
+    ed->undo();
     ed->setTool(Tool::Select);
   }
   if (!w.finishSketch()) return fail("finish rectangle sketch");
