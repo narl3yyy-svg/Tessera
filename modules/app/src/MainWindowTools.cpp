@@ -49,6 +49,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
+#include <QFileSystemWatcher>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
@@ -2140,6 +2141,51 @@ QString MainWindow::updateInsertFromFile(int featureId) {
   return qs(session_.editFeature(featureId, changes));
 }
 
+void MainWindow::watchInsertedFiles() {
+  if (!insertWatcher_) return;
+  QStringList want;
+  for (const auto& f : session_.document().features()) {
+    if (f.commandId != doc::kCmdInsert) continue;
+    const auto src = f.inputs.find("source");
+    if (src == f.inputs.end()) continue;
+    const QString path = qs(std::get<std::string>(src->second));
+    if (!path.isEmpty() && QFileInfo::exists(path) && !want.contains(path)) want << path;
+  }
+  const QStringList have = insertWatcher_->files();
+  for (const QString& p : have)
+    if (!want.contains(p)) insertWatcher_->removePath(p);
+  for (const QString& p : want)
+    if (!have.contains(p)) insertWatcher_->addPath(p);
+}
+
+int MainWindow::insertFileChanged(const QString& path) {
+  // Saved by replacing the file: watch the new one.
+  if (insertWatcher_ && QFileInfo::exists(path) && !insertWatcher_->files().contains(path)) insertWatcher_->addPath(path);
+  std::vector<int> ids;
+  for (const auto& f : session_.document().features()) {
+    if (f.commandId != doc::kCmdInsert) continue;
+    const auto src = f.inputs.find("source");
+    if (src != f.inputs.end() && qs(std::get<std::string>(src->second)) == path) ids.push_back(f.id);
+  }
+  if (ids.empty()) return 0;
+  const QString file = QFileInfo(path).fileName();
+  if (!QSettings().value(QStringLiteral("insert/autoUpdate"), true).toBool() || editor_ || active_ ||
+      session_.document().hasOpenTransaction()) {
+    statusBar()->showMessage(tr("%1 has changed: right-click its Insert in the timeline, Update from File.").arg(file), 8000);
+    return 0;
+  }
+  int n = 0;
+  for (int id : ids) {
+    if (auto err = updateInsertFromFile(id); !err.isEmpty()) {
+      statusBar()->showMessage(tr("%1 changed, but could not be read again: %2").arg(file, err), 8000);
+      continue;
+    }
+    ++n;
+  }
+  if (n > 0) statusBar()->showMessage(tr("%1 changed: the design follows it (Undo puts it back).").arg(file), 6000);
+  return n;
+}
+
 void MainWindow::insertFile() {
   if (editor_ || active_) return;
   const QString path = QFileDialog::getOpenFileName(
@@ -2295,6 +2341,10 @@ void MainWindow::showPreferences() {
   gf->addRow(QString(), incremental);
   gf->addRow(tr("Linear increment"), linearStep);
   gf->addRow(tr("Angular increment"), angularStep);
+  auto* autoInsert = new QCheckBox(tr("Update inserted designs when their files change"));
+  autoInsert->setObjectName(QStringLiteral("insertAutoUpdate"));
+  autoInsert->setChecked(s.value(QStringLiteral("insert/autoUpdate"), true).toBool());
+  gf->addRow(QString(), autoInsert);
   lay->addWidget(gen);
 
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -2312,6 +2362,7 @@ void MainWindow::showPreferences() {
   s.setValue(QStringLiteral("nav/incremental"), incremental->isChecked());
   s.setValue(QStringLiteral("nav/linearStep"), linearStep->value());
   s.setValue(QStringLiteral("nav/angularStep"), angularStep->value());
+  s.setValue(QStringLiteral("insert/autoUpdate"), autoInsert->isChecked());
   if (autosave_) enableAutosave(false);   // the new interval
   Theme::instance().apply(theme->currentIndex() == 0 ? Theme::Mode::Dark : Theme::Mode::Light);
   applyPreferences();

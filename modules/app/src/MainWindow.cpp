@@ -34,6 +34,7 @@
 #include <QActionGroup>
 #include <QCursor>
 #include <QSettings>
+#include <QFileSystemWatcher>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
@@ -470,8 +471,18 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     styleNavBar();
     refresh();
   });
-  listener_ = session_.addListener([this] { refresh(); });
+  listener_ = session_.addListener([this] {
+    refresh();
+    watchInsertedFiles();
+  });
+  // Inserted designs follow their files: a change on disk is read again
+  // (after a moment, so a file still being written is read once, complete).
+  insertWatcher_ = new QFileSystemWatcher(this);
+  connect(insertWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
+    QTimer::singleShot(400, this, [this, path] { insertFileChanged(path); });
+  });
   refresh();
+  watchInsertedFiles();
 }
 
 MainWindow::~MainWindow() {

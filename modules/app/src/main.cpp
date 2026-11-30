@@ -438,6 +438,12 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (!w.updateInsertFromFile(insertId).isEmpty()) return fail("update insert");
     if (std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 4.0) > 1e-9)
       return fail("insert did not follow its file");
+    // Changed again on disk: the watched file is read again by itself.
+    if (!other.editFeature(other.document().features().front().id, {{"length", 6.0}}).empty()) return fail("edit part 2");
+    other.save(part.toStdString());
+    if (w.insertFileChanged(part) != 1 ||
+        std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 6.0) > 1e-9)
+      return fail("insert did not update when its file changed");
   }
 
   // Incremental Move: a dragged value lands on whole steps.

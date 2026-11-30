@@ -39,6 +39,7 @@ class QAbstractButton;
 class QDialog;
 class QLabel;
 
+class QFileSystemWatcher;
 namespace tsr::app {
 
 // Move/Copy's inputs in triad order: the X / Y / Z distances and angles.
@@ -176,6 +177,9 @@ public:
   QString insertDesign(const QString& path);
   // An Insert feature read again from its file; empty on success, else why not.
   QString updateInsertFromFile(int featureId);
+  // An inserted file changed on disk: the Inserts from it are read again
+  // (Preferences: on by default) or flagged. Returns the features updated.
+  int insertFileChanged(const QString& path);
   // A decal (image) on a flat face; empty on success, else why not.
   QString addDecal(const TopoDS_Face& face, const QByteArray& image);
   // A decal's frame on its face as the body is now (nothing if the face is gone).
@@ -328,6 +332,8 @@ private:
   gp_Ax3 sectionFrame() const;
   bool comShown_ = false;
   QLabel* unitsLabel_ = nullptr;
+  QFileSystemWatcher* insertWatcher_ = nullptr;   // the files Insert features came from
+  void watchInsertedFiles();
 };
 
 } // namespace tsr::app

@@ -181,6 +181,10 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 - Plane Along Path: no drag handle along the path yet (type the distance). Construction axes fill axis fields (patterns, revolve ...) and construction points fill vertex fields of Construct commands; origin axes and the origin point are picked from the fields' lists, not in the canvas.
 
+## Inserted designs
+
+- A design inserted from a .tsr file comes in as one Insert feature holding its bodies (not its timeline, sketches or joints), in a component named after the file. When the file changes on disk it is read again by itself (Preferences can turn that off; then Update from File), unless a command or sketch is open at that moment, which only shows a message.
+
 ## Drawings
 
 - One drawing per design, with any number of sheets (tabs under the sheet; a new sheet starts with the current one's settings and no dimensions or notes; PDF has a page per sheet, DXF holds the sheet shown): each sheet's settings, section, detail, title block and hand-placed dimensions are kept in the design (when the drawing window closes and when the design is saved) and come back when it is opened again; its views are made again from the visible bodies then, so it shows the model as it is. View positions dragged by hand are not kept.
