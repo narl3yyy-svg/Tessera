@@ -139,7 +139,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 - The rules (thickness, bend radius, K-factor) belong to the body, set by its Flange; there is no rules library and no Convert to Sheet Metal of an ordinary body.
 - Edge Flange: straight edges along the top or bottom of the sheet's side, full edge length (no offsets or partial width), Height is the straight wall after the bend; corners where flanges meet are left open (no corner relief or miter), and flanges that would run into each other are joined where they overlap.
-- The flat pattern grows with Flange and Edge Flange only: holes, cuts and other features added to a sheet body change the folded body but not its flat pattern. No Bend along a sketch line, Unfold / Refold, or bend lines in the flat pattern; to save a DXF, sketch on the flat body's face, Project its edges and save the sketch as DXF.
+- The flat pattern grows with Flange and Edge Flange only: holes, cuts and other features added to a sheet body change the folded body but not its flat pattern. No Bend along a sketch line or Unfold / Refold; the flat pattern has each bend's centre line drawn on it (Bend Lines, on by default), not the bend extent lines; to save a DXF, sketch on the flat body's face, Project its edges and save the sketch as DXF.
 
 ## Appearance
 

@@ -385,6 +385,9 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double
 // The flat strip a flange becomes: the side face swept `length` along `dir`.
 TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
 TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);
+// The body with straight lines (pairs of end points) drawn onto the faces
+// they lie on, splitting them (bend lines on a flat pattern).
+TopoDS_Shape imprintLines(const TopoDS_Shape& body, const std::vector<std::pair<Vec3, Vec3>>& lines);
 
 // ---------------------------------------------------------------------------
 // Drawings: hidden-line projections.

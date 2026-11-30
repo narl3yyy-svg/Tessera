@@ -5522,6 +5522,16 @@ public:
       unbend.SetRotation(gp_Ax1(gp_Pnt(xyzOf(ef.axisPoint)), gp_Dir(xyzOf(ef.axisDir))), -ef.turn);
       slide.SetTranslation(gp_Vec(gp_Dir(sn)) * bendLength);
       const gp_Trsf toFlat = parent * slide * unbend;
+      // The bend's centre line on the flat: the picked edge laid flat with its
+      // wall, then half the bend along.
+      {
+        BRepAdaptor_Curve ec(TopoDS::Edge(edge));
+        const gp_Vec half = gp_Vec(flatDir) * (bendLength / 2);
+        const gp_Pnt a = ec.Value(ec.FirstParameter()).Transformed(parent).Translated(half);
+        const gp_Pnt b = ec.Value(ec.LastParameter()).Transformed(parent).Translated(half);
+        if (!js.contains("bends")) js["bends"] = Json::array();
+        js["bends"].push_back({a.X(), a.Y(), a.Z(), b.X(), b.Y(), b.Z()});
+      }
       js["walls"].push_back({{"n", vecJson(xyzOf(ef.faceNormal))}, {"c", vecJson(xyzOf(ef.wallCentre))},
                              {"m", trsfJson(toFlat)}});
     }
@@ -5541,7 +5551,9 @@ public:
     sheetDef(def_, kCmdSheetFlatPattern, "Flat Pattern", "Lays a sheet metal body flat (bends unrolled by the "
              "K-factor) as a body of its own.", "sheet-flat", "Create");
     def_.inputs = {bodyInput(), choice("placement", "Placement", {"Beside", "In Place"},
-                                       "Beside: moved clear of the folded body along X. In Place: where the base is.")};
+                                       "Beside: moved clear of the folded body along X. In Place: where the base is."),
+                   {.id = "bendLines", .label = "Bend Lines", .tooltip = "Draws each bend's centre line on the flat.",
+                    .type = InputType::Bool, .defaultValue = true}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5558,6 +5570,23 @@ public:
     const auto b = doc.body(bodyName(in, doc));
     if (!b || b->flat.IsNull()) throw CommandError("Body: it is not a sheet metal body (make it with Flange)");
     TopoDS_Shape flat = b->flat;
+    // Bend centre lines drawn on the flat (Bend Lines off: plain).
+    if (!in.count("bendLines") || getBool(in, "bendLines")) {
+      std::vector<std::pair<kernel::Vec3, kernel::Vec3>> lines;
+      try {
+        const Json js = Json::parse(b->sheet);
+        if (js.contains("bends"))
+          for (const auto& l : js["bends"])
+            lines.push_back({{l[0].get<double>(), l[1].get<double>(), l[2].get<double>()},
+                             {l[3].get<double>(), l[4].get<double>(), l[5].get<double>()}});
+      } catch (const std::exception&) {
+      }
+      try {
+        flat = kernel::imprintLines(flat, lines);
+      } catch (const kernel::KernelError& e) {
+        throw CommandError(e.what());
+      }
+    }
     if (getString(in, "placement") == "Beside") {
       const auto folded = kernel::boundingBox(b->shape);
       const auto f = kernel::boundingBox(flat);

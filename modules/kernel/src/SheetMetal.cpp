@@ -1,6 +1,9 @@
 // Sheet metal (SHEET METAL tab): walls of one thickness joined by round bends.
 // The folded body is built directly; the document keeps the flat pattern
 // beside it, grown strip by strip as flanges are added (see DocCommands).
+#include <BRepAlgoAPI_Splitter.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include "tsr/kernel/Kernel.h"
 
 #include <BRepAdaptor_Surface.hxx>
@@ -201,6 +204,30 @@ TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b) {
   if (b.IsNull()) return a;
   try {
     return fuseClean(a, b);
+  } catch (const Standard_Failure& e) {
+    throw KernelError(std::string("Flat Pattern failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
+  }
+}
+
+TopoDS_Shape imprintLines(const TopoDS_Shape& body, const std::vector<std::pair<Vec3, Vec3>>& lines) {
+  if (lines.empty()) return body;
+  try {
+    TopTools_ListOfShape args, tools;
+    args.Append(body);
+    for (const auto& [a, b] : lines) {
+      const gp_Pnt p(a.x, a.y, a.z), q(b.x, b.y, b.z);
+      if (p.Distance(q) < 1e-9) continue;
+      tools.Append(BRepBuilderAPI_MakeEdge(p, q).Edge());
+    }
+    BRepAlgoAPI_Splitter split;
+    split.SetArguments(args);
+    split.SetTools(tools);
+    split.SetFuzzyValue(1e-6);
+    split.Build();
+    if (!split.IsDone()) throw KernelError("Flat Pattern: the kernel could not draw the bend lines");
+    // Only the solid comes back (loose bits of line outside it are dropped).
+    for (TopExp_Explorer ex(split.Shape(), TopAbs_SOLID); ex.More(); ex.Next()) return ex.Current();
+    return body;
   } catch (const Standard_Failure& e) {
     throw KernelError(std::string("Flat Pattern failed: ") + (e.GetMessageString() ? e.GetMessageString() : "kernel error"));
   }

@@ -49,6 +49,15 @@ near(lo[1], -(2 * ba + 1.5))
 near(lo[2], 0.0)
 near(hi[2], 0.1)
 
+# Bend lines: each bend's centre line is drawn on the flat, splitting one face;
+# the solid is the same.
+f = tsr.features()[-1]
+with_lines = tsr.mass_properties("Body2")["faces"]
+tsr.edit_feature(f["id"], bendLines=False)
+assert tsr.mass_properties("Body2")["faces"] == with_lines - 2, with_lines
+near(vol("Body2"), folded)
+tsr.edit_feature(f["id"], bendLines=True)
+
 # Beside: clear of the folded body along X.
 f = tsr.features()[-1]
 tsr.edit_feature(f["id"], placement="Beside")
