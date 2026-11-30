@@ -493,7 +493,11 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         break;
       }
     }
-    w->setObjectName(QString::fromStdString(in.id) + (w == planeRow_ ? QStringLiteral("Row") : QString()));
+    // The cells list keeps the input's name (its row holds the Select cells button too).
+    const bool cellsRow = cellsList_ && w != cellsList_ && w->isAncestorOf(cellsList_);
+    w->setObjectName(QString::fromStdString(in.id) +
+                     (w == planeRow_ || cellsRow ? QStringLiteral("Row") : QString()));
+    if (cellsRow) cellsList_->setObjectName(QString::fromStdString(in.id));
     w->setToolTip(tip);
     w->setAccessibleName(label);
     form->addRow(label, w);
