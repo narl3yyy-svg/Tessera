@@ -8,6 +8,9 @@
 #include <Poly_Triangulation.hxx>
 #include <cstring>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
 #include <Image_PixMap.hxx>
 #include <Graphic3d_Texture2D.hxx>
 #include <AIS_TexturedShape.hxx>
@@ -683,6 +686,7 @@ void Viewport::mouseMoveEvent(QMouseEvent* e) {
     }
   }
   if (!interactor_ && !pickTypes_.empty()) updateHoverHighlight(e->position());
+  if (planePicking_ && e->buttons() == Qt::NoButton) updatePlaneGridPreview(e->position());
   if (pickHint_) {
     const QString hint = planePicking_ ? tr("Select a plane or planar face") : cursorHint_;
     if (pickHint_->text() != hint) pickHint_->setText(hint);
@@ -979,6 +983,78 @@ void Viewport::afterAreaSelect(AIS_SelectionScheme scheme) {
   }
   refreshSelectionOverlay();
   updateView();
+}
+
+void Viewport::clearPlaneGrid() {
+  if (!gridPreview_.IsNull() && !context_.IsNull()) context_->Remove(gridPreview_, false);
+  gridPreview_.Nullify();
+  gridPreviewKey_.clear();
+}
+
+void Viewport::showPlaneGrid(const std::string& key, const gp_Ax3& frame, const gp_Pnt& centre, double size) {
+  if (key == gridPreviewKey_ && !gridPreview_.IsNull()) return;
+  clearPlaneGrid();
+  if (context_.IsNull() || size <= 0) return;
+  // Ten cells each way, centred where the plane (or face) is shown.
+  BRep_Builder bb;
+  TopoDS_Compound lines;
+  bb.MakeCompound(lines);
+  const gp_Vec x(frame.XDirection()), y(frame.YDirection());
+  const int n = 10;
+  for (int i = 0; i <= n; ++i) {
+    const double t = -size / 2 + size * i / n;
+    bb.Add(lines, BRepBuilderAPI_MakeEdge(centre.Translated(x * t - y * (size / 2)), centre.Translated(x * t + y * (size / 2))).Edge());
+    bb.Add(lines, BRepBuilderAPI_MakeEdge(centre.Translated(y * t - x * (size / 2)), centre.Translated(y * t + x * (size / 2))).Edge());
+  }
+  gridPreview_ = new AIS_Shape(lines);
+  gridPreview_->SetColor(rgb(235, 235, 235));
+  gridPreview_->SetWidth(1.0);
+  gridPreview_->SetTransparency(0.3);
+  context_->Display(gridPreview_, AIS_WireFrame, -1, false);
+  context_->Deactivate(gridPreview_);
+  context_->SetZLayer(gridPreview_, Graphic3d_ZLayerId_Topmost);
+  gridPreviewKey_ = key;
+}
+
+void Viewport::updatePlaneGridPreview(const QPointF& pos) {
+  if (!glReady_ || context_.IsNull()) return;
+  const Graphic3d_Vec2i p = toPixels(pos);
+  context_->MoveTo(p.x(), p.y(), view_, false);
+  Standard_Real vw = 10, vh = 10;
+  view_->Size(vw, vh);
+  const double size = std::max(1.0, std::min(vw, vh) * 0.2);
+  if (context_->HasDetected()) {
+    const Handle(AIS_InteractiveObject) obj = context_->DetectedInteractive();
+    for (const auto& [o, spec] : planeObjects_)
+      if (o == obj && !spec.empty()) {
+        for (const auto& [s, c] : planeCentres_)
+          if (s == spec) return showPlaneGrid(spec, sketch::planeFrame(spec), c, size);
+      }
+    for (const auto& [o, name] : constructionObjects_)
+      if (o == obj && !name.empty())
+        for (const auto& [n, frame] : constructionPlanes_)
+          if (n == name) return showPlaneGrid(name, frame, frame.Location(), size * 2);
+    // A flat face of a body: the grid round where the cursor is on it.
+    const Handle(StdSelect_BRepOwner) brep = Handle(StdSelect_BRepOwner)::DownCast(context_->DetectedOwner());
+    if (!brep.IsNull() && brep->Shape().ShapeType() == TopAbs_FACE) {
+      BRepAdaptor_Surface surf(TopoDS::Face(brep->Shape()), true);
+      if (surf.GetType() == GeomAbs_Plane) {
+        GProp_GProps g;
+        BRepGProp::SurfaceProperties(brep->Shape(), g);
+        const gp_Ax3 frame = surf.Plane().Position();
+        Bnd_Box box;
+        BRepBndLib::Add(brep->Shape(), box);
+        const double extent = box.IsVoid() ? size : std::sqrt(box.SquareExtent());
+        char key[96];
+        std::snprintf(key, sizeof key, "face:%p", static_cast<const void*>(brep->Shape().TShape().get()));
+        return showPlaneGrid(key, frame, g.CentreOfMass(), std::max(size * 0.5, extent * 0.8));
+      }
+    }
+  }
+  if (!gridPreview_.IsNull()) {
+    clearPlaneGrid();
+    updateView();
+  }
 }
 
 QString Viewport::bodyNameAt(const QPointF& pos) {

@@ -305,6 +305,7 @@ void Viewport::rebuildConstruction() {
 void Viewport::setPlanePicking(bool on) {
   planePicking_ = on;
   if (context_.IsNull()) return;
+  clearPlaneGrid();
   for (auto& [shape, spec] : planeObjects_) context_->Remove(shape, false);
   planeObjects_.clear();
   planeCentres_.clear();

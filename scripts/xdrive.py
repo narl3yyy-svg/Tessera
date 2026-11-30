@@ -14,6 +14,7 @@ Script lines (blank lines and # comments ignored):
   vclick FX FY               click the canvas at fractions of its width/height
   vrclick FX FY              right-click the canvas there (marking menu)
   plane XY|XZ|YZ             click that origin plane (while Create Sketch asks for one)
+  pmove XY|XZ|YZ             move the pointer over that origin plane (hover)
   sclick X Y                 click sketch coordinates (mm) of the open sketch
   wclick X Y Z               click a world point (mm), e.g. on a face of a body
   choose NAME INDEX          pick the INDEX-th entry (from 0) of combo box NAME
@@ -219,6 +220,14 @@ def main():
                 time.sleep(0.1)
             p = geometry()["planes"][a[0]]
             click(p[0], p[1])
+        elif cmd == "pmove":
+            end = time.time() + 5
+            while a[0] not in geometry().get("planes", {}):
+                if time.time() > end:
+                    sys.exit("xdrive: line %d: no origin planes to hover" % n)
+                time.sleep(0.1)
+            p = geometry()["planes"][a[0]]
+            move(p[0], p[1])
         elif cmd in ("hold", "release"):
             xtst.XTestFakeKeyEvent(dpy, keycode(MODS.get(a[0], a[0])), 1 if cmd == "hold" else 0, 0)
             x11.XFlush(dpy)

@@ -245,6 +245,7 @@ public:
   bool planePicking() const { return planePicking_; }
   // While plane picking: the centre of each origin plane's square (tests).
   const std::vector<std::pair<std::string, gp_Pnt>>& planeCentres() const { return planeCentres_; }
+  bool planeGridShown() const { return !gridPreview_.IsNull(); }
   // Construction planes (name, frame), drawn as translucent squares; they are
   // clickable while plane picking is on.
   void setConstructionPlanes(const std::vector<std::pair<std::string, gp_Ax3>>& planes);
@@ -447,6 +448,12 @@ private:
   std::vector<std::pair<Handle(AIS_InteractiveObject), std::string>> planeObjects_;
   std::vector<std::pair<std::string, gp_Pnt>> planeCentres_;
   std::vector<std::pair<std::string, gp_Ax3>> constructionPlanes_;
+  // Picking a sketch plane: a light grid on the plane under the cursor.
+  Handle(AIS_Shape) gridPreview_;
+  std::string gridPreviewKey_;
+  void updatePlaneGridPreview(const QPointF& pos);
+  void showPlaneGrid(const std::string& key, const gp_Ax3& frame, const gp_Pnt& centre, double size);
+  void clearPlaneGrid();
   std::vector<std::pair<std::string, gp_Ax1>> constructionAxes_;
   std::vector<std::pair<std::string, gp_Pnt>> constructionPoints_;
   std::vector<std::pair<std::string, gp_Ax3>> jointOrigins_;
