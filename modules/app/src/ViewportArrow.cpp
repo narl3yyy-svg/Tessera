@@ -376,6 +376,7 @@ bool Viewport::arrowMouseMove(QMouseEvent* e) {
     if (const auto t = arrowParam(which, e->position()); t && arrows_[which]) {
       double v = *t + arrowGrab_;
       if (!arrows_[which]->ring && std::abs(v) < modelPerPixel() * 0.5) v = 0;
+      v = snapIncrement(v, arrows_[which]->ring);
       arrows_[which]->value = v;
       rebuildArrow(which);
       emitArrow(which, v, false);

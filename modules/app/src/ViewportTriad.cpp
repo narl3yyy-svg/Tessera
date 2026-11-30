@@ -316,6 +316,8 @@ bool Viewport::triadMouseMove(QMouseEvent* e) {
         v[planeU(m)] = triadStart_[planeU(m)] + (r->first - triadGrab_.first);
         v[planeV(m)] = triadStart_[planeV(m)] + (r->second - triadGrab_.second);
       }
+      for (int i = 0; i < 6; ++i)
+        if (v[i] != triadStart_[i]) v[i] = snapIncrement(v[i], i >= 3);
       triad_->values = v;
       emit triadDragged(h, QVector<double>(v.begin(), v.end()));
     }

@@ -406,6 +406,13 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (s.document().bodies().size() != 2 || !comp || comp->bodies.size() != 1) return fail("inserted component");
   }
 
+  // Incremental Move: a dragged value lands on whole steps.
+  w.viewport()->setIncrements(0.1, M_PI / 36);
+  if (std::abs(w.viewport()->snapIncrement(0.537, false) - 0.5) > 1e-12 ||
+      std::abs(w.viewport()->snapIncrement(0.1, true) - M_PI / 36) > 1e-12)
+    return fail("incremental move");
+  w.viewport()->setIncrements(0, 0);
+
   // Display > Ground Shadow on and off.
   if (auto* gs = w.findChild<QAction*>(QStringLiteral("groundShadow"))) {
     const bool was = gs->isChecked();

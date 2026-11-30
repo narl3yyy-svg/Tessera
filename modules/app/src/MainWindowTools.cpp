@@ -1984,6 +1984,12 @@ void MainWindow::applyPreferences() {
                            s.value(QStringLiteral("nav/constrainedOrbit"), false).toBool(),
                            s.value(QStringLiteral("nav/perspective"), false).toBool());
   viewport_->setGridSpacing(s.value(QStringLiteral("grid/spacing"), 1.0).toDouble());
+  // Incremental Move: steps in internal units (mm -> cm, deg -> rad).
+  if (s.value(QStringLiteral("nav/incremental"), false).toBool())
+    viewport_->setIncrements(s.value(QStringLiteral("nav/linearStep"), 1.0).toDouble() / 10,
+                             s.value(QStringLiteral("nav/angularStep"), 5.0).toDouble() * M_PI / 180);
+  else
+    viewport_->setIncrements(0, 0);
   viewport_->setGridSnap(s.value(QStringLiteral("grid/snap"), true).toBool());
   viewport_->setAdaptiveGrid(s.value(QStringLiteral("grid/adaptive"), true).toBool());
 }
@@ -2033,6 +2039,22 @@ void MainWindow::showPreferences() {
   autosave->setToolTip(tr("How often unsaved changes are copied for recovery after a crash (0: never)."));
   autosave->setValue(s.value(QStringLiteral("autosave/minutes"), 3).toInt());
   gf->addRow(tr("Autosave for recovery"), autosave);
+  // Incremental Move: dragged arrows and the move triad go in round steps.
+  auto* incremental = new QCheckBox(tr("Incremental move"));
+  incremental->setObjectName(QStringLiteral("incrementalMove"));
+  incremental->setChecked(s.value(QStringLiteral("nav/incremental"), false).toBool());
+  auto* linearStep = new QDoubleSpinBox;
+  linearStep->setRange(0.001, 1000);
+  linearStep->setDecimals(3);
+  linearStep->setSuffix(QStringLiteral(" mm"));
+  linearStep->setValue(s.value(QStringLiteral("nav/linearStep"), 1.0).toDouble());
+  auto* angularStep = new QDoubleSpinBox;
+  angularStep->setRange(0.01, 180);
+  angularStep->setSuffix(QStringLiteral(" deg"));
+  angularStep->setValue(s.value(QStringLiteral("nav/angularStep"), 5.0).toDouble());
+  gf->addRow(QString(), incremental);
+  gf->addRow(tr("Linear increment"), linearStep);
+  gf->addRow(tr("Angular increment"), angularStep);
   lay->addWidget(gen);
 
   auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -2046,6 +2068,9 @@ void MainWindow::showPreferences() {
   s.setValue(QStringLiteral("nav/perspective"), camera->currentIndex() == 1);
   s.setValue(QStringLiteral("doc/defaultUnits"), units->currentText());
   s.setValue(QStringLiteral("autosave/minutes"), autosave->value());
+  s.setValue(QStringLiteral("nav/incremental"), incremental->isChecked());
+  s.setValue(QStringLiteral("nav/linearStep"), linearStep->value());
+  s.setValue(QStringLiteral("nav/angularStep"), angularStep->value());
   if (autosave_) enableAutosave(false);   // the new interval
   Theme::instance().apply(theme->currentIndex() == 0 ? Theme::Mode::Dark : Theme::Mode::Light);
   applyPreferences();

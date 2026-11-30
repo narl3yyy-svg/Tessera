@@ -183,6 +183,16 @@ public:
   void hideSelectionBox();
   // True while a box's picks are being reported: they add, never toggle off.
   bool boxPicking() const { return boxPicking_; }
+  // Incremental Move: dragged arrows and the move triad go in steps of
+  // `linear` (cm) and `angular` (rad); 0 turns that off.
+  void setIncrements(double linear, double angular) {
+    linearStep_ = linear;
+    angularStep_ = angular;
+  }
+  double snapIncrement(double value, bool angular) const {
+    const double step = angular ? angularStep_ : linearStep_;
+    return step > 0 ? std::round(value / step) * step : value;
+  }
   // Freeform (lasso) selection instead of the window / crossing box.
   void setFreeformSelect(bool on) {
     freeform_ = on;
@@ -465,6 +475,7 @@ private:
   void rebuildShadow();
   bool freeform_ = false;
   QPolygonF lasso_;
+  double linearStep_ = 0, angularStep_ = 0;   // Incremental Move (0: off)
   bool paint_ = false;
   void paintAt(const QPointF& pos);
   bool glReady_ = false;
