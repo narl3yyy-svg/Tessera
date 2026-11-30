@@ -212,7 +212,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Line: emit message(tr("Line: click points, or type the length (Tab: angle) and press Enter. Click the first point to close.")); break;
     case Tool::Rectangle: emit message(tr("Rectangle: click a corner; type width, Tab, height, Enter (or click the other corner).")); break;
     case Tool::Circle: emit message(tr("Circle: click the centre; type the diameter and press Enter (or click).")); break;
-    case Tool::Arc: emit message(tr("Arc: click the centre, the start, then the end (counter-clockwise).")); break;
+    case Tool::Arc: emit message(tr("Arc: click the centre, the start, then the end (counter-clockwise). The boxes take the radius, then the sweep.")); break;
     case Tool::Point: emit message(tr("Point: click to place points.")); break;
     case Tool::Project: emit message(tr("Project: click body edges to copy them into the sketch, or inside a face for all its edges.")); break;
     case Tool::Include3D: emit message(tr("Include 3D Geometry: click body edges to bring them in as they are in space, or inside a face for all its edges.")); break;
@@ -1851,7 +1851,8 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
     }
     case Tool::Arc: {
       if (steps_.size() < 2) {
-        steps_.push_back(pickPoint(x, y));
+        // The start at a typed radius goes exactly there.
+        steps_.push_back(steps_.size() == 1 && hudLocked(0) ? Pick{{}, x, y} : pickPoint(x, y));
         return;
       }
       const Pick c = steps_[0], s = steps_[1];
@@ -1862,14 +1863,17 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       }
       // The end lies on the circle through the start.
       const double a = std::atan2(y - c.y, x - c.x);
-      Pick end = pickPoint(c.x + r * std::cos(a), c.y + r * std::sin(a));
+      Pick end = hudLocked(1) ? Pick{{}, c.x + r * std::cos(a), c.y + r * std::sin(a)}
+                              : pickPoint(c.x + r * std::cos(a), c.y + r * std::sin(a));
+      const bool lockR = hudLocked(0);
       checkpoint();
       const int pc = materialize(c), ps = materialize(s), pe = materialize(end);
       if (pe == ps) {
         undo_.pop_back();
         return;
       }
-      sk_.addArc(pc, ps, pe, construction_);
+      const int arc = sk_.addArc(pc, ps, pe, construction_);
+      if (lockR) (void)sketch::addConstraintChecked(sk_, {ConstraintType::Radius, {}, {arc}, r});
       resetSteps();
       solveAndShow();
       return;
@@ -3114,6 +3118,7 @@ bool SketchEditor::hudTool() const {
     case Tool::Rectangle:
     case Tool::CenterRectangle:
     case Tool::Circle:
+    case Tool::Arc:
     case Tool::Polygon:
     case Tool::CircumscribedPolygon:
     case Tool::EdgePolygon:
@@ -3162,6 +3167,7 @@ void SketchEditor::ensureHud() {
     case Tool::Rectangle:
     case Tool::CenterRectangle: fields = {{HudField::Length, tr("Width")}, {HudField::Length, tr("Height")}}; break;
     case Tool::Circle: fields = {{HudField::Length, tr("Diameter")}}; break;
+    case Tool::Arc: fields = {{HudField::Length, tr("Radius")}, {HudField::Angle, tr("Sweep")}}; break;
     case Tool::Polygon:
     case Tool::CircumscribedPolygon: fields = {{HudField::Length, tr("Diameter")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::EdgePolygon: fields = {{HudField::Length, tr("Length")}, {HudField::Count, tr("Sides")}}; break;
@@ -3257,6 +3263,22 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double r = hudLocked(0) ? hudValue(0) / 2 : dist;
       return {a.x + ux * r, a.y + uy * r};
     }
+    case Tool::Arc: {
+      // First the start (at the radius from the centre), then the end (the
+      // sweep anticlockwise from the start).
+      const Pick& c = steps_.front();
+      if (steps_.size() == 1) {
+        const double r = hudLocked(0) ? hudValue(0) : dist;
+        return {c.x + ux * r, c.y + uy * r};
+      }
+      const Pick& st = steps_[1];
+      const double r = std::hypot(st.x - c.x, st.y - c.y);
+      const double a0 = std::atan2(st.y - c.y, st.x - c.x);
+      double sweep = std::atan2(y - c.y, x - c.x) - a0;
+      while (sweep <= 0) sweep += 2 * kPi;
+      if (hudLocked(1)) sweep = hudValue(1);
+      return {c.x + r * std::cos(a0 + sweep), c.y + r * std::sin(a0 + sweep)};
+    }
     case Tool::EdgePolygon: {
       if (steps_.size() != 1) return {x, y};   // the third click only picks a side
       const double len = hudLocked(0) ? hudValue(0) : dist;
@@ -3296,6 +3318,19 @@ void SketchEditor::updateHud(double x, double y) {
     case Tool::Circle:
       live = {{2 * dist, {a.x + dist * 0.7071 + off, a.y + dist * 0.7071 + off}}};
       break;
+    case Tool::Arc: {
+      const Pick& c = steps_.front();
+      if (steps_.size() == 1) {
+        live = {{dist, {(c.x + x) / 2, (c.y + y) / 2 + off}}, {0.0, {c.x - off * 3, c.y - off}}};
+      } else {
+        const Pick& st = steps_[1];
+        const double r = std::hypot(st.x - c.x, st.y - c.y);
+        double sweep = std::atan2(y - c.y, x - c.x) - std::atan2(st.y - c.y, st.x - c.x);
+        while (sweep <= 0) sweep += 2 * kPi;
+        live = {{r, {(c.x + st.x) / 2, (c.y + st.y) / 2 - off}}, {sweep, {c.x - off * 3, c.y - off}}};
+      }
+      break;
+    }
     case Tool::Polygon:
     case Tool::CircumscribedPolygon:
       live = {{2 * dist, {a.x + dist + off * 3, a.y}}, {static_cast<double>(polygonSides()), {a.x, a.y - off * 1.5}}};

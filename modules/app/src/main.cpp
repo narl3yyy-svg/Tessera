@@ -172,6 +172,27 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("typed line is not 30 mm");
   w.cancelSketch();
 
+  // Arc boxes: the radius places the start, then the sweep places the end.
+  s.newDocument();
+  ed = w.startSketch(QStringLiteral("XY"));
+  if (!ed) return fail("sketch for arc boxes");
+  ed->setTool(Tool::Arc);
+  ed->clickAt(0, 0);
+  (void)ed->typeValue(QStringLiteral("20"));   // the start, 20 mm out
+  if (!ed->typeValue(QStringLiteral("20, 90 deg"))) return fail("typed arc");
+  {
+    const auto& ak = ed->sketch();
+    const auto& arc = ak.entities.back();
+    if (arc.type != tsr::sketch::EntityType::Arc || std::abs(arc.radius - 2.0) > 1e-9) return fail("typed arc radius");
+    const auto& c = ak.points[arc.center];
+    const double a0 = std::atan2(ak.points[arc.a].y - c.y, ak.points[arc.a].x - c.x);
+    const double a1 = std::atan2(ak.points[arc.b].y - c.y, ak.points[arc.b].x - c.x);
+    double sweep = a1 - a0;
+    while (sweep <= 0) sweep += 2 * pi;
+    if (std::abs(sweep - pi / 2) > 1e-9) return fail("typed arc sweep");
+  }
+  w.cancelSketch();
+
   // Sizes typed into the boxes before the shape exists.
   s.newDocument();
   ed = w.startSketch(QStringLiteral("XY"));
