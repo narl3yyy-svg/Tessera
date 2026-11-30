@@ -51,6 +51,8 @@ public:
   bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
   // Hatch lines drawn in the section view.
   int hatchCount() const;
+  // Centre marks drawn (one per whole circle seen square on).
+  int centreMarkCount() const;
 
 protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -65,6 +67,7 @@ private:
     struct Circle {
       QPointF c;
       double r;
+      bool full = true;   // a whole circle (diameter); else an arc (radius)
     };
     std::vector<Circle> circles;
     QRectF box;                  // the drawn geometry, group coordinates
@@ -116,7 +119,7 @@ private:
   QComboBox* scaleBox_ = nullptr;
   QComboBox* angle_ = nullptr;
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
-  QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr;
+  QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr;
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;
   QComboBox* detailScale_ = nullptr;

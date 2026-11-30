@@ -1003,18 +1003,19 @@ int main(int argc, char** argv) {
       d->setSection(1, 0.0);
       const bool detail = d->addDetail(QStringLiteral("front"), QPointF(0, 0), QPointF(8, 0), 2);
       const int hatches = d->hatchCount();
+      const int centres = d->centreMarkCount();
       const int dimsBefore = d->dimensionCount();
       // A hand-placed dimension too: across the front view's bottom corners.
       const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30));
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
       const bool png = d->grab().save(prefix + QStringLiteral(".png"));
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d\n",
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d\n",
                   d->viewCount(), dimsBefore, d->dimensionCount() - dimsBefore, d->scale(), pdf, dxf, png, hatches,
-                  detail);
+                  detail, centres);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && d->viewCount() == 6 && hatches > 0 && detail ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && d->viewCount() == 6 && hatches > 0 && detail && centres > 0 ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

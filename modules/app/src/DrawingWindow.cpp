@@ -263,6 +263,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   hidden_ = check(tr("Hidden lines"), true);
   tangent_ = check(tr("Tangent edges"), true);
   dims_ = check(tr("Overall dimensions"), true);
+  centres_ = check(tr("Centre marks"), true);
   section_ = new QComboBox;
   section_->setObjectName(QStringLiteral("section"));
   section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
@@ -310,7 +311,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     if (detail_) detail_->factor = f[std::clamp(detailScale_->currentIndex(), 0, 4)];
     rebuild();
   });
-  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_})
+  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
 
@@ -456,6 +457,14 @@ int DrawingWindow::hatchCount() const {
   return n;
 }
 
+int DrawingWindow::centreMarkCount() const {
+  int n = 0;
+  for (QGraphicsItem* it : scene_->items())
+    if (it->data(kLayer).toString() == QLatin1String("CENTER"))
+      if (auto* pi = dynamic_cast<QGraphicsPathItem*>(it)) n += pi->path().elementCount() / 12;
+  return n;
+}
+
 int DrawingWindow::viewCount() const { return static_cast<int>(views_.size()); }
 
 int DrawingWindow::dimensionCount() const {
@@ -544,7 +553,7 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
       it->setData(kA1, whole->a1);
       if (snaps) {
         info.snaps.push_back(c);
-        info.circles.push_back({c, whole->r * k});
+        info.circles.push_back({c, whole->r * k, std::abs(whole->a1 - whole->a0) >= 2 * std::numbers::pi - 1e-6});
       }
     }
     attach(g, it);
@@ -770,6 +779,33 @@ void DrawingWindow::rebuild() {
       drawSectionLine(v);
     if (detail_ && v.key == detail_->parent) drawDetailCircle(v);
   }
+  // Centre marks: a short cross at each whole circle's centre, its arms
+  // reaching a little past the circle.
+  if (centres_->isChecked())
+    for (const auto& v : views_) {
+      if (v.key == QLatin1String("iso")) continue;
+      std::vector<QPointF> done;
+      QPainterPath marks;
+      for (const auto& c : v.circles) {
+        if (!c.full || c.r < 0.5) continue;
+        if (std::any_of(done.begin(), done.end(),
+                        [&](QPointF d) { return std::hypot(d.x() - c.c.x(), d.y() - c.c.y()) < 1e-6; }))
+          continue;   // concentric circles share one mark
+        done.push_back(c.c);
+        const double arm = c.r + 2;
+        const double gap = std::min(1.0, c.r / 3);
+        for (const QPointF u : {QPointF(1, 0), QPointF(0, 1)}) {
+          // Long dash, gap, a short cross at the centre, gap, long dash.
+          marks.moveTo(c.c - u * arm);
+          marks.lineTo(c.c - u * (gap * 2));
+          marks.moveTo(c.c - u * gap);
+          marks.lineTo(c.c + u * gap);
+          marks.moveTo(c.c + u * (gap * 2));
+          marks.lineTo(c.c + u * arm);
+        }
+      }
+      if (!marks.isEmpty()) attach(v.group, pathItem(nullptr, scene_, marks, pen(0.18), "CENTER"));
+    }
   // Overall sizes on the orthographic views.
   if (dims_->isChecked())
     for (auto& v : views_) {
@@ -861,15 +897,16 @@ void DrawingWindow::addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF 
   else u /= l;
   const QPointF onCircle = c.c + u * c.r;
   QPainterPath lines, heads;
-  lines.moveTo(c.c - u * c.r);
+  // An arc gets a radius: from the centre out through the arc.
+  lines.moveTo(c.full ? c.c - u * c.r : c.c);
   lines.lineTo(at);
   const double shelf = at.x() >= c.c.x() ? 8 : -8;
   lines.lineTo(at + QPointF(shelf, 0));
   arrow(heads, onCircle, onCircle - at);
-  arrow(heads, c.c - u * c.r, -(onCircle - at));
+  if (c.full) arrow(heads, c.c - u * c.r, -(onCircle - at));
   auto* li = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
   auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
-  auto* t = text(nullptr, scene_, QStringLiteral("⌀") + formatLength(2 * c.r, v.k), at + QPointF(shelf / 2, -2.6), 3.5, 0,
+  auto* t = text(nullptr, scene_, (c.full ? QStringLiteral("⌀") + formatLength(2 * c.r, v.k) : QStringLiteral("R") + formatLength(c.r, v.k)), at + QPointF(shelf / 2, -2.6), 3.5, 0,
                  "DIMTEXT");
   attach(v.group, li);
   attach(v.group, h);
@@ -1084,7 +1121,8 @@ bool DrawingWindow::exportDxf(const QString& path) {
       {QStringLiteral("VISIBLE"), 7, QStringLiteral("CONTINUOUS")}, {QStringLiteral("HIDDEN"), 8, QStringLiteral("DASHED")},
       {QStringLiteral("TANGENT"), 9, QStringLiteral("CONTINUOUS")}, {QStringLiteral("DIM"), 5, QStringLiteral("CONTINUOUS")},
       {QStringLiteral("FRAME"), 7, QStringLiteral("CONTINUOUS")},   {QStringLiteral("TEXT"), 7, QStringLiteral("CONTINUOUS")},
-      {QStringLiteral("HATCH"), 8, QStringLiteral("CONTINUOUS")},   {QStringLiteral("CUTLINE"), 1, QStringLiteral("CONTINUOUS")}};
+      {QStringLiteral("HATCH"), 8, QStringLiteral("CONTINUOUS")},   {QStringLiteral("CUTLINE"), 1, QStringLiteral("CONTINUOUS")},
+      {QStringLiteral("CENTER"), 3, QStringLiteral("CONTINUOUS")}};
   pair(0, QStringLiteral("TABLE"));
   pair(2, QStringLiteral("LAYER"));
   pair(70, QString::number(layers.size()));
