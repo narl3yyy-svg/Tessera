@@ -1188,6 +1188,7 @@ int main(int argc, char** argv) {
                          d->addAngleDimension(QStringLiteral("front"), QPointF(0, 0), QPointF(10, 0), QPointF(0, -10),
                                               QPointF(7, -7));
       d->addNote(QPointF(30, 250), QStringLiteral("BREAK ALL SHARP EDGES"));
+      d->addNote(QPointF(30, 240), QStringLiteral("⌖|⌀0.1|A|B"));   // a feature control frame
       d->setDimensionSuffix(0, QStringLiteral("±0.1"));   // the hand-placed linear dimension
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));

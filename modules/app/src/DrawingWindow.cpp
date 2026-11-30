@@ -1081,10 +1081,26 @@ void DrawingWindow::rebuild() {
       dimSuffix_.clear();
     }
   drawPartsList();
-  // Notes, on the sheet itself (left-aligned at their point).
+  // Notes, on the sheet itself (left-aligned at their point). A note with
+  // "|" in it is a feature control frame: each part in a box of its own.
   for (const auto& n : notes_) {
-    auto* t = text(nullptr, scene_, n.text, n.at, 3.5, 0, "TEXT");
-    t->setPos(t->pos() + QPointF(t->boundingRect().width() * t->scale() / 2, 0));
+    if (!n.text.contains(QLatin1Char('|'))) {
+      auto* t = text(nullptr, scene_, n.text, n.at, 3.5, 0, "TEXT");
+      t->setPos(t->pos() + QPointF(t->boundingRect().width() * t->scale() / 2, 0));
+      continue;
+    }
+    const QStringList cells = n.text.split(QLatin1Char('|'));
+    const double h = 6, pad = 1.5;
+    double x = n.at.x();
+    QPainterPath frame;
+    for (const QString& c : cells) {
+      auto* t = text(nullptr, scene_, c.trimmed(), QPointF(0, 0), 3.5, 0, "TEXT");
+      const double w = std::max(h, t->boundingRect().width() * t->scale() + 2 * pad);
+      t->setPos(t->pos() + QPointF(x + w / 2, n.at.y()));
+      frame.addRect(QRectF(x, n.at.y() - h / 2, w, h));
+      x += w;
+    }
+    pathItem(nullptr, scene_, frame, pen(0.35), "TEXT");
   }
 }
 
