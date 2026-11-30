@@ -132,6 +132,9 @@ public:
   // not), and a set selected again (how many items were found).
   QString createSelectionSet();
   int selectSelectionSet(const QString& name);
+  // What a selection set holds now: whole bodies (a component's: its bodies
+  // as they are now) and faces / edges / vertices.
+  std::pair<QStringList, std::vector<std::pair<QString, TopoDS_Shape>>> selectionSetItems(const QString& name) const;
 private:
   bool namedViewsOpen_ = false;
   void goToNamedView(const QString& name);

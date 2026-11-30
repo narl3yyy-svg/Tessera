@@ -301,6 +301,20 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       return fail("configuration feature value text");
   }
 
+  // A selection set of a component holds the component: its bodies as they
+  // are when the set is selected.
+  if (!s.setSelectionSets(R"([{"name":"Parts","items":["component:Bracket"]}])").empty()) return fail("set json");
+  if (!w.selectionSetItems(QStringLiteral("Parts")).first.isEmpty()) return fail("set of a missing component");
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||
+      !s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 3.0}}).empty() ||
+      !s.run(tsr::doc::kCmdNewComponent, {{"name", std::string("Bracket")}, {"bodies", std::string("Body1;Body2")}}).empty())
+    return fail("component for a selection set");
+  if (!s.setSelectionSets(R"([{"name":"Parts","items":["component:Bracket"]}])").empty() ||
+      w.selectionSetItems(QStringLiteral("Parts")).first != QStringList{QStringLiteral("Body1"), QStringLiteral("Body2")})
+    return fail("selection set of a component");
+  (void)s.setSelectionSets({});
+
   // A design saved with one drawing (before named drawings) shows it as Drawing1.
   if (!s.setDrawing(R"({"sheet":1,"dimensions":[]})").empty() || w.drawings().size() != 1 ||
       w.drawings()[0].first != QLatin1String("Drawing1") || !w.drawings()[0].second.contains(QLatin1String("sheet")))

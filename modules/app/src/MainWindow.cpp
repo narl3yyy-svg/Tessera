@@ -1886,8 +1886,13 @@ QString MainWindow::createSelectionSet() {
   QStringList bodies;
   for (const QString& b : viewport_->selectedBodies())
     if (std::none_of(subs.begin(), subs.end(), [&](const auto& s) { return s.first == b; })) bodies << b;
-  if (bodies.isEmpty() && subs.empty()) return tr("Select bodies, faces or edges first.");
+  // Components picked in the Browser: kept as components (their bodies then).
+  QStringList comps;
+  for (QTreeWidgetItem* it : browser_->selectedItems())
+    if (const QString c = it->data(0, kComponentRole).toString(); !c.isEmpty() && !comps.contains(c)) comps << c;
+  if (bodies.isEmpty() && subs.empty() && comps.isEmpty()) return tr("Select bodies, components, faces or edges first.");
   nlohmann::json items = nlohmann::json::array();
+  for (const QString& c : comps) items.push_back("component:" + c.toStdString());
   for (const QString& b : bodies) items.push_back(b.toStdString());
   for (const auto& [body, s] : subs) {
     const auto b = session_.document().body(body.toStdString());
@@ -1920,18 +1925,29 @@ QString MainWindow::createSelectionSet() {
 }
 
 int MainWindow::selectSelectionSet(const QString& name) {
+  const auto [bodies, subs] = selectionSetItems(name);
+  return viewport_->selectItems(bodies, subs);
+}
+
+std::pair<QStringList, std::vector<std::pair<QString, TopoDS_Shape>>> MainWindow::selectionSetItems(const QString& name) const {
   nlohmann::json sets;
+  QStringList bodies;
+  std::vector<std::pair<QString, TopoDS_Shape>> subs;
   try {
     sets = nlohmann::json::parse(session_.document().selectionSets());
   } catch (const std::exception&) {
-    return 0;
+    return {bodies, subs};
   }
-  QStringList bodies;
-  std::vector<std::pair<QString, TopoDS_Shape>> subs;
   for (const auto& set : sets) {
     if (qs(set.value("name", std::string())) != name) continue;
     for (const auto& item : set.value("items", nlohmann::json::array())) {
       const std::string spec = item.get<std::string>();
+      if (spec.rfind("component:", 0) == 0) {
+        if (const auto c = session_.document().component(spec.substr(10)))
+          for (const auto& b : c->bodies)
+            if (!bodies.contains(qs(b))) bodies << qs(b);
+        continue;
+      }
       const auto bar1 = spec.find('|');
       if (bar1 == std::string::npos) {
         bodies << qs(spec);
@@ -1950,7 +1966,7 @@ int MainWindow::selectSelectionSet(const QString& name) {
       }
     }
   }
-  return viewport_->selectItems(bodies, subs);
+  return {bodies, subs};
 }
 
 void MainWindow::goToNamedView(const QString& name) {
