@@ -50,6 +50,7 @@
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
+#include <QCheckBox>
 #include <QLabel>
 #include <QTreeWidget>
 
@@ -1562,6 +1563,17 @@ int main(int argc, char** argv) {
         detail = detail && placed && off > 0.05 && off < 100;
         if (!(placed && off > 0.05)) std::fprintf(stderr, "section line: %d %g\n", placed, off);
         d->setSection(1, 0.0);
+      }
+      // Hidden lines in the isometric view, when asked for.
+      if (auto* isoHidden = d->findChild<QCheckBox*>(QStringLiteral("isoHidden"))) {
+        const int before = d->layerItemCount(QStringLiteral("HIDDEN"));
+        isoHidden->setChecked(true);
+        const int after = d->layerItemCount(QStringLiteral("HIDDEN"));
+        isoHidden->setChecked(false);
+        if (after <= before) std::fprintf(stderr, "iso hidden lines: %d -> %d\n", before, after);
+        detail = detail && after > before;
+      } else {
+        detail = false;
       }
       // A half section: half the cut faces' hatching.
       d->setHalfSection(true);

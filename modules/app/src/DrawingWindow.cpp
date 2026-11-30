@@ -354,6 +354,8 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   right_ = check(tr("Right view"), true);
   iso_ = check(tr("Isometric view"), true);
   hidden_ = check(tr("Hidden lines"), true);
+  isoHidden_ = check(tr("Hidden lines in the isometric view"), false);
+  isoHidden_->setObjectName(QStringLiteral("isoHidden"));
   tangent_ = check(tr("Tangent edges"), true);
   dims_ = check(tr("Overall dimensions"), true);
   centres_ = check(tr("Centre marks"), true);
@@ -447,6 +449,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   });
   for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
+  connect(isoHidden_, &QCheckBox::toggled, this, [this] {
+    projections_.erase(QStringLiteral("iso"));
+    rebuild();
+  });
   connect(break_, &QCheckBox::toggled, this, [this] {
     projections_.clear();
     rebuild();
@@ -644,7 +650,7 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
   for (const Dir& d : kDirs)
     if (key == QLatin1String(d.key)) {
       try {
-        p = kernel::projectView(shapes, d.toward, d.right, key != QLatin1String("iso"));
+        p = kernel::projectView(shapes, d.toward, d.right, key != QLatin1String("iso") || isoHidden_->isChecked());
       } catch (const kernel::KernelError& e) {
         statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
       }
@@ -960,6 +966,12 @@ int DrawingWindow::hatchCount() const {
   return n;
 }
 
+int DrawingWindow::layerItemCount(const QString& layer) const {
+  int n = 0;
+  for (QGraphicsItem* it : scene_->items()) n += it->data(kLayer).toString() == layer;
+  return n;
+}
+
 int DrawingWindow::hatchDirections() const {
   std::set<int> dirs;
   for (QGraphicsItem* it : scene_->items())
@@ -1055,7 +1067,7 @@ QString DrawingWindow::sheetState() const {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}};
   for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
   o[QStringLiteral("section")] = section_->currentIndex();
   o[QStringLiteral("sectionAt")] = sectionAt_->value();
@@ -1126,7 +1138,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}};
   for (const auto& [k, c] : checks)
     if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
   if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
@@ -1323,7 +1335,7 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
       attach(g, it);
     }
   }
-  if (hidden_->isChecked() && key != QLatin1String("section"))
+  if (hidden_->isChecked() && key != QLatin1String("section") && (key != QLatin1String("iso") || isoHidden_->isChecked()))
     draw(p.hidden, pen(0.25, Qt::DashLine, QColor(60, 60, 60)), "HIDDEN", false);
   if (tangent_->isChecked()) draw(p.tangent, pen(0.18, Qt::SolidLine, QColor(110, 110, 110)), "TANGENT", true);
   draw(p.visible, pen(0.5), "VISIBLE", true);

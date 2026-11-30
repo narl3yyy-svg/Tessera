@@ -89,7 +89,8 @@ public:
   int partsListRows() const { return partRows_; }
   // Hatch lines drawn in the section view.
   int hatchCount() const;
-  int hatchDirections() const;   // how many directions the hatch lines run in
+  int hatchDirections() const;
+  int layerItemCount(const QString& layer) const;   // items drawn on a DXF layer (HIDDEN, VISIBLE ...)   // how many directions the hatch lines run in
   // Centre marks drawn (one per whole circle seen square on).
   int centreMarkCount() const;
   // Symbols drawn from notes "surface:<value>" and "weld:<size>[|<tail>]".
@@ -217,6 +218,7 @@ private:
   QString name_, designTitle_;
   void applyBaseView();
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
+  QCheckBox* isoHidden_ = nullptr;   // hidden lines in the isometric view too
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   // Break: the middle of the Front and Top views left out (long parts).
   QCheckBox* break_ = nullptr;
