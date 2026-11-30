@@ -98,6 +98,7 @@ public:
   void openSectionAnalysis() { openSection(); }
   bool sectionActive() const { return section_.active; }
   double sectionOffset() const { return section_.offset; }
+  double sectionAngle() const { return section_.angle; }
 
   QTabWidget* ribbon() const { return ribbon_; }
   QTreeWidget* browser() const { return browser_; }
@@ -110,6 +111,7 @@ signals:
   void combEdgesChanged();
   void sectionPlanePicked(const QString& spec, const QString& label);
   void sectionArrowMoved(double value);
+  void sectionRingMoved(double angle);   // the Section Analysis ring dragged (rad)
 
 protected:
   void closeEvent(QCloseEvent* e) override;

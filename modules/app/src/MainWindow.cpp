@@ -393,6 +393,10 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   });
   // The second arrow (Two Sides extrude) drives its own input.
   connect(viewport_, &Viewport::secondArrowMoved, this, [this](double value) {
+    if (sectionPanel_ && !sectionPicking_) {
+      emit sectionRingMoved(value);
+      return;
+    }
     if (!active_ || arrowInput2_.isEmpty()) return;
     if (arrowInput2_ == QLatin1String("offset")) {   // thread offset: from the face's end
       active_->setRealInput(arrowInput2_, std::max(value, 0.0));

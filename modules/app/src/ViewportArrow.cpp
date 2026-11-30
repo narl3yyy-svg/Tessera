@@ -51,7 +51,7 @@ void Viewport::setDragArrow(const gp_Pnt& base, const gp_Dir& dir, double value,
     // The value comes from this drag; only follow a changed base or direction.
     arrow->base = base;
     arrow->dir = dir;
-  } else if (!(arrow && arrow->ring && which == 0 && arrow->base.IsEqual(base, 1e-12) && arrow->dir.IsEqual(dir, 1e-12))) {
+  } else if (!(arrow && arrow->ring && arrow->base.IsEqual(base, 1e-12) && arrow->dir.IsEqual(dir, 1e-12))) {
     arrow = DragArrow{base, dir, value};
   }
   QLineEdit*& box = arrowBoxes_[which];
@@ -100,9 +100,10 @@ gp_Pnt Viewport::DragArrow::handle() const {
   return base.Translated(gp_Vec(ref) * (radius * std::cos(value)) + across * (radius * std::sin(value)));
 }
 
-void Viewport::setDragRing(const gp_Ax1& axis, const gp_Dir& ref, double radius, double angle, const QString& text) {
-  auto& a = arrows_[0];
-  if (arrowDragging_ == 0 && a && a->ring) {
+void Viewport::setDragRing(const gp_Ax1& axis, const gp_Dir& ref, double radius, double angle, const QString& text,
+                           int which) {
+  auto& a = arrows_[which];
+  if (arrowDragging_ == which && a && a->ring) {
     a->base = axis.Location();
     a->dir = axis.Direction();
     a->ref = ref;
@@ -114,7 +115,7 @@ void Viewport::setDragRing(const gp_Ax1& axis, const gp_Dir& ref, double radius,
     r.radius = radius;
     a = r;
   }
-  setDragArrow(a->base, a->dir, a->value, text, 0);   // the box and drawing, as for arrows
+  setDragArrow(a->base, a->dir, a->value, text, which);   // the box and drawing, as for arrows
 }
 
 void Viewport::clearArrow(int which) {

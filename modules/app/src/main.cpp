@@ -1112,6 +1112,11 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (!w.sectionActive() || !w.viewport()->dragArrowActive()) return fail("section after picking a plane");
   w.viewport()->dragArrowForTest(0.5);
   if (std::abs(w.sectionOffset() - 0.5) > 1e-9) return fail("section arrow did not move the plane");
+  // Its ring turns the plane about its X axis.
+  if (!w.viewport()->dragArrowActive(1)) return fail("section ring");
+  w.viewport()->dragArrowForTest(pi / 6, 1);
+  if (std::abs(w.sectionAngle() - pi / 6) > 1e-6) return fail("section ring did not turn the plane");
+  if (std::abs(w.sectionOffset() - 0.5) > 1e-9) return fail("section ring moved the plane");
   w.sectionPanel()->accept();
   QApplication::processEvents();
   if (w.sectionPanel() || w.viewport()->dragArrowActive()) return fail("section panel close");

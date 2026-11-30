@@ -304,7 +304,8 @@ public:
   void setDragArrow(const gp_Pnt& base, const gp_Dir& dir, double value, const QString& text, int which = 0);
   // A rotation ring about `axis` (Revolve): the handle sits `radius` from it,
   // `angle` round from `ref`. Dragging it turns the angle; its box takes values.
-  void setDragRing(const gp_Ax1& axis, const gp_Dir& ref, double radius, double angle, const QString& text);
+  void setDragRing(const gp_Ax1& axis, const gp_Dir& ref, double radius, double angle, const QString& text,
+                   int which = 0);
   void clearDragArrow();     // both arrows
   void clearSecondArrow();   // arrow 1 only
   bool dragArrowActive(int which = 0) const { return which >= 0 && which < 2 && arrows_[which].has_value(); }

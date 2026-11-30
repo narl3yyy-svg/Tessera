@@ -2656,6 +2656,13 @@ void MainWindow::updateSectionArrow() {
   }
   const gp_Pnt base = c.Translated(-gp_Vec(n) * section_.offset);
   viewport_->setDragArrow(base, n, section_.offset, formatLength(section_.offset));
+  // A ring round the plane's X axis turns it (the Angle), as in the familiar tool.
+  gp_Dir n0 = n;   // the normal before the turn: where the angle counts from
+  n0.Rotate(gp_Ax1(base, f.XDirection()), -section_.angle);
+  double size = 1;
+  if (any) size = 0.35 * std::max({x1 - x0, y1 - y0, z1 - z0});
+  viewport_->setDragRing(gp_Ax1(base, f.XDirection()), n0, size, section_.angle,
+                         QStringLiteral("%1 deg").arg(section_.angle * 180.0 / 3.14159265358979323846, 0, 'g', 4), 1);
 }
 
 // Section Analysis is kept with the design: its plane, offset, angle, flip,
@@ -2796,6 +2803,9 @@ void MainWindow::openSection() {
   connect(this, &MainWindow::sectionPlanePicked, d, usePlane);
   connect(this, &MainWindow::sectionArrowMoved, d, [offset, u](double v) {
     offset->setValue(fromInternal(v, u));   // runs update()
+  });
+  connect(this, &MainWindow::sectionRingMoved, d, [angle](double a) {
+    angle->setValue(std::remainder(a * 180.0 / 3.14159265358979323846, 360.0));   // runs update()
   });
   connect(offset, &QDoubleSpinBox::valueChanged, d, update);
   connect(angle, &QDoubleSpinBox::valueChanged, d, update);
