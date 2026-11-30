@@ -377,9 +377,11 @@ TopoDS_Shape planeTool(Vec3 origin, Vec3 normal, const TopoDS_Shape& around);
 TopoDS_Shape extendSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance);
 // Ruled surface: a strip of `distance` leaving each picked edge. Tangent:
 // carrying on along the edge's face, Normal: square to it; `angle` (radians)
-// turns the strip about the edge from there. A new surface body.
+// turns the strip about the edge from there. Direction (when `direction` is
+// given): every ruling along that direction, tilted `angle` away from the
+// face. A new surface body.
 TopoDS_Shape ruledSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance,
-                          double angle, bool normal, bool flip);
+                          double angle, bool normal, bool flip, const Vec3* direction = nullptr);
 // The body with its faces (or only `faces`) turned to face the other way.
 TopoDS_Shape reverseNormal(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces);
 // Faces (all when `faces` is empty) rebuilt without their holes; `natural`:

@@ -5612,8 +5612,11 @@ public:
     def_.inputs = {bodyInput(),
                    {.id = "edges", .label = "Edges", .tooltip = "Click the edges the strip leaves from.",
                     .type = InputType::Edges, .defaultValue = std::string{}},
-                   choice("ruledType", "Type", {"Tangent", "Normal"},
-                          "Tangent: carries on along the face. Normal: square to the face."),
+                   choice("ruledType", "Type", {"Tangent", "Normal", "Direction"},
+                          "Tangent: carries on along the face. Normal: square to the face. Direction: along a "
+                          "plane's normal, the same everywhere."),
+                   {.id = "direction", .label = "Direction", .tooltip = "The strip runs along this plane's normal.",
+                    .type = InputType::Plane, .defaultValue = std::string("XY"), .visibleWhen = "ruledType=Direction"},
                    {.id = "distance", .label = "Distance", .tooltip = "How far the strip reaches.",
                     .type = InputType::Real, .defaultValue = 0.5, .unit = Unit::Millimeter},
                    {.id = "angle", .label = "Angle", .tooltip = "Turns the strip about the edge.",
@@ -5645,10 +5648,19 @@ public:
     Document& doc = docOf(ctx);
     try {
       const TopoDS_Shape s = doc.body(bodyName(in, doc))->shape;
+      std::optional<kernel::Vec3> dir;
+      if (getString(in, "ruledType") == "Direction") {
+        try {
+          const gp_Dir n = doc.planeFrame(in.count("direction") ? getString(in, "direction") : std::string("XY"), 0).Direction();
+          dir = kernel::Vec3{n.X(), n.Y(), n.Z()};
+        } catch (const DocumentError& e) {
+          throw CommandError(std::string("Direction: ") + e.what());
+        }
+      }
       storeSurface(doc,
                    kernel::ruledSurface(s, kernel::resolveEdges(s, getString(in, "edges")), getReal(in, "distance"),
                                         getReal(in, "angle"), getString(in, "ruledType") == "Normal",
-                                        in.count("flip") && getBool(in, "flip")),
+                                        in.count("flip") && getBool(in, "flip"), dir ? &*dir : nullptr),
                    "Ruled");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());

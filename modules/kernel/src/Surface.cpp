@@ -393,8 +393,14 @@ TopoDS_Shape extendSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
 }
 
 TopoDS_Shape ruledSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& edges, double distance,
-                          double angle, bool normal, bool flip) {
+                          double angle, bool normal, bool flip, const Vec3* direction) {
   return guarded("Ruled", [&] {
+    gp_Vec fixed;
+    if (direction) {
+      fixed = gp_Vec(direction->x, direction->y, direction->z);
+      if (fixed.Magnitude() < 1e-12) throw KernelError("Ruled: no direction");
+      fixed.Normalize();
+    }
     if (edges.empty()) throw KernelError("Ruled: click the edges to start from");
     if (std::abs(distance) < 1e-9) throw KernelError("Ruled: the distance must not be zero");
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
@@ -437,6 +443,12 @@ TopoDS_Shape ruledSurface(const TopoDS_Shape& body, const std::vector<TopoDS_Sha
         // Tangent: out, turning toward the normal. Normal: the normal, turning outward.
         gp_Vec d = normal ? nrm * std::cos(angle) + out * std::sin(angle)
                           : out * std::cos(angle) + nrm * std::sin(angle);
+        if (direction) {
+          // Along the direction, tilted away from the face (toward `out`).
+          gp_Vec side = out - fixed * out.Dot(fixed);
+          if (side.Magnitude() < 1e-9) side = nrm - fixed * nrm.Dot(fixed);
+          d = side.Magnitude() < 1e-9 ? fixed : fixed * std::cos(angle) + side.Normalized() * std::sin(angle);
+        }
         if (flip) d.Reverse();
         pts.SetValue(i + 1, p.Translated(d * distance));
       }

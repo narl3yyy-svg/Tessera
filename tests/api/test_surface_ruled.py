@@ -49,6 +49,22 @@ tsr.edit_feature(f["id"], angle="30 deg")
 lo, hi = tsr.bounding_box("Body2")
 near(hi[2] - lo[2], math.cos(math.radians(30)), 1e-4)
 near(hi[1] - lo[1], 0.5, 1e-4)
+# Direction: every ruling along the XY plane's normal (Z); at 0 deg the strip
+# carries straight up, at 30 deg it leans away from the face.
+tsr.edit_feature(f["id"], ruledType="Direction", direction="XY", angle=0.0)
+lo, hi = tsr.bounding_box("Body2")
+near(hi[2] - lo[2], 1.0)          # straight up, along Z
+near(hi[1] - lo[1], 0.0)
+tsr.edit_feature(f["id"], angle="30 deg")   # tilted away from the face
+lo, hi = tsr.bounding_box("Body2")
+near(hi[2] - lo[2], math.cos(math.radians(30)), 1e-4)
+near(hi[1] - lo[1], 0.5, 1e-4)
+# Along the XZ plane's normal (Y): flat out from the top edge, like Normal.
+tsr.edit_feature(f["id"], direction="XZ", angle=0.0)
+lo, hi = tsr.bounding_box("Body2")
+near(hi[1] - lo[1], 1.0)
+near(hi[2] - lo[2], 0.0)
+near(lo[2], 2.0)
 
 # A curved edge: the top of a cylinder wall, Normal outward, makes a ring.
 tsr.new_document()
