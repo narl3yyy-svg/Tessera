@@ -386,6 +386,15 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   sectionAt_->setSuffix(QStringLiteral(" ") + unit);
   sectionAt_->setToolTip(tr("Where the cut is, from the middle of the model."));
   form->addRow(tr("Cut at"), sectionAt_);
+  sectionHalf_ = new QCheckBox(tr("Half section"));
+  sectionHalf_->setObjectName(QStringLiteral("sectionHalf"));
+  sectionHalf_->setToolTip(tr("Cuts away only the right half (as the section is seen): one half shows the inside, "
+                              "the other the outside."));
+  form->addRow(QString(), sectionHalf_);
+  connect(sectionHalf_, &QCheckBox::toggled, this, [this] {
+    projections_.erase(QStringLiteral("section"));
+    rebuild();
+  });
   detailScale_ = new QComboBox;
   detailScale_->addItems({QStringLiteral("2×"), QStringLiteral("3×"), QStringLiteral("4×"), QStringLiteral("5×"),
                           QStringLiteral("10×")});
@@ -600,7 +609,7 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     const kernel::Vec3 at{(lo.x + hi.x) / 2 + sd.toward.x * off, (lo.y + hi.y) / 2 + sd.toward.y * off,
                           (lo.z + hi.z) / 2 + sd.toward.z * off};
     try {
-      p = kernel::sectionView(shapes, sd.toward, sd.right, at, true);
+      p = kernel::sectionView(shapes, sd.toward, sd.right, at, true, 0.005, sectionHalf_ && sectionHalf_->isChecked());
     } catch (const kernel::KernelError& e) {
       statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
     }
@@ -751,6 +760,8 @@ void DrawingWindow::setSection(int kind, double offset) {
   projections_.erase(QStringLiteral("section"));
   rebuild();
 }
+
+void DrawingWindow::setHalfSection(bool on) { sectionHalf_->setChecked(on); }
 
 bool DrawingWindow::addAuxiliary(const QString& view, QPointF a, QPointF b) {
   for (const auto& v : views_)
@@ -996,6 +1007,7 @@ QString DrawingWindow::sheetState() const {
   for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
   o[QStringLiteral("section")] = section_->currentIndex();
   o[QStringLiteral("sectionAt")] = sectionAt_->value();
+  o[QStringLiteral("sectionHalf")] = sectionHalf_->isChecked();
   o[QStringLiteral("detailScale")] = detailScale_->currentIndex();
   if (detail_)
     o[QStringLiteral("detail")] = QJsonObject{{QStringLiteral("parent"), detail_->parent},
@@ -1066,6 +1078,12 @@ void DrawingWindow::restoreSheet(const QString& json) {
   for (const auto& [k, c] : checks)
     if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
   if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
+  {
+    const bool halfBefore = sectionHalf_->isChecked();
+    const QSignalBlocker quietHalf(sectionHalf_);
+    sectionHalf_->setChecked(o[QLatin1String("sectionHalf")].toBool());
+    if (sectionHalf_->isChecked() != halfBefore) projections_.erase(QStringLiteral("section"));
+  }
   for (const auto& [k, e] : {std::pair<const char*, QLineEdit*>{"title", title_}, {"number", number_}, {"author", author_}})
     if (o.contains(QLatin1String(k))) e->setText(o[QLatin1String(k)].toString());
   detail_.reset();

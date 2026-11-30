@@ -112,7 +112,7 @@ Projection2D projectView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
 }
 
 Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, Vec3 planePoint,
-                         bool withHidden, double deflection) {
+                         bool withHidden, double deflection, bool half) {
   std::vector<TopoDS_Shape> kept;
   const gp_Dir n(towardViewer.x, towardViewer.y, towardViewer.z);
   const gp_Dir r(right.x, right.y, right.z);
@@ -126,8 +126,8 @@ Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
     if (all.IsVoid()) return {};
     const double size = 2 * std::sqrt(all.SquareExtent()) + o.Distance(all.CornerMin()) + 1;
     // The box on the viewer's side of the plane.
-    const gp_Ax2 frame(o.Translated(gp_Vec(r) * -size + gp_Vec(up) * -size), n, r);
-    const TopoDS_Shape away = BRepPrimAPI_MakeBox(frame, 2 * size, 2 * size, size).Shape();
+    const gp_Ax2 frame(o.Translated(gp_Vec(r) * (half ? 0.0 : -size) + gp_Vec(up) * -size), n, r);
+    const TopoDS_Shape away = BRepPrimAPI_MakeBox(frame, half ? size : 2 * size, 2 * size, size).Shape();
     for (const auto& s : shapes) {
       if (s.IsNull()) continue;
       BRepAlgoAPI_Cut cut(s, away);

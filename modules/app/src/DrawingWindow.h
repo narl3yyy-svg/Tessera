@@ -63,6 +63,7 @@ public:
   // 2 horizontal cut on Front (seen from above), 3 horizontal cut on Top
   // (seen from the front); `offset` (cm) from the model's middle.
   void setSection(int kind, double offset);
+  void setHalfSection(bool on);
   // Detail B of a view: a circle round `centre` (view group coordinates,
   // sheet mm) reaching `edge`, drawn `factor` times larger.
   bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
@@ -228,6 +229,7 @@ private:
   void drawPartsList();
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;
+  QCheckBox* sectionHalf_ = nullptr;   // a half section: only the right half cut away
   QComboBox* detailScale_ = nullptr;
   QComboBox* detailShape_ = nullptr;   // Detail B's boundary: Circle or Rectangle
   std::optional<Detail> detail_;

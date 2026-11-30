@@ -1517,6 +1517,13 @@ int main(int argc, char** argv) {
         d->setDetailRectangular(false);
       }
       const int hatches = d->hatchCount();
+      // A half section: half the cut faces' hatching.
+      d->setHalfSection(true);
+      const int halfHatches = d->hatchCount();
+      d->setHalfSection(false);
+      if (!(halfHatches > 0 && halfHatches < hatches))
+        std::fprintf(stderr, "half section: %d hatch lines of %d\n", halfHatches, hatches);
+      detail = detail && halfHatches > 0 && halfHatches < hatches;
       const int centres = d->centreMarkCount();
       const int parts = d->partsListRows();
       const int dimsBefore = d->dimensionCount();

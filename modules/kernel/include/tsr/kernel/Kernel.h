@@ -498,8 +498,9 @@ Projection2D projectView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardVie
                          double deflection = 0.005);
 // A section view: the bodies cut by the plane through `planePoint` square to
 // `towardViewer`, the part between the plane and the viewer taken away, seen
-// as projectView sees it, with the cut faces in `cutFaces`.
+// as projectView sees it, with the cut faces in `cutFaces`. `half`: a half
+// section, only the part right of `planePoint` (along `right`) taken away.
 Projection2D sectionView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, Vec3 planePoint,
-                         bool withHidden, double deflection = 0.005);
+                         bool withHidden, double deflection = 0.005, bool half = false);
 
 } // namespace tsr::kernel
