@@ -626,7 +626,8 @@ void MainWindow::buildRibbon() {
       std::stable_partition(entries.begin(), entries.end(),
                             [](const Entry& e) {
                               return e.id != QLatin1String(doc::kCmdComponentsFromBodies) &&
-                                     e.id != QLatin1String(doc::kCmdJointOrigin);
+                                     e.id != QLatin1String(doc::kCmdJointOrigin) &&
+                                     e.id != QLatin1String(doc::kCmdRuleFillet);
                             });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.

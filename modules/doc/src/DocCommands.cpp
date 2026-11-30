@@ -4252,6 +4252,46 @@ JointPick jointOrigin(const Document& doc, const std::string& spec, const char* 
   return out;
 }
 
+// Rule Fillet: every sharp edge of a body rounded by one radius, inside
+// corners (fillets), outside ones (rounds) or both. The edges are found again
+// by the rule on every replay, so new edges are included.
+class RuleFillet final : public Command {
+public:
+  RuleFillet() {
+    commonDef(def_, kCmdRuleFillet, "Rule Fillet", "Rounds every sharp edge of a body: inside corners, outside "
+              "corners, or both.", "fillet", "Modify");
+    def_.inputs = {bodyInput(),
+                   {.id = "radius", .label = "Radius", .tooltip = {}, .type = InputType::Real, .defaultValue = 0.1,
+                    .unit = Unit::Millimeter, .min = 0.0, .minExclusive = true},
+                   {.id = "fillets", .label = "Fillets", .tooltip = "Inside corners.", .type = InputType::Bool,
+                    .defaultValue = true},
+                   {.id = "rounds", .label = "Rounds", .tooltip = "Outside corners.", .type = InputType::Bool,
+                    .defaultValue = true}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (auto err = checkBody(in, docOf(ctx)); !err.empty()) return err;
+    if (!getBool(in, "fillets") && !getBool(in, "rounds")) return "Fillets / Rounds: tick at least one";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    const TopoDS_Shape s = doc.body(name)->shape;
+    try {
+      const auto edges = kernel::sharpEdges(s, getBool(in, "fillets"), getBool(in, "rounds"));
+      if (edges.empty()) throw CommandError("Rule Fillet: the body has no such edges");
+      doc.replaceBody(name, kernel::filletSets(s, {{edges, getReal(in, "radius")}}));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
 // Joint Origin, as in the familiar ASSEMBLE panel: a named place on a body
 // (a face's centre, a circle's centre, an edge's middle, a point), moved and
 // turned as needed, that joints then take by its name.
@@ -5716,6 +5756,7 @@ void registerDocCommands(CommandRegistry& registry) {
                 CAP::PlaneTangent, CAP::PlaneTwoEdges, CAP::PlaneFacePoint, CAP::AxisNormalAtPoint})
     registry.add(std::make_unique<ConstructAxisPoint>(k));
   registry.add(std::make_unique<EdgeFeature>(EdgeFeature::Kind::Fillet));
+  registry.add(std::make_unique<RuleFillet>());
   registry.add(std::make_unique<EdgeFeature>(EdgeFeature::Kind::Chamfer));
   registry.add(std::make_unique<Shell>());
   registry.add(std::make_unique<Scale>());

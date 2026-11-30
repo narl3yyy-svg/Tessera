@@ -944,6 +944,51 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& 
   return r;
 }
 
+std::vector<TopoDS_Shape> sharpEdges(const TopoDS_Shape& shape, bool concave, bool convex) {
+  std::vector<TopoDS_Shape> out;
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  Bnd_Box box;
+  BRepBndLib::Add(shape, box);
+  const double eps = box.IsVoid() ? 1e-4 : std::max(1e-6, 1e-4 * std::sqrt(box.SquareExtent()));
+  BRepClass3d_SolidClassifier cls(shape);
+  for (int i = 1; i <= edgeFaces.Extent(); ++i) {
+    const TopoDS_Edge e = TopoDS::Edge(edgeFaces.FindKey(i));
+    if (BRep_Tool::Degenerated(e)) continue;
+    const auto& faces = edgeFaces(i);
+    if (faces.Extent() != 2) continue;
+    const TopoDS_Face f1 = TopoDS::Face(faces.First()), f2 = TopoDS::Face(faces.Last());
+    if (f1.IsSame(f2)) continue;   // a seam
+    BRepAdaptor_Curve c(e);
+    const double t = (c.FirstParameter() + c.LastParameter()) / 2;
+    const gp_Pnt m = c.Value(t);
+    auto normalAt = [&](const TopoDS_Face& f) -> std::optional<gp_Dir> {
+      double a, b;
+      const Handle(Geom2d_Curve) pc = BRep_Tool::CurveOnSurface(e, f, a, b);
+      if (pc.IsNull()) return std::nullopt;
+      const gp_Pnt2d uv = pc->Value(t);
+      BRepAdaptor_Surface s(f);
+      BRepLProp_SLProps props(s, uv.X(), uv.Y(), 1, 1e-9);
+      if (!props.IsNormalDefined()) return std::nullopt;
+      gp_Dir n = props.Normal();
+      if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      return n;
+    };
+    const auto n1 = normalAt(f1), n2 = normalAt(f2);
+    if (!n1 || !n2) continue;
+    if (n1->Angle(*n2) < 1e-3) continue;   // smooth: nothing to round
+    // Just off the edge along n1 - n2: it leaves an outside corner's wedge
+    // of material (d.n1 > 0) but stays in an inside corner's (d.n2 < 0).
+    gp_Vec d = gp_Vec(*n1) - gp_Vec(*n2);
+    if (d.Magnitude() < 1e-9) continue;
+    d.Normalize();
+    cls.Perform(m.Translated(d * eps), 1e-9);
+    const bool inside = cls.State() == TopAbs_IN;
+    if ((inside && concave) || (!inside && convex)) out.push_back(e);
+  }
+  return out;
+}
+
 TopoDS_Shape filletSets(const TopoDS_Shape& shape, const std::vector<std::pair<std::vector<TopoDS_Shape>, double>>& sets) {
   size_t n = 0;
   for (const auto& [edges, radius] : sets) {

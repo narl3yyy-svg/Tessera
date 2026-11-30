@@ -94,6 +94,9 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& 
 // Several selection sets, each its edges and radius, rounded in one go.
 TopoDS_Shape filletSets(const TopoDS_Shape& shape, const std::vector<std::pair<std::vector<TopoDS_Shape>, double>>& sets);
 TopoDS_Shape filletChord(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, double chord);
+// Rule Fillet's edges: every sharp edge of the body between two faces,
+// inside corners (`concave`, fillets) and / or outside ones (`convex`, rounds).
+std::vector<TopoDS_Shape> sharpEdges(const TopoDS_Shape& shape, bool concave, bool convex);
 TopoDS_Shape chamfer(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, double distance);
 // Unequal chamfers, as in the familiar Chamfer types. TwoDistances: `first`
 // along one face of each edge, `second` along the other. DistanceAngle:

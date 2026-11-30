@@ -18,6 +18,7 @@ inline constexpr const char* kCmdSketch = "tsr.sketch.create";
 inline constexpr const char* kCmdExtrude = "tsr.feature.extrude";
 inline constexpr const char* kCmdRevolve = "tsr.feature.revolve";
 inline constexpr const char* kCmdFillet = "tsr.feature.fillet";
+inline constexpr const char* kCmdRuleFillet = "tsr.feature.ruleFillet";
 inline constexpr const char* kCmdChamfer = "tsr.feature.chamfer";
 inline constexpr const char* kCmdShell = "tsr.feature.shell";
 inline constexpr const char* kCmdCombine = "tsr.feature.combine";

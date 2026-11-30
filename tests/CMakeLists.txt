@@ -62,6 +62,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sweep_options.py)
   add_test(NAME api_joint_origin
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_joint_origin.py)
+  add_test(NAME api_rule_fillet
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_rule_fillet.py)
   add_test(NAME api_surface_ruled
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface_ruled.py)
   add_test(NAME api_sheet_metal
