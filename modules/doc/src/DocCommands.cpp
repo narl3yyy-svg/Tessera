@@ -3338,7 +3338,15 @@ public:
         {.id = "wrap", .label = "Wrap to Face", .tooltip = "On a cylinder: rolled round it, keeping their lengths. "
          "Off: projected straight onto it.", .type = InputType::Bool, .defaultValue = true},
         {.id = "target", .label = "Body", .tooltip = "The body of the face. Empty: the most recent body.",
-         .type = InputType::Body, .defaultValue = std::string{}, .optional = true}};
+         .type = InputType::Body, .defaultValue = std::string{}, .optional = true},
+        // Position, as the familiar panel's: the profiles moved in their
+        // sketch's plane and turned about their middle before embossing.
+        {.id = "horizontal", .label = "Horizontal Distance", .tooltip = "Moves the profiles along the sketch's X.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter},
+        {.id = "vertical", .label = "Vertical Distance", .tooltip = "Moves the profiles along the sketch's Y.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter},
+        {.id = "rotation", .label = "Rotation Angle", .tooltip = "Turns the profiles about their middle.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree}};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -3375,8 +3383,24 @@ public:
     TopoDS_Shape tool;
     try {
       const SketchProfiles sp = profilesOf(doc, *rec);
-      const auto profiles = pickedFaces(sp, getString(in, "profiles"), rec->name);
+      auto profiles = pickedFaces(sp, getString(in, "profiles"), rec->name);
       if (profiles.empty()) throw CommandError("Sketch Profile: " + rec->name + " has no closed profiles");
+      {
+        auto real = [&](const char* id) { return in.count(id) ? getReal(in, id) : 0.0; };
+        const double dx = real("horizontal"), dy = real("vertical"), turn = real("rotation");
+        if (std::abs(dx) > 1e-12 || std::abs(dy) > 1e-12 || std::abs(turn) > 1e-12) {
+          // About the profiles' middle, then along the sketch's axes.
+          Bnd_Box box;
+          for (const auto& f : profiles) BRepBndLib::Add(f, box);
+          double x0, y0, z0, x1, y1, z1;
+          box.Get(x0, y0, z0, x1, y1, z1);
+          const gp_Pnt mid((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+          gp_Trsf rot, move;
+          rot.SetRotation(gp_Ax1(mid, sp.frame.Direction()), turn);
+          move.SetTranslation(gp_Vec(sp.frame.XDirection()) * dx + gp_Vec(sp.frame.YDirection()) * dy);
+          for (auto& f : profiles) f = BRepBuilderAPI_Transform(f, move * rot, true).Shape();
+        }
+      }
       const auto faces = kernel::resolveFaces(body->shape, getString(in, "faces"));
       if (faces.size() != 1) throw CommandError("Face: click one face");
       const double depth = getReal(in, "depth");

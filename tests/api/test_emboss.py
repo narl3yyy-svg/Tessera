@@ -46,6 +46,16 @@ assert abs(tsr.bounding_box("Body1")[1][2] - 2.0) < 1e-6
 tsr.edit_feature(e["id"], depth=0.5)
 assert abs(v0 - vol() - 0.5) < 1e-6, v0 - vol()
 
+# Moved 10 mm along the sketch's X and turned 45 degrees: still on the top, as deep.
+tsr.edit_feature(e["id"], horizontal=1.0, rotation="45 deg")
+assert e["error"] == "" and abs(v0 - vol() - 0.5) < 1e-6, v0 - vol()
+# Moved right off the block: explained, like a square sketched off the face.
+try:
+    tsr.edit_feature(e["id"], horizontal=10.0)
+    raise AssertionError("a profile moved off the face was accepted")
+except RuntimeError:
+    pass
+
 # A square off the face is explained.
 cmd("tsr.sketch.create", plane="XY", offset=5.0, data=json.dumps(rect(10, 10, 11, 11)))
 refused("do not lie over", faces="3,2,2", depth=0.2)

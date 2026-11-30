@@ -114,7 +114,7 @@ Shown greyed out in the menus until they are built. Roughly in order of work; th
 | Area | Planned |
 |---|---|
 | **Sketch** | 3D sketch: a move triad for points, constraints in space; Project to Surface along a chosen direction or to the closest point |
-| **Create** | Emboss: position and rotate the profiles on the face; Boundary Fill: pick cells in the canvas |
+| **Create** | Emboss: drag the profiles on the face in the canvas; Boundary Fill: pick cells in the canvas |
 | **Extrude** | Extend Faces off (stop at the face's own edges) |
 | **Modify** | Setback fillet corners; Silhouette Split on cones and free-form faces |
 | **Assemble** | Separate component files |
