@@ -78,6 +78,7 @@ public:
   };
   const Display& display() const { return display_; }
   void setDisplay(const Display& d);
+  void keepPalette();   // the palette's settings into the sketch (saved with it)
   bool construction() const { return construction_; }
 
   void undo();

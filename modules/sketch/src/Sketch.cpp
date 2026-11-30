@@ -357,6 +357,10 @@ std::string Sketch::toJson() const {
     if (e.construction) je["construction"] = true;
     ents.push_back(je);
   }
+  if (!palette.empty()) {
+    const auto p = nlohmann::json::parse(palette, nullptr, false);
+    if (p.is_object()) j["palette"] = p;
+  }
   if (!texts.empty()) {
     auto& tx = j["texts"] = nlohmann::json::array();
     for (const auto& t : texts) {
@@ -440,6 +444,7 @@ Sketch Sketch::fromJson(const std::string& text) {
         for (const auto& h : je["handles"]) e.handles.push_back({h.at(0).get<double>(), h.at(1).get<double>()});
       s.entities.push_back(e);
     }
+    if (j.contains("palette") && j["palette"].is_object()) s.palette = j["palette"].dump();
     for (const auto& jt : j.value("texts", nlohmann::json::array())) {
       Text t;
       t.point = jt.at("p").get<int>();

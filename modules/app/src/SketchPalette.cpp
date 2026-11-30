@@ -123,6 +123,16 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
   });
   for (QCheckBox* c : {grid_, snap_, slice_, profiles_, points_, dimensions_, constraints_, projected, construction_, sketch3d})
     addRow(c->accessibleName(), c);
+  // As this sketch was left (its settings are kept with it).
+  if (editor_) {
+    const auto& d = editor_->display();
+    for (const auto& [box, on] : {std::pair{profiles_, d.profiles}, {points_, d.points}, {dimensions_, d.dimensions},
+                                  {constraints_, d.constraints}, {projected_, d.projected},
+                                  {construction_, d.construction}, {sketch3d, editor_->is3D()}}) {
+      const QSignalBlocker quiet(box);
+      box->setChecked(on);
+    }
+  }
 
   connect(grid_, &QCheckBox::toggled, this, &SketchPalette::gridToggled);
   connect(snap_, &QCheckBox::toggled, this, &SketchPalette::snapToggled);

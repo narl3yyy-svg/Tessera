@@ -147,6 +147,9 @@ public:
 
   std::vector<Point> points;     // points[0] is the origin
   std::vector<Text> texts;
+  // The Sketch Palette's settings for this sketch (a JSON object; the
+  // editor's business, kept with the sketch).
+  std::string palette;
   std::vector<Entity> entities;
   std::vector<Constraint> constraints;
 

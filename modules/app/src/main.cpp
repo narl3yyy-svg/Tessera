@@ -305,6 +305,27 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     (void)s.setSelectionSets({});
   }
 
+  // The Sketch Palette's settings are kept with the sketch.
+  s.newDocument();
+  if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")},
+                                   {"data", std::string(R"({"points":[[0,0],[1,0],[2,1]],"entities":[)"
+                                                        R"({"type":"line","p":[1,2]}],"constraints":[]})")}})
+           .empty())
+    return fail("sketch for the palette");
+  {
+    auto* se = w.editSketch(s.document().features().back().id);
+    if (!se) return fail("palette sketch");
+    auto d = se->display();
+    d.points = false;
+    se->setDisplay(d);
+    se->set3D(true);
+    if (!w.finishSketch()) return fail("palette sketch finished");
+    se = w.editSketch(s.document().features().back().id);
+    if (!se || se->display().points || !se->is3D() || !se->display().dimensions)
+      return fail("palette settings kept with the sketch");
+    w.cancelSketch();
+  }
+
   // 3D Sketch: the move triad on a selected point moves it in space.
   s.newDocument();
   if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")},

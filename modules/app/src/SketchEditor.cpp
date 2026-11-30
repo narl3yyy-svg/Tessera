@@ -48,6 +48,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QTimer>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -153,6 +154,19 @@ SketchEditor::SketchEditor(doc::Session& session, Viewport* viewport, const QStr
     frame_ = sketch::planeFrame("XY", offset);
   }
   unit_ = parseUnit(session_.document().lengthUnit()).value_or(Unit::Millimeter);
+  // The Sketch Palette as it was left in this sketch.
+  if (!sk_.palette.empty()) {
+    const auto p = nlohmann::json::parse(sk_.palette, nullptr, false);
+    if (p.is_object()) {
+      display_.profiles = p.value("profiles", true);
+      display_.points = p.value("points", true);
+      display_.dimensions = p.value("dimensions", true);
+      display_.constraints = p.value("constraints", true);
+      display_.construction = p.value("construction", true);
+      display_.projected = p.value("projected", true);
+      sketch3d_ = p.value("sketch3d", false);
+    }
+  }
   res_ = sketch::solve(sk_);
   view_->setInteractor(this);
   view_->setGridPlane(frame_);
@@ -1551,6 +1565,7 @@ std::optional<std::array<double, 3>> SketchEditor::bodyCornerNear(const QPointF&
 
 void SketchEditor::set3D(bool on) {
   sketch3d_ = on;
+  keepPalette();
   emit message(on ? tr("3D Sketch: click body corners anywhere to draw off the plane; double-click a point to set its height.")
                   : tr("3D Sketch off: drawing stays in the sketch plane."));
 }
@@ -4763,7 +4778,24 @@ QString SketchEditor::labelText(const Constraint& c) const {
 
 void SketchEditor::setDisplay(const Display& d) {
   display_ = d;
+  keepPalette();
   rebuild();
+}
+
+void SketchEditor::keepPalette() {
+  const Display plain;
+  nlohmann::json p = nlohmann::json::object();
+  auto keep = [&](const char* k, bool v, bool byDefault) {
+    if (v != byDefault) p[k] = v;
+  };
+  keep("profiles", display_.profiles, plain.profiles);
+  keep("points", display_.points, plain.points);
+  keep("dimensions", display_.dimensions, plain.dimensions);
+  keep("constraints", display_.constraints, plain.constraints);
+  keep("construction", display_.construction, plain.construction);
+  keep("projected", display_.projected, plain.projected);
+  keep("sketch3d", sketch3d_, false);
+  sk_.palette = p.empty() ? std::string() : p.dump();
 }
 
 void SketchEditor::rebuild() {
