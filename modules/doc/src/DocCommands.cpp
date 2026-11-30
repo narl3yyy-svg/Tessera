@@ -1442,7 +1442,8 @@ public:
          .type = InputType::Faces, .defaultValue = std::string{}, .optional = true},
         {.id = "thickness", .label = "Thickness", .tooltip = {}, .type = InputType::Real, .defaultValue = 0.2,
          .unit = Unit::Millimeter, .min = 0.0, .max = std::nullopt, .minExclusive = true},
-        choice("direction", "Direction", {"Inside", "Outside"}, "Where the wall goes relative to the surface."),
+        choice("direction", "Direction", {"Inside", "Outside", "Both"},
+               "Where the wall goes relative to the surface; Both: half each way."),
     };
   }
   const CommandDef& def() const override { return def_; }
@@ -1465,8 +1466,15 @@ public:
     try {
       const std::string refs = getString(in, "faces");
       const auto faces = refs.empty() ? std::vector<TopoDS_Shape>{} : kernel::resolveFaces(body->shape, refs);
-      doc.replaceBody(name, kernel::shell(body->shape, faces, getReal(in, "thickness"),
-                                          getString(in, "direction") == "Outside"));
+      const double t = getReal(in, "thickness");
+      if (getString(in, "direction") == "Both") {
+        // Half the wall inside the surface and half outside, joined.
+        const TopoDS_Shape inner = kernel::shell(body->shape, faces, t / 2, false);
+        const TopoDS_Shape outer = kernel::shell(body->shape, faces, t / 2, true);
+        doc.replaceBody(name, kernel::boolean(kernel::BooleanOp::Join, inner, outer));
+      } else {
+        doc.replaceBody(name, kernel::shell(body->shape, faces, t, getString(in, "direction") == "Outside"));
+      }
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     }

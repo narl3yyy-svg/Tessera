@@ -60,4 +60,11 @@ assert root.bRepBodies.count == 2
 assert tsr.undo() and root.bRepBodies.count == 3
 names = [x["name"] for x in tsr.features()]
 assert names == ["Box1", "Move1", "Mirror1", "Scale1"], names   # Remove1 was undone
+# Shell Both: half the wall inside the faces, half outside (open top).
+tsr.new_document()
+tsr.run_command("tsr.primitive.box", length=2.0, width=2.0, height=2.0)
+tsr.run_command("tsr.feature.shell", faces="1,1,2", thickness=0.2, direction="Both")
+assert abs(tsr.mass_properties("Body1")["volume"] - (2.2 * 2.2 * 2.1 - 1.8 * 1.8 * 1.9)) < 1e-6
+lo, hi = tsr.bounding_box("Body1")
+assert abs(lo[0] + 0.1) < 1e-6 and abs(hi[2] - 2.0) < 1e-6, (lo, hi)
 print("api modify: OK")
