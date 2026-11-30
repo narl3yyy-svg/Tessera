@@ -1252,6 +1252,14 @@ int main(int argc, char** argv) {
       // A second one, vertical, with a stacked limit tolerance.
       d->addDimension(QStringLiteral("right"), QPointF(0, -10), QPointF(0, 10), QPointF(-25, 0));
       d->setDimensionSuffix(2, QStringLiteral("+0.1/-0.05"));
+      // A second sheet: the same views, none of the first sheet's dimensions
+      // or notes; back on the first, they are all there.
+      const int dimsSheet1 = d->dimensionCount();
+      d->addSheet();
+      d->addNote(QPointF(30, 250), QStringLiteral("SHEET TWO"));
+      const bool sheet2 = d->sheetCount() == 2 && d->currentSheet() == 1 && d->dimensionCount() < dimsSheet1;
+      d->setCurrentSheet(0);
+      const bool sheets = sheet2 && d->dimensionCount() == dimsSheet1;
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
       const bool png = d->grab().save(prefix + QStringLiteral(".png"));
@@ -1261,14 +1269,15 @@ int main(int argc, char** argv) {
       d->close();   // deleted on close: not used after this
       QApplication::processEvents();
       tsr::app::DrawingWindow* again = window.openDrawing();
-      const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches;
+      const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches &&
+                        again->sheetCount() == 2 && again->currentSheet() == 0;
       again->close();
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d\n",
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d parts=%d sheets=%d\n",
                   views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
-                  detail, centres, kept, parts);
+                  detail, centres, kept, parts, sheets);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

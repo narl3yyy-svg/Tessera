@@ -37,6 +37,10 @@
 #include <QStatusBar>
 #include <QTextStream>
 #include <QToolBar>
+#include <QToolButton>
+#include <QTabBar>
+#include <QHBoxLayout>
+#include <QMenu>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -238,7 +242,35 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   view_->setDragMode(QGraphicsView::RubberBandDrag);
   view_->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
   view_->viewport()->installEventFilter(this);
-  setCentralWidget(view_);
+  // Sheet tabs under the sheet, with + to add one; right-click a tab to delete it.
+  auto* centre = new QWidget;
+  auto* column = new QVBoxLayout(centre);
+  column->setContentsMargins(0, 0, 0, 0);
+  column->setSpacing(0);
+  column->addWidget(view_, 1);
+  auto* tabRow = new QHBoxLayout;
+  tabs_ = new QTabBar;
+  tabs_->setObjectName(QStringLiteral("drawingSheets"));
+  tabs_->setShape(QTabBar::RoundedSouth);
+  tabs_->setContextMenuPolicy(Qt::CustomContextMenu);
+  auto* plus = new QToolButton;
+  plus->setObjectName(QStringLiteral("newSheet"));
+  plus->setText(QStringLiteral("+"));
+  plus->setToolTip(tr("New Sheet"));
+  tabRow->addWidget(tabs_);
+  tabRow->addWidget(plus);
+  tabRow->addStretch();
+  column->addLayout(tabRow);
+  setCentralWidget(centre);
+  connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { setCurrentSheet(i); });
+  connect(plus, &QToolButton::clicked, this, [this] { addSheet(); });
+  connect(tabs_, &QTabBar::customContextMenuRequested, this, [this](const QPoint& at) {
+    const int i = tabs_->tabAt(at);
+    if (i < 0 || sheetCount() < 2) return;
+    QMenu m;
+    m.addAction(tr("Delete Sheet %1").arg(i + 1), this, [this, i] { removeSheet(i); });
+    m.exec(tabs_->mapToGlobal(at));
+  });
 
   // Settings, as the familiar Drawing panel: sheet, views, scale, title block.
   auto* panel = new QWidget;
@@ -376,6 +408,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
 
   setTool(Tool::Select);
   rebuild();
+  refreshTabs();
   view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio);
 }
 
@@ -602,6 +635,69 @@ int DrawingWindow::centreMarkCount() const {
 }
 
 QString DrawingWindow::state() const {
+  QJsonObject o = QJsonDocument::fromJson(sheetState().toUtf8()).object();
+  QJsonArray all;
+  for (int i = 0; i < sheetCount(); ++i) all.append(i == current_ ? sheetState() : sheets_[static_cast<size_t>(i)]);
+  o[QStringLiteral("sheets")] = all;
+  o[QStringLiteral("current")] = current_;
+  return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+void DrawingWindow::restore(const QString& json) {
+  const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+  if (o.isEmpty()) return;
+  // Older designs keep one sheet, as the top level.
+  sheets_.clear();
+  for (const auto& v : o[QLatin1String("sheets")].toArray()) sheets_.push_back(v.toString());
+  if (sheets_.empty()) sheets_.push_back(json);
+  current_ = std::clamp(o[QLatin1String("current")].toInt(), 0, sheetCount() - 1);
+  restoreSheet(sheets_[static_cast<size_t>(current_)]);
+  refreshTabs();
+}
+
+void DrawingWindow::refreshTabs() {
+  if (!tabs_) return;
+  const QSignalBlocker quiet(tabs_);
+  while (tabs_->count() > sheetCount()) tabs_->removeTab(tabs_->count() - 1);
+  while (tabs_->count() < sheetCount()) tabs_->addTab(QString());
+  for (int i = 0; i < sheetCount(); ++i) tabs_->setTabText(i, tr("Sheet %1").arg(i + 1));
+  tabs_->setCurrentIndex(current_);
+  tabs_->setVisible(true);
+}
+
+void DrawingWindow::setCurrentSheet(int index) {
+  if (index < 0 || index >= sheetCount() || index == current_) return;
+  sheets_[static_cast<size_t>(current_)] = sheetState();
+  current_ = index;
+  const QString next = sheets_[static_cast<size_t>(index)];
+  restoreSheet(next);
+  refreshTabs();
+}
+
+void DrawingWindow::addSheet() {
+  sheets_[static_cast<size_t>(current_)] = sheetState();
+  QJsonObject o = QJsonDocument::fromJson(sheetState().toUtf8()).object();
+  o.remove(QStringLiteral("dimensions"));
+  o.remove(QStringLiteral("notes"));
+  o.remove(QStringLiteral("detail"));
+  o[QStringLiteral("section")] = 0;
+  sheets_.push_back(QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)));
+  current_ = sheetCount() - 1;
+  restoreSheet(sheets_.back());
+  refreshTabs();
+}
+
+bool DrawingWindow::removeSheet(int index) {
+  if (sheetCount() < 2 || index < 0 || index >= sheetCount()) return false;
+  sheets_[static_cast<size_t>(current_)] = sheetState();
+  sheets_.erase(sheets_.begin() + index);
+  current_ = std::min(index, sheetCount() - 1);
+  restoreSheet(sheets_[static_cast<size_t>(current_)]);
+  refreshTabs();
+  return true;
+}
+
+QString DrawingWindow::sheetState() const {
   QJsonObject o;
   o[QStringLiteral("sheet")] = sheet_->currentIndex();
   o[QStringLiteral("projection")] = angle_->currentIndex();
@@ -641,7 +737,7 @@ QString DrawingWindow::state() const {
   return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
-void DrawingWindow::restore(const QString& json) {
+void DrawingWindow::restoreSheet(const QString& json) {
   const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
   if (o.isEmpty()) return;
   std::vector<std::unique_ptr<QSignalBlocker>> quiet;
@@ -753,7 +849,9 @@ void DrawingWindow::drawFrame() {
   cell((mid + x1) / 2, y0 + 1.5 * rowH, tr("SCALE"), scaleText);
   cell((x0 + mid) / 2, y0 + 2.5 * rowH, tr("DRAWN BY"), author_->text().isEmpty() ? QStringLiteral("-") : author_->text());
   cell((mid + x1) / 2, y0 + 2.5 * rowH, tr("DATE"), QDate::currentDate().toString(Qt::ISODate));
-  cell((x0 + mid) / 2, y0 + 3.5 * rowH, tr("UNITS / SHEET"), unit_ + QStringLiteral(" · ") + sheet_->currentText());
+  QString sheetText = unit_ + QStringLiteral(" · ") + sheet_->currentText();
+  if (sheetCount() > 1) sheetText += QStringLiteral(" · %1/%2").arg(current_ + 1).arg(sheetCount());
+  cell((x0 + mid) / 2, y0 + 3.5 * rowH, tr("UNITS / SHEET"), sheetText);
   cell((mid + x1) / 2, y0 + 3.5 * rowH, tr("PROJECTION"), angle_->currentText());
 }
 
@@ -1473,7 +1571,12 @@ void DrawingWindow::keyPressEvent(QKeyEvent* e) {
 }
 
 bool DrawingWindow::exportPdf(const QString& path) {
-  const QSizeF s = sheetSize();
+  // Every sheet, a page each (in its own size), starting with the first.
+  const int shown = current_;
+  const auto selected = scene_->selectedItems();
+  scene_->clearSelection();
+  if (sheetCount() > 1) setCurrentSheet(0);
+  QSizeF s = sheetSize();
   QPdfWriter w(path);
   w.setPageSize(QPageSize(s, QPageSize::Millimeter));
   w.setPageMargins(QMarginsF(0, 0, 0, 0));
@@ -1482,10 +1585,18 @@ bool DrawingWindow::exportPdf(const QString& path) {
   w.setCreator(QStringLiteral("Tessera"));
   QPainter p;
   if (!p.begin(&w)) return false;
-  const auto selected = scene_->selectedItems();
-  scene_->clearSelection();
-  scene_->render(&p, QRectF(0, 0, w.width(), w.height()), QRectF(QPointF(), s));
+  for (int i = 0; i < sheetCount(); ++i) {
+    if (i > 0) {
+      setCurrentSheet(i);
+      s = sheetSize();
+      w.setPageSize(QPageSize(s, QPageSize::Millimeter));
+      w.newPage();
+    }
+    scene_->clearSelection();
+    scene_->render(&p, QRectF(0, 0, w.width(), w.height()), QRectF(QPointF(), s));
+  }
   p.end();
+  setCurrentSheet(shown);
   for (QGraphicsItem* it : selected) it->setSelected(true);
   return QFile(path).size() > 0;
 }

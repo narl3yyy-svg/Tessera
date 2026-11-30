@@ -6,6 +6,9 @@ import sys
 prefix = sys.argv[1]
 pdf = open(prefix + ".pdf", "rb").read()
 assert pdf.startswith(b"%PDF") and len(pdf) > 2000, len(pdf)
+# Two sheets: a page each.
+pages = pdf.count(b"/Type /Page\n") + pdf.count(b"/Type /Page ") + pdf.count(b"/Type /Page/") + pdf.count(b"/Type/Page\n") + pdf.count(b"/Type/Page/")
+assert pages == 2 or b"/Count 2" in pdf, pages
 dxf = open(prefix + ".dxf").read().split("\n")
 assert dxf[-2:] == ["EOF", ""] or dxf[-1] == "EOF", dxf[-3:]
 pairs = list(zip(dxf[0::2], dxf[1::2]))

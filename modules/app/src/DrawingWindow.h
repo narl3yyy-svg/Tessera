@@ -22,6 +22,7 @@ class QLineEdit;
 class QLabel;
 class QKeyEvent;
 class QCloseEvent;
+class QTabBar;
 
 namespace tsr::app {
 
@@ -70,6 +71,13 @@ public:
   int hatchCount() const;
   // Centre marks drawn (one per whole circle seen square on).
   int centreMarkCount() const;
+  // Sheets: each has its own size, views, dimensions and notes. A new sheet
+  // starts with the current one's settings and title block, no dimensions.
+  int sheetCount() const { return static_cast<int>(sheets_.size()); }
+  int currentSheet() const { return current_; }
+  void addSheet();
+  void setCurrentSheet(int index);
+  bool removeSheet(int index);
 
 signals:
   void closing(const QString& state);
@@ -120,6 +128,12 @@ private:
   void editDimensionSuffix(int index);
 
   void rebuild();
+  QString sheetState() const;            // the sheet shown
+  void restoreSheet(const QString& json);
+  void refreshTabs();
+  std::vector<QString> sheets_{QString()};   // each sheet's state (the shown one is current in the widgets)
+  int current_ = 0;
+  QTabBar* tabs_ = nullptr;
   QSizeF sheetSize() const;
   void drawFrame();
   QGraphicsItemGroup* drawView(const QString& key, const kernel::Projection2D& p, QPointF centre, ViewInfo& info,
