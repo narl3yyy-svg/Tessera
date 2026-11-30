@@ -127,6 +127,12 @@ void MainWindow::buildUiCommands() {
       "Green: faces a tool from the chosen direction can reach; red: faces turned away.", "", [this] { openAnalysis(4); });
   add("Inspect", "ui.minimumRadius", "Minimum Radius Analysis", "min-radius",
       "Red where the surface curves tighter than a radius (a cutter that size cannot reach).", "", [this] { openAnalysis(5); });
+  add("Inspect", "ui.componentColors", "Display Component Colors", "component",
+      "Draws each component in a colour of its own (again to turn it off).", "Shift+N", [this] {
+        componentColors_ = !componentColors_;
+        refresh();
+        statusBar()->showMessage(componentColors_ ? tr("Component colours on.") : tr("Component colours off."), 3000);
+      });
   add("Inspect", "ui.isocurve", "Isocurve Analysis", "isocurve", "Shows the faces' surface lines (U and V).", "",
       [this] { openAnalysis(6); });
   add("Insert", "ui.insert", "Insert Mesh / CAD File", "insert", "Adds bodies from a STEP, IGES, STL or BREP file.", "",

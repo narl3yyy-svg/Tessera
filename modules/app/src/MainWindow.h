@@ -114,6 +114,7 @@ private:
   void refresh();
   void refreshBrowser(const QString& docName);
   // Browser > Named Views: the standard views and the design's own.
+  bool componentColors_ = false;   // Inspect > Display Component Colors
   bool namedViewsOpen_ = false;
   void goToNamedView(const QString& name);
   void newNamedView();

@@ -627,7 +627,8 @@ void MainWindow::buildRibbon() {
                             [](const Entry& e) {
                               return e.id != QLatin1String(doc::kCmdComponentsFromBodies) &&
                                      e.id != QLatin1String(doc::kCmdJointOrigin) &&
-                                     e.id != QLatin1String(doc::kCmdRuleFillet);
+                                     e.id != QLatin1String(doc::kCmdRuleFillet) &&
+                                     e.id != QLatin1String("ui.componentColors");
                             });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.
@@ -1456,7 +1457,23 @@ void MainWindow::refresh() {
   const bool idle = !active_ && !d.hasOpenTransaction();
   undo_->setEnabled(editor_ ? editor_->canUndo() : idle && d.canUndo());
   redo_->setEnabled(editor_ ? editor_->canRedo() : idle && d.canRedo());
-  viewport_->setBodies(d.bodies());
+  if (componentColors_) {
+    // Each component its own colour (bodies in no component stay as they are).
+    static const char* palette[] = {"#e0533d", "#3d8ee8", "#4caf50", "#f2a93b", "#9c5fd6", "#20b2aa", "#e86fb0", "#8d6e63"};
+    auto bodies = d.bodies();
+    std::vector<std::string> comps;
+    for (const auto& c : d.components())
+      if (!c.rigid) comps.push_back(c.name);
+    for (auto& b : bodies)
+      if (const auto c = d.componentOfBody(b.name)) {
+        const auto i = std::find(comps.begin(), comps.end(), *c) - comps.begin();
+        b.color = palette[i % std::size(palette)];
+        b.faceColors.clear();
+      }
+    viewport_->setBodies(bodies);
+  } else {
+    viewport_->setBodies(d.bodies());
+  }
   {
     // Canvases: centred at (x, y) on their plane, turned and maybe mirrored.
     std::vector<Viewport::CanvasView> views;

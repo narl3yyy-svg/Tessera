@@ -286,6 +286,15 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
       return fail("joint origin not placed");
   }
 
+  // Inspect > Display Component Colors: on and off again from the ribbon menu.
+  if (auto* cc = w.ribbon()->findChild<QAction*>(QStringLiteral("ui.componentColors"))) {
+    cc->trigger();
+    QApplication::processEvents();
+    cc->trigger();
+  } else {
+    return fail("component colours entry");
+  }
+
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.
   {
     QTemporaryDir tmp;
