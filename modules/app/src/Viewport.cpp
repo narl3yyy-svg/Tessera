@@ -852,6 +852,16 @@ void Viewport::paintAt(const QPointF& pos) {
 void Viewport::clickSelect(const QPointF& pos, Qt::KeyboardModifiers mods) {
   const Graphic3d_Vec2i p = toPixels(pos);
   context_->MoveTo(p.x(), p.y(), view_, false);
+  // Nothing under the cursor: where the line of sight meets the ground.
+  if (!context_->HasDetected())
+    if (const auto ray = rayAt(pos)) {
+      const gp_Dir up = yUp_ ? gp::DY() : gp::DZ();
+      const double denom = gp_Vec(ray->Direction()).Dot(gp_Vec(up));
+      if (std::abs(denom) > 1e-9) {
+        const double t = -gp_Vec(ray->Location().XYZ()).Dot(gp_Vec(up)) / denom;
+        emit groundClicked(ray->Location().Translated(gp_Vec(ray->Direction()) * t));
+      }
+    }
   const AIS_SelectionScheme scheme =
       (mods & (Qt::ShiftModifier | Qt::ControlModifier)) ? AIS_SelectionScheme_XOR : AIS_SelectionScheme_Replace;
   // Near an edge (or vertex) of the frontmost face, the edge wins, as in the

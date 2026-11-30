@@ -10,3 +10,11 @@ wait 600
 shot /tmp/live_place_primitive.png
 click panelOk
 wait 800
+# Then a box on empty ground just in front of the cube.
+click tsr.primitive.box
+waitfor panelOk
+wait 400
+wclick 10 -4 0
+wait 600
+click panelOk
+wait 800

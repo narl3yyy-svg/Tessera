@@ -346,6 +346,7 @@ signals:
   void contextMenuRequested(const QPoint& globalPos);
   void statusMessage(const QString& text);
   void dragArrowMoved(double value);      // while the arrow is dragged
+  void groundClicked(const gp_Pnt& at);   // a click on empty canvas: where it meets the ground plane
   void dragArrowReleased(double value);   // mouse released
   void dragArrowTyped(const QString& text);   // Enter in the value box
   // Typing in a value box (each change, before Enter): the panel and the

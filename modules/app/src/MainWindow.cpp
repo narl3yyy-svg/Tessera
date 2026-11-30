@@ -424,6 +424,14 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     if (startSketch(spec)) statusBar()->showMessage(tr("Sketching on %1.").arg(label), 4000);
   });
   connect(viewport_, &Viewport::statusMessage, this, [this](const QString& m) { statusBar()->showMessage(m, 5000); });
+  // A primitive being made: a click on empty canvas places it on the ground.
+  connect(viewport_, &Viewport::groundClicked, this, [this](const gp_Pnt& at) {
+    if (!active_) return;
+    const QString cid = active_->commandId();
+    if (cid == QLatin1String(doc::kCmdBox) || cid == QLatin1String(doc::kCmdCylinder) || cid == QLatin1String(doc::kCmdSphere) ||
+        cid == QLatin1String(doc::kCmdTorus) || cid == QLatin1String(doc::kCmdCone))
+      placePrimitive(QString(), at);
+  });
   connect(viewport_, &Viewport::bodyClicked, this, [this](const QString& name) {
     if (appearancePanel_ && !appearanceFaces_) {
       paintBody(name);
@@ -2718,6 +2726,11 @@ void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
   active_->setInputForTest(QStringLiteral("x"), fromInternal(at.X(), u));
   active_->setInputForTest(QStringLiteral("y"), fromInternal(at.Y(), u));
   active_->setInputForTest(QStringLiteral("z"), fromInternal(at.Z(), u));
+  if (body.isEmpty()) {   // on the ground: a body of its own, standing up
+    active_->setInputForTest(QStringLiteral("axis"), viewport_->yUp() ? QStringLiteral("Y") : QStringLiteral("Z"));
+    statusBar()->showMessage(tr("Placed on the ground."), 3000);
+    return;
+  }
   // Built along the face's normal when that is a main axis.
   if (const auto b = session_.document().body(body.toStdString()))
     if (const auto sp = kernel::pointOnBody(b->shape, {at.X(), at.Y(), at.Z()})) {
