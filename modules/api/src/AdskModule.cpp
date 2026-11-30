@@ -43,6 +43,12 @@ struct Product {
 };
 
 struct Application {};
+struct UserInterface {};
+enum class DialogResults { DialogError = -1, DialogOK = 0, DialogCancel = 1, DialogYes = 2, DialogNo = 3 };
+enum class MessageBoxButtonTypes { OKButtonType = 0, OKCancelButtonType = 1, RetryCancelButtonType = 2,
+                                   YesNoButtonType = 3, YesNoCancelButtonType = 4 };
+enum class MessageBoxIconTypes { NoIconIconType = 0, QuestionIconType = 1, InformationIconType = 2,
+                                 WarningIconType = 3, CriticalIconType = 4 };
 
 // ---- adsk.fusion -----------------------------------------------------------
 struct Design : Product {};
@@ -287,8 +293,36 @@ void bindAdsk(py::module_& adsk) {
 
   py::class_<Product>(core, "Product");
 
+  py::enum_<DialogResults>(core, "DialogResults")
+      .value("DialogError", DialogResults::DialogError)
+      .value("DialogOK", DialogResults::DialogOK)
+      .value("DialogCancel", DialogResults::DialogCancel)
+      .value("DialogYes", DialogResults::DialogYes)
+      .value("DialogNo", DialogResults::DialogNo);
+  py::enum_<MessageBoxButtonTypes>(core, "MessageBoxButtonTypes")
+      .value("OKButtonType", MessageBoxButtonTypes::OKButtonType)
+      .value("OKCancelButtonType", MessageBoxButtonTypes::OKCancelButtonType)
+      .value("RetryCancelButtonType", MessageBoxButtonTypes::RetryCancelButtonType)
+      .value("YesNoButtonType", MessageBoxButtonTypes::YesNoButtonType)
+      .value("YesNoCancelButtonType", MessageBoxButtonTypes::YesNoCancelButtonType);
+  py::enum_<MessageBoxIconTypes>(core, "MessageBoxIconTypes")
+      .value("NoIconIconType", MessageBoxIconTypes::NoIconIconType)
+      .value("QuestionIconType", MessageBoxIconTypes::QuestionIconType)
+      .value("InformationIconType", MessageBoxIconTypes::InformationIconType)
+      .value("WarningIconType", MessageBoxIconTypes::WarningIconType)
+      .value("CriticalIconType", MessageBoxIconTypes::CriticalIconType);
+  // Messages go to the script's output (the Run Script result), answered OK.
+  py::class_<UserInterface>(core, "UserInterface")
+      .def("messageBox",
+           [](const UserInterface&, const std::string& text, const std::string& title, py::object, py::object) {
+             py::print(title.empty() ? text : title + ": " + text);
+             return DialogResults::DialogOK;
+           },
+           py::arg("text"), py::arg("title") = "", py::arg("buttons") = py::none(), py::arg("icon") = py::none());
+
   py::class_<Application>(core, "Application")
       .def_static("get", [] { return Application{}; })
+      .def_property_readonly("userInterface", [](const Application&) { return UserInterface{}; })
       .def_property_readonly("activeProduct", [](const Application&) -> py::object {
         return py::cast(Design{});
       })

@@ -96,6 +96,9 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_edge_axes.py)
   add_test(NAME api_adsk_sketch_extrude
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_adsk_sketch_extrude.py)
+  add_test(NAME api_adsk_run
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_adsk_run.py)
+  set_tests_properties(api_adsk_run PROPERTIES PASS_REGULAR_EXPRESSION "adsk run: OK")   # run() was called
   add_test(NAME api_surface_ruled
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface_ruled.py)
   add_test(NAME api_sheet_metal
