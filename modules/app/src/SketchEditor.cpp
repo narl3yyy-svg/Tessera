@@ -1990,7 +1990,8 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
         steps_.push_back(p);
         return;
       }
-      const Pick end = pickPoint(x, y, arcFrom_);
+      const bool lockR = hudLocked(0);
+      const Pick end = lockR ? Pick{{}, x, y} : pickPoint(x, y, arcFrom_);
       double cx, cy, r;
       bool ccw;
       if (!tangentArc(end.x, end.y, cx, cy, r, ccw)) {
@@ -2002,15 +2003,17 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       const int c = sk_.addPoint(cx, cy);
       const int arc = ccw ? sk_.addArc(c, arcFrom_, e, construction_) : sk_.addArc(c, e, arcFrom_, construction_);
       (void)sketch::addConstraintChecked(sk_, {ConstraintType::Tangent, {}, {arcRef_, arc}});
+      if (lockR) (void)sketch::addConstraintChecked(sk_, {ConstraintType::Radius, {}, {arc}, r});
       solveAndShow();
       if (!res_.ok) {
         undo();
         return;
       }
-      // The next arc carries on, tangent to this one.
+      // The next arc carries on, tangent to this one (its own size free again).
       arcFrom_ = e;
       arcRef_ = arc;
       steps_ = {Pick{{Hit::Point, e}, sk_.points[e].x, sk_.points[e].y}};
+      if (lockR) clearHud();
       return;
     }
     case Tool::ThreePointArc: {
@@ -3171,6 +3174,7 @@ bool SketchEditor::hudTool() const {
     case Tool::Circle:
     case Tool::Arc:
     case Tool::ThreePointArc:
+    case Tool::TangentArc:
     case Tool::Polygon:
     case Tool::CircumscribedPolygon:
     case Tool::EdgePolygon:
@@ -3221,6 +3225,7 @@ void SketchEditor::ensureHud() {
     case Tool::Circle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::Arc: fields = {{HudField::Length, tr("Radius")}, {HudField::Angle, tr("Sweep")}}; break;
     case Tool::ThreePointArc: fields = {{HudField::Length, tr("Chord")}, {HudField::Length, tr("Radius")}}; break;
+    case Tool::TangentArc: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Polygon:
     case Tool::CircumscribedPolygon: fields = {{HudField::Length, tr("Diameter")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::EdgePolygon: fields = {{HudField::Length, tr("Length")}, {HudField::Count, tr("Sides")}}; break;
@@ -3332,6 +3337,21 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       if (hudLocked(1)) sweep = hudValue(1);
       return {c.x + r * std::cos(a0 + sweep), c.y + r * std::sin(a0 + sweep)};
     }
+    case Tool::TangentArc: {
+      // A typed radius: the arc of that radius leaving the end tangent, turning
+      // to the cursor's side, ending toward the cursor.
+      if (!hudLocked(0) || arcFrom_ < 0) return {x, y};
+      const auto dir = leavingDirection(arcRef_, arcFrom_);
+      if (!dir) return {x, y};
+      const auto& s0 = sk_.points[arcFrom_];
+      double nx = -dir->second, ny = dir->first;
+      if ((x - s0.x) * nx + (y - s0.y) * ny < 0) nx = -nx, ny = -ny;
+      const double r = hudValue(0);
+      const double ccx = s0.x + nx * r, ccy = s0.y + ny * r;
+      const double d = std::hypot(x - ccx, y - ccy);
+      if (r <= 0 || d < 1e-12) return {x, y};
+      return {ccx + (x - ccx) / d * r, ccy + (y - ccy) / d * r};
+    }
     case Tool::ThreePointArc: {
       // First the end (the chord from the start), then the point it passes
       // through: on the cursor's side, the arc of the typed radius.
@@ -3400,6 +3420,13 @@ void SketchEditor::updateHud(double x, double y) {
         while (sweep <= 0) sweep += 2 * kPi;
         live = {{r, {(c.x + st.x) / 2, (c.y + st.y) / 2 - off}}, {sweep, {c.x - off * 3, c.y - off}}};
       }
+      break;
+    }
+    case Tool::TangentArc: {
+      double ccx = 0, ccy = 0, r = 0;
+      bool ccw = true;
+      if (!tangentArc(x, y, ccx, ccy, r, ccw)) r = 0;
+      live = {{r, {x + off * 3, y}}};
       break;
     }
     case Tool::ThreePointArc: {

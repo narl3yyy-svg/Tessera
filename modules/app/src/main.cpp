@@ -210,6 +210,20 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (arc.type != tsr::sketch::EntityType::Arc || std::abs(arc.radius - 3.0) > 1e-6 || std::abs(chord - 4.0) > 1e-6)
       return fail("typed 3-point arc sizes");
   }
+  // Tangent Arc off a line's end, its radius typed: a quarter-ish turn of 10 mm.
+  ed->setTool(Tool::Line);
+  ed->clickAt(200, 0);
+  ed->clickAt(240, 0);
+  ed->escape();
+  ed->setTool(Tool::TangentArc);
+  ed->clickAt(240, 0);
+  ed->hoverAt(255, 20);
+  if (!ed->typeValue(QStringLiteral("10"))) return fail("typed tangent arc");
+  {
+    const auto& ak = ed->sketch();
+    const auto& arc = ak.entities.back();
+    if (arc.type != tsr::sketch::EntityType::Arc || std::abs(arc.radius - 1.0) > 1e-6) return fail("typed tangent arc radius");
+  }
   w.cancelSketch();
 
   // Sizes typed into the boxes before the shape exists.
