@@ -1912,6 +1912,12 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       QAction* un = m.addAction(tr("Unisolate"), this, [this] { isolateBody({}); });
       un->setObjectName(QStringLiteral("browserUnisolate"));
     }
+    m.addAction(tr("Opacity…"), this, [this, body] {
+      bool ok = false;
+      const int pct = QInputDialog::getInt(this, tr("Opacity Control"), tr("Opacity (%):"),
+                                           static_cast<int>(std::lround(viewport_->bodyOpacity(body) * 100)), 5, 100, 5, &ok);
+      if (ok) viewport_->setBodyOpacity(body, pct / 100.0);
+    });
     QAction* props = m.addAction(tr("Properties"), this, [this, body] { showBodyProperties(body); });
     props->setObjectName(QStringLiteral("browserProperties"));
     m.addAction(icon(QStringLiteral("history-marker")), tr("Find in Timeline"), this, [this, body] {
@@ -2691,24 +2697,34 @@ void MainWindow::keepViewState() {
   for (const auto& b : session_.document().bodies())
     if (!viewport_->isBodyVisible(qs(b.name))) bodies.push_back(b.name);
   for (const QString& c : hiddenCanvases_) canvases.push_back(c.toStdString());
-  const std::string json = bodies.empty() && canvases.empty()
+  nlohmann::json opacity = nlohmann::json::object();
+  for (const auto& b : session_.document().bodies())
+    if (const double o = viewport_->bodyOpacity(qs(b.name)); o < 1) opacity[b.name] = o;
+  const std::string json = bodies.empty() && canvases.empty() && opacity.empty()
                                ? std::string()
-                               : nlohmann::json{{"hiddenBodies", bodies}, {"hiddenCanvases", canvases}}.dump();
+                               : nlohmann::json{{"hiddenBodies", bodies}, {"hiddenCanvases", canvases},
+                                                {"opacity", opacity}}.dump();
   (void)session_.setViewState(json);
 }
 
 void MainWindow::applyViewState() {
   std::set<std::string> hidden;
+  std::map<std::string, double> opacity;
   hiddenCanvases_.clear();
   try {
     if (const std::string v = session_.document().viewState(); !v.empty()) {
       const auto j = nlohmann::json::parse(v);
       for (const auto& b : j.value("hiddenBodies", nlohmann::json::array())) hidden.insert(b.get<std::string>());
       for (const auto& c : j.value("hiddenCanvases", nlohmann::json::array())) hiddenCanvases_.insert(qs(c.get<std::string>()));
+      const auto ops = j.value("opacity", nlohmann::json::object());   // kept: items() refers into it
+      for (const auto& [b, o] : ops.items()) opacity[b] = o.get<double>();
     }
   } catch (const std::exception&) {
   }
-  for (const auto& b : session_.document().bodies()) viewport_->setBodyVisible(qs(b.name), !hidden.count(b.name));
+  for (const auto& b : session_.document().bodies()) {
+    viewport_->setBodyVisible(qs(b.name), !hidden.count(b.name));
+    viewport_->setBodyOpacity(qs(b.name), opacity.count(b.name) ? opacity[b.name] : 1.0);
+  }
   refresh();
 }
 

@@ -112,6 +112,9 @@ public:
     double repeat = 1;
   };
   void setTextures(std::map<std::string, Texture> textures) { textures_ = std::move(textures); }
+  // Opacity Control: a body drawn see-through (0..1; 1 solid).
+  void setBodyOpacity(const QString& name, double opacity);
+  double bodyOpacity(const QString& name) const;
   int texturedBodyCount() const { return texturedShown_; }
   // Canvases: reference images on planes (INSERT > Canvas), see-through and
   // never picked. `frame`: the image's centre, its right and its normal.
@@ -406,6 +409,7 @@ private:
 
   std::vector<doc::Body> bodies_;
   std::map<std::string, Texture> textures_;
+  std::map<std::string, double> opacity_;
   int wrappedDecals_ = 0;
   int texturedShown_ = 0;
   std::vector<CanvasView> canvases_;

@@ -392,13 +392,17 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
         !s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 2.0}}).empty())
       return fail("view state boxes");
     w.viewport()->setBodyVisible(QStringLiteral("Body2"), false);
+    w.viewport()->setBodyOpacity(QStringLiteral("Body1"), 0.4);
     w.keepViewState();   // as saving does
     s.save(file.toStdString());
     w.viewport()->setBodyVisible(QStringLiteral("Body2"), true);
+    w.viewport()->setBodyOpacity(QStringLiteral("Body1"), 1.0);
     s.open(file.toStdString());
     w.applyViewState();
     if (w.viewport()->isBodyVisible(QStringLiteral("Body2")) || !w.viewport()->isBodyVisible(QStringLiteral("Body1")))
       return fail("hidden body not kept with the design");
+    if (std::abs(w.viewport()->bodyOpacity(QStringLiteral("Body1")) - 0.4) > 1e-9) return fail("opacity not kept");
+    w.viewport()->setBodyOpacity(QStringLiteral("Body1"), 1.0);
     w.viewport()->setBodyVisible(QStringLiteral("Body2"), true);
   }
 

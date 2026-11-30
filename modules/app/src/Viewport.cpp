@@ -1141,6 +1141,18 @@ void Viewport::showCanvases() {
   context_->UpdateCurrentViewer();
 }
 
+void Viewport::setBodyOpacity(const QString& name, double opacity) {
+  opacity = std::clamp(opacity, 0.05, 1.0);
+  if (opacity >= 1) opacity_.erase(name.toStdString());
+  else opacity_[name.toStdString()] = opacity;
+  if (glReady_) rebuild();
+}
+
+double Viewport::bodyOpacity(const QString& name) const {
+  const auto it = opacity_.find(name.toStdString());
+  return it == opacity_.end() ? 1.0 : it->second;
+}
+
 void Viewport::setBodies(const std::vector<doc::Body>& bodies) {
   bodies_ = bodies;
   if (glReady_) rebuild();
@@ -1368,6 +1380,7 @@ void Viewport::rebuild() {
       if (appearanceMaterial(b.color, m)) s->SetMaterial(m);
     }
     if (ghosted_) s->SetTransparency(0.78);
+    else if (auto o = opacity_.find(b.name); o != opacity_.end() && o->second < 1) s->SetTransparency(1 - o->second);
     if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
     applyStyle(s);
     // A texture: the image over each face (on a white base so its colours stay true).
