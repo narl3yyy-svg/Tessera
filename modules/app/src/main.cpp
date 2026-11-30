@@ -1537,11 +1537,19 @@ int main(int argc, char** argv) {
       const double frontBroken = d->viewSize(QStringLiteral("front")).width();
       QStringList dimsBroken = d->dimensionTexts();
       (void)d->grab().save(prefix + QStringLiteral("_break.png"));
+      // Placed by hand: 10 % kept at the start, 20 % at the end.
+      d->setBreakKeep(10, 20);
+      const double frontHand = d->viewSize(QStringLiteral("front")).width();
+      QStringList dimsHand = d->dimensionTexts();
+      dimsHand.sort();
+      const bool handOk = frontHand > 0.3 * frontWhole && frontHand < 0.4 * frontWhole;
+      if (!handOk) std::fprintf(stderr, "break by hand: %g of %g\n", frontHand, frontWhole);
+      d->setBreakKeep(30, 30);
       dimsWhole.sort();
       dimsBroken.sort();
       d->removeSheet(1);
       const bool breakOk = frontBroken < 0.7 * frontWhole && frontBroken > 0.6 * frontWhole && dimsWhole == dimsBroken &&
-                           !dimsWhole.isEmpty();
+                           !dimsWhole.isEmpty() && handOk && dimsHand == dimsWhole;
       if (!breakOk)
         std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
                      qPrintable(dimsBroken.join(',')));

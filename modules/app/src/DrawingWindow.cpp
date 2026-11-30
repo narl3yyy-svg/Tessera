@@ -323,11 +323,18 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
                         "dimensions across the break show the true length."));
   breakKeep_ = new QSpinBox;
   breakKeep_->setObjectName(QStringLiteral("breakKeep"));
-  breakKeep_->setRange(5, 45);
+  breakKeep_->setRange(5, 85);
   breakKeep_->setValue(30);
   breakKeep_->setSuffix(QStringLiteral(" %"));
-  breakKeep_->setToolTip(tr("How much of the length each end keeps."));
-  form->addRow(tr("Break: keep at each end"), breakKeep_);
+  breakKeep_->setToolTip(tr("How much of the length the start (left) of the view keeps: where the break begins."));
+  form->addRow(tr("Break: keep at start"), breakKeep_);
+  breakKeepEnd_ = new QSpinBox;
+  breakKeepEnd_->setObjectName(QStringLiteral("breakKeepEnd"));
+  breakKeepEnd_->setRange(5, 85);
+  breakKeepEnd_->setValue(30);
+  breakKeepEnd_->setSuffix(QStringLiteral(" %"));
+  breakKeepEnd_->setToolTip(tr("How much of the length the end (right) of the view keeps: where the break ends."));
+  form->addRow(tr("Break: keep at end"), breakKeepEnd_);
   section_ = new QComboBox;
   section_->setObjectName(QStringLiteral("section"));
   section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
@@ -385,11 +392,12 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     projections_.clear();
     rebuild();
   });
-  connect(breakKeep_, &QSpinBox::valueChanged, this, [this] {
-    if (!break_->isChecked()) return;
-    projections_.clear();
-    rebuild();
-  });
+  for (QSpinBox* keep : {breakKeep_, breakKeepEnd_})
+    connect(keep, &QSpinBox::valueChanged, this, [this] {
+      if (!break_->isChecked()) return;
+      projections_.clear();
+      rebuild();
+    });
   for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
 
   auto* bar = addToolBar(tr("Drawing"));
@@ -469,6 +477,16 @@ double DrawingWindow::viewWidth(const QString& key) const {
   for (const auto& v : views_)
     if (v.key == key) return v.box.width();
   return 0;
+}
+
+void DrawingWindow::setBreakKeep(int start, int end) {
+  {
+    const QSignalBlocker quiet(breakKeep_), quietEnd(breakKeepEnd_);
+    breakKeep_->setValue(start);
+    breakKeepEnd_->setValue(end);
+  }
+  projections_.clear();
+  rebuild();
 }
 
 void DrawingWindow::setBaseView(int index) { base_->setCurrentIndex(std::clamp(index, 0, base_->count() - 1)); }
@@ -561,8 +579,14 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     // moved up to a small gap.
     const double len = p.box[2] - p.box[0];
     if (len > 1e-9) {
-      const double keep = breakKeep_ ? breakKeep_->value() / 100.0 : 0.3;
-      const double x0 = p.box[0] + keep * len, x1 = p.box[2] - keep * len, gap = 0.04 * len;
+      double keep = breakKeep_ ? breakKeep_->value() / 100.0 : 0.3,
+             keepEnd = breakKeepEnd_ ? breakKeepEnd_->value() / 100.0 : 0.3;
+      if (keep + keepEnd > 0.9) {   // something left out: shares cut back alike
+        const double k = 0.9 / (keep + keepEnd);
+        keep *= k;
+        keepEnd *= k;
+      }
+      const double x0 = p.box[0] + keep * len, x1 = p.box[2] - keepEnd * len, gap = 0.04 * len;
       const double shift = (x1 - x0) - gap;
       auto cut = [&](std::vector<kernel::Polyline2D>& lines) {
         std::vector<kernel::Polyline2D> out;
@@ -919,6 +943,7 @@ QString DrawingWindow::sheetState() const {
                     {QStringLiteral("a"), QJsonArray{auxes_[i].a.x(), auxes_[i].a.y()}},
                     {QStringLiteral("b"), QJsonArray{auxes_[i].b.x(), auxes_[i].b.y()}}};
   o[QStringLiteral("breakKeep")] = breakKeep_->value();
+  o[QStringLiteral("breakKeepEnd")] = breakKeepEnd_->value();
   o[QStringLiteral("title")] = title_->text();
   o[QStringLiteral("number")] = number_->text();
   o[QStringLiteral("author")] = author_->text();
@@ -956,10 +981,12 @@ void DrawingWindow::restoreSheet(const QString& json) {
   index(angle_, "projection");
   const int baseBefore = base_->currentIndex();
   const bool breakBefore = break_->isChecked();
-  const int keepBefore = breakKeep_->value();
+  const int keepBefore = breakKeep_->value(), keepEndBefore = breakKeepEnd_->value();
   {
-    const QSignalBlocker quietKeep(breakKeep_);
-    breakKeep_->setValue(o.contains(QLatin1String("breakKeep")) ? o[QLatin1String("breakKeep")].toInt() : 30);
+    const QSignalBlocker quietKeep(breakKeep_), quietEnd(breakKeepEnd_);
+    const int k = o.contains(QLatin1String("breakKeep")) ? o[QLatin1String("breakKeep")].toInt() : 30;
+    breakKeep_->setValue(k);
+    breakKeepEnd_->setValue(o.contains(QLatin1String("breakKeepEnd")) ? o[QLatin1String("breakKeepEnd")].toInt() : k);
   }
   base_->setCurrentIndex(std::clamp(o[QLatin1String("base")].toInt(), 0, base_->count() - 1));
   index(scaleBox_, "scale");
@@ -1010,7 +1037,8 @@ void DrawingWindow::restoreSheet(const QString& json) {
   }
   quiet.clear();
   if (base_->currentIndex() != baseBefore) applyBaseView();
-  if (break_->isChecked() != breakBefore || breakKeep_->value() != keepBefore) projections_.clear();   // broken views drawn whole again, or the other way
+  if (break_->isChecked() != breakBefore || breakKeep_->value() != keepBefore || breakKeepEnd_->value() != keepEndBefore)
+    projections_.clear();   // broken views drawn whole again, or the other way
   projections_.erase(QStringLiteral("section"));
   rebuild();
 }

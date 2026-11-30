@@ -46,6 +46,7 @@ public:
   int viewCount() const;
   // Break: on or off; a view's drawn width (sheet mm) shows its effect.
   void setBreak(bool on);
+  void setBreakKeep(int start, int end);   // % of the length kept at each end
   double viewWidth(const QString& key) const;
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
@@ -203,7 +204,8 @@ private:
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   // Break: the middle of the Front and Top views left out (long parts).
   QCheckBox* break_ = nullptr;
-  QSpinBox* breakKeep_ = nullptr;   // % of the length kept at each end
+  QSpinBox* breakKeep_ = nullptr;      // % of the length kept at the start (left)
+  QSpinBox* breakKeepEnd_ = nullptr;   // ... and at the end (right): the break placed by hand
   struct Break {
     double at = 0;        // view-plane x (cm) of the gap's middle, after the break
     double removed = 0;   // model length left out (cm)
