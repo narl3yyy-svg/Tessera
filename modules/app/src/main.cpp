@@ -1025,12 +1025,20 @@ int main(int argc, char** argv) {
       const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
       const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
       const bool png = d->grab().save(prefix + QStringLiteral(".png"));
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d\n",
-                  d->viewCount(), dimsBefore, d->dimensionCount() - dimsBefore, d->scale(), pdf, dxf, png, hatches,
-                  detail, centres);
+      // Kept with the design: closed and opened again, it comes back the same.
+      const int views = d->viewCount(), dims = d->dimensionCount();
+      const double scale = d->scale();
+      d->close();   // deleted on close: not used after this
+      QApplication::processEvents();
+      tsr::app::DrawingWindow* again = window.openDrawing();
+      const bool kept = again->viewCount() == views && again->dimensionCount() == dims && again->hatchCount() == hatches;
+      again->close();
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d detail=%d centres=%d kept=%d\n",
+                  views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches,
+                  detail, centres, kept);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && d->viewCount() == 6 && hatches > 0 && detail && centres > 0 ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

@@ -208,6 +208,11 @@ void bindTsr(py::module_& m) {
   }, py::arg("component"), py::arg("grounded") = true, "Ground or unground a component (joints then move the other part).");
   m.def("is_grounded", [](const std::string& component) { return activeSession().document().isGrounded(component); },
         py::arg("component"));
+  m.def("drawing", [] { return activeSession().document().drawing(); },
+        "The drawing kept with the design, as JSON (empty: none).");
+  m.def("set_drawing", [](const std::string& json) {
+    if (auto err = activeSession().setDrawing(json); !err.empty()) throw std::runtime_error(err);
+  });
   m.def("configurations", [] {
     const auto t = activeSession().document().configurations();
     py::dict d;

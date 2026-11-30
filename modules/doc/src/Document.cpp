@@ -47,6 +47,7 @@ constexpr int kComponentsTag = 8;
 constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
+constexpr int kDrawingTag = 17;   // name: JSON of the drawing
 constexpr int kCanvasesTag = 16;   // one child per canvas: Name + NamedData
 constexpr int kConfigurationsTag = 15;   // name: JSON of the ConfigTable
 constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
@@ -247,6 +248,20 @@ void Document::setCanvases(const std::vector<Canvas>& canvases) {
     nd->SetReal(ext("opacity"), c.opacity);
     nd->SetReal(ext("flip"), c.flip ? 1 : 0);
   }
+}
+
+std::string Document::drawing() const {
+  const TDF_Label l = doc_->Main().FindChild(kDrawingTag, false);
+  Handle(TDataStd_Name) js;
+  if (l.IsNull() || !l.FindAttribute(TDataStd_Name::GetID(), js)) return {};
+  return utf8(js->Get());
+}
+
+void Document::setDrawing(const std::string& json) {
+  requireTransaction("setDrawing");
+  const TDF_Label l = doc_->Main().FindChild(kDrawingTag, true);
+  if (json.empty()) l.ForgetAllAttributes(true);
+  else TDataStd_Name::Set(l, ext(json));
 }
 
 ConfigTable Document::configurations() const {

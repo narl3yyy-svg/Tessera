@@ -258,6 +258,13 @@ std::string Session::setGrounded(const std::string& component, bool grounded) {
   return err;
 }
 
+std::string Session::setDrawing(const std::string& json) {
+  if (doc_->drawing() == json) return {};
+  auto err = plainEdit(*doc_, "Drawing", [&] { doc_->setDrawing(json); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::setConfigurations(const ConfigTable& t) {
   std::vector<std::string> names;
   for (const auto& r : t.rows) {

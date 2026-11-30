@@ -21,6 +21,7 @@ class QGraphicsView;
 class QLineEdit;
 class QLabel;
 class QKeyEvent;
+class QCloseEvent;
 
 namespace tsr::app {
 
@@ -49,12 +50,20 @@ public:
   // Detail B of a view: a circle round `centre` (view group coordinates,
   // sheet mm) reaching `edge`, drawn `factor` times larger.
   bool addDetail(const QString& view, QPointF centre, QPointF edge, int factor = 2);
+  // Everything about the drawing that is kept with the design, as JSON, and
+  // put back (the views are made again from the bodies).
+  QString state() const;
+  void restore(const QString& json);
   // Hatch lines drawn in the section view.
   int hatchCount() const;
   // Centre marks drawn (one per whole circle seen square on).
   int centreMarkCount() const;
 
+signals:
+  void closing(const QString& state);
+
 protected:
+  void closeEvent(QCloseEvent* e) override;
   bool eventFilter(QObject* watched, QEvent* event) override;
   void keyPressEvent(QKeyEvent* e) override;
 

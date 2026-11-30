@@ -221,6 +221,10 @@ public:
   // Named views, in the order made. Names are unique.
   // Timeline groups; ids of deleted features are left out when read.
   std::vector<TimelineGroup> timelineGroups() const;
+  // The drawing made from this design (its sheet, views, section, detail,
+  // title block and hand-placed dimensions) as JSON; empty: none yet.
+  std::string drawing() const;
+  void setDrawing(const std::string& json);
   ConfigTable configurations() const;
   std::vector<Canvas> canvases() const;
   void setCanvases(const std::vector<Canvas>& canvases);

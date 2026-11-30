@@ -81,6 +81,8 @@ public:
   // Configurations: replace the table (one undo step), or make a row the
   // design's state (its parameter values and suppressions; one undo step).
   std::string setConfigurations(const ConfigTable& t);
+  // Keeps the drawing's state with the design (one undo step; nothing when unchanged).
+  std::string setDrawing(const std::string& json);
   std::string activateConfiguration(const std::string& row);
   // Motion Link: joint 2's motion follows joint 1's (amount1 of joint 1 moves
   // joint 2 by amount2, e.g. "360 deg" and "10 mm"), as an expression of joint

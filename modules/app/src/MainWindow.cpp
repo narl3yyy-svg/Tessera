@@ -2151,6 +2151,8 @@ bool MainWindow::saveAs() {
 }
 
 bool MainWindow::saveTo(const QString& path) {
+  // An open drawing is kept with the design as it stands.
+  for (auto* d : findChildren<DrawingWindow*>()) (void)session_.setDrawing(d->state().toStdString());
   try {
     session_.save(path.toStdString());
     removeRecovery();   // saved: the autosaved copy is not needed
@@ -2316,6 +2318,11 @@ DrawingWindow* MainWindow::openDrawing() {
   const QString name =
       session_.path() ? QFileInfo(QString::fromStdString(session_.path()->string())).completeBaseName() : tr("Untitled");
   auto* w = new DrawingWindow(std::move(bodies), name, QString::fromStdString(session_.document().lengthUnit()), this);
+  // The drawing kept with the design comes back; closing it keeps it again.
+  if (const std::string kept = session_.document().drawing(); !kept.empty()) w->restore(QString::fromStdString(kept));
+  connect(w, &DrawingWindow::closing, this, [this](const QString& state) {
+    if (auto err = session_.setDrawing(state.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+  });
   w->show();
   return w;
 }

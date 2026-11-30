@@ -17,6 +17,10 @@
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
 #include <QGraphicsView>
+#include <QCloseEvent>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -463,6 +467,91 @@ int DrawingWindow::centreMarkCount() const {
     if (it->data(kLayer).toString() == QLatin1String("CENTER"))
       if (auto* pi = dynamic_cast<QGraphicsPathItem*>(it)) n += pi->path().elementCount() / 12;
   return n;
+}
+
+QString DrawingWindow::state() const {
+  QJsonObject o;
+  o[QStringLiteral("sheet")] = sheet_->currentIndex();
+  o[QStringLiteral("projection")] = angle_->currentIndex();
+  o[QStringLiteral("scale")] = scaleBox_->currentIndex();
+  const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
+                                                       {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
+                                                       {"dims", dims_},   {"centres", centres_}};
+  for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
+  o[QStringLiteral("section")] = section_->currentIndex();
+  o[QStringLiteral("sectionAt")] = sectionAt_->value();
+  o[QStringLiteral("detailScale")] = detailScale_->currentIndex();
+  if (detail_)
+    o[QStringLiteral("detail")] = QJsonObject{{QStringLiteral("parent"), detail_->parent},
+                                              {QStringLiteral("x"), detail_->c.x()},
+                                              {QStringLiteral("y"), detail_->c.y()},
+                                              {QStringLiteral("r"), detail_->r},
+                                              {QStringLiteral("factor"), detail_->factor}};
+  o[QStringLiteral("title")] = title_->text();
+  o[QStringLiteral("number")] = number_->text();
+  o[QStringLiteral("author")] = author_->text();
+  QJsonArray dims;
+  for (const auto& d : userDims_)
+    dims.append(QJsonObject{{QStringLiteral("view"), d.view},
+                            {QStringLiteral("a"), QJsonArray{d.a.x(), d.a.y()}},
+                            {QStringLiteral("b"), QJsonArray{d.b.x(), d.b.y()}},
+                            {QStringLiteral("at"), QJsonArray{d.at.x(), d.at.y()}},
+                            {QStringLiteral("aligned"), d.aligned},
+                            {QStringLiteral("diameter"), d.diameter}});
+  o[QStringLiteral("dimensions")] = dims;
+  return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+void DrawingWindow::restore(const QString& json) {
+  const QJsonObject o = QJsonDocument::fromJson(json.toUtf8()).object();
+  if (o.isEmpty()) return;
+  std::vector<std::unique_ptr<QSignalBlocker>> quiet;
+  for (QObject* w : std::initializer_list<QObject*>{sheet_, angle_, scaleBox_, front_, top_, right_, iso_, hidden_,
+                                                    tangent_, dims_, centres_, section_, sectionAt_, detailScale_,
+                                                    title_, number_, author_})
+    quiet.push_back(std::make_unique<QSignalBlocker>(w));
+  auto index = [&](QComboBox* c, const char* k) {
+    if (o.contains(QLatin1String(k))) c->setCurrentIndex(std::clamp(o[QLatin1String(k)].toInt(), 0, c->count() - 1));
+  };
+  index(sheet_, "sheet");
+  index(angle_, "projection");
+  index(scaleBox_, "scale");
+  index(section_, "section");
+  index(detailScale_, "detailScale");
+  const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
+                                                       {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
+                                                       {"dims", dims_},   {"centres", centres_}};
+  for (const auto& [k, c] : checks)
+    if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
+  if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
+  for (const auto& [k, e] : {std::pair<const char*, QLineEdit*>{"title", title_}, {"number", number_}, {"author", author_}})
+    if (o.contains(QLatin1String(k))) e->setText(o[QLatin1String(k)].toString());
+  detail_.reset();
+  if (o.contains(QLatin1String("detail"))) {
+    const QJsonObject d = o[QLatin1String("detail")].toObject();
+    detail_ = Detail{d[QLatin1String("parent")].toString(),
+                     QPointF(d[QLatin1String("x")].toDouble(), d[QLatin1String("y")].toDouble()),
+                     d[QLatin1String("r")].toDouble(), d[QLatin1String("factor")].toInt(2)};
+  }
+  userDims_.clear();
+  auto pt = [](const QJsonValue& v) {
+    const QJsonArray a = v.toArray();
+    return QPointF(a.size() > 0 ? a[0].toDouble() : 0, a.size() > 1 ? a[1].toDouble() : 0);
+  };
+  for (const auto& v : o[QLatin1String("dimensions")].toArray()) {
+    const QJsonObject d = v.toObject();
+    userDims_.push_back({d[QLatin1String("view")].toString(), pt(d[QLatin1String("a")]), pt(d[QLatin1String("b")]),
+                         pt(d[QLatin1String("at")]), d[QLatin1String("aligned")].toBool(),
+                         d[QLatin1String("diameter")].toBool()});
+  }
+  quiet.clear();
+  projections_.erase(QStringLiteral("section"));
+  rebuild();
+}
+
+void DrawingWindow::closeEvent(QCloseEvent* e) {
+  emit closing(state());
+  QMainWindow::closeEvent(e);
 }
 
 int DrawingWindow::viewCount() const { return static_cast<int>(views_.size()); }
