@@ -331,6 +331,7 @@ std::string Sketch::toJson() const {
     je["type"] = entityTypeName(e.type);
     if (e.projected) je["projected"] = true;
     if (e.included) je["included"] = true;
+    if (!e.source.empty()) je["source"] = e.source;
     if (e.type == EntityType::Spline) {
       je["fit"] = e.fit;
       if (!e.handles.empty()) {
@@ -427,6 +428,7 @@ Sketch Sketch::fromJson(const std::string& text) {
       e.radius = je.value("r", je.value("rho", 0.0));
       e.construction = je.value("construction", false);
       e.projected = je.value("projected", false);
+      e.source = je.value("source", std::string{});
       e.included = je.value("included", false);
       if (e.type == EntityType::Ellipse && je.contains("ends")) e.fit = je["ends"].get<std::vector<int>>();
       if (e.type == EntityType::Spline && je.contains("handles"))

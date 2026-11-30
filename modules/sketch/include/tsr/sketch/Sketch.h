@@ -50,6 +50,9 @@ struct Entity {
   bool construction = false;
   bool projected = false;   // copied from a body edge (drawn purple, its points fixed)
   bool included = false;    // Include 3D Geometry: a body edge kept in 3D (also `projected`)
+  // Projected lines, circles and arcs: the body edge they came from
+  // ("Body1|<edge reference>"), so they follow it when the body changes.
+  std::string source;
   std::vector<int> fit;   // spline fit points; an elliptical arc's start and end
   SplineKind kind = SplineKind::Fit;   // splines: what `fit` holds
   // Fit point splines: a tangent handle per fit point (same order as `fit`).

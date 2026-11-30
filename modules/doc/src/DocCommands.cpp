@@ -391,6 +391,74 @@ private:
 // ---------------------------------------------------------------------------
 // Sketch: a feature that stores solved 2D geometry on a plane. The GUI edits
 // it in sketch mode; scripts pass the geometry as JSON (tsr::sketch format).
+// Projected lines, circles and arcs that remember their body edge are laid
+// onto it again as the body stands now (their fixed points and radius moved
+// with it); the solve that follows carries what is tied to them along. An
+// edge that cannot be found, or is no longer the same kind of curve seen
+// square on, leaves its copy where it was.
+void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& frame) {
+  auto fixOf = [&](int point) -> sketch::Constraint* {
+    for (auto& c : s.constraints)
+      if (c.type == sketch::ConstraintType::Fix && c.points.size() == 1 && c.points[0] == point) return &c;
+    return nullptr;
+  };
+  auto place = [&](int point, double x, double y) {
+    if (point < 0 || point >= static_cast<int>(s.points.size())) return;
+    s.points[point].x = x;
+    s.points[point].y = y;
+    if (auto* f = fixOf(point)) {
+      f->value = x;
+      f->value2 = y;
+    }
+  };
+  for (int i = 0; i < static_cast<int>(s.entities.size()); ++i) {
+    sketch::Entity& e = s.entities[i];
+    if (!e.projected || e.included || e.source.empty()) continue;
+    const auto bar = e.source.find('|');
+    if (bar == std::string::npos) continue;
+    const auto body = doc.body(e.source.substr(0, bar));
+    if (!body) continue;
+    TopoDS_Edge edge;
+    try {
+      const auto found = kernel::resolveEdges(body->shape, e.source.substr(bar + 1));
+      if (found.empty()) continue;
+      edge = TopoDS::Edge(found.front());
+    } catch (const std::exception&) {
+      continue;
+    }
+    BRepAdaptor_Curve c(edge);
+    const double t0 = c.FirstParameter(), t1 = c.LastParameter();
+    double x0, y0, x1, y1;
+    sketch::toSketch(frame, c.Value(t0), x0, y0);
+    sketch::toSketch(frame, c.Value(t1), x1, y1);
+    if (e.type == sketch::EntityType::Line && c.GetType() == GeomAbs_Line) {
+      // Keep each end on the nearer new end.
+      const auto& a = s.points[e.a];
+      const bool swap = std::hypot(a.x - x0, a.y - y0) > std::hypot(a.x - x1, a.y - y1);
+      place(e.a, swap ? x1 : x0, swap ? y1 : y0);
+      place(e.b, swap ? x0 : x1, swap ? y0 : y1);
+    } else if (sketch::isRound(e.type) && c.GetType() == GeomAbs_Circle) {
+      const gp_Circ circ = c.Circle();
+      if (std::abs(std::abs(circ.Axis().Direction().Dot(frame.Direction())) - 1) > 1e-9) continue;
+      double cx, cy;
+      sketch::toSketch(frame, circ.Location(), cx, cy);
+      place(e.center, cx, cy);
+      e.radius = circ.Radius();
+      for (auto& k : s.constraints)
+        if ((k.type == sketch::ConstraintType::Radius || k.type == sketch::ConstraintType::Diameter) &&
+            k.entities.size() == 1 && k.entities[0] == i && k.expression.empty())
+          k.value = k.type == sketch::ConstraintType::Radius ? circ.Radius() : 2 * circ.Radius();
+      if (e.type == sketch::EntityType::Arc) {
+        // Its ends: each onto the nearer end of the edge.
+        const auto& a = s.points[e.a];
+        const bool swap = std::hypot(a.x - x0, a.y - y0) > std::hypot(a.x - x1, a.y - y1);
+        place(e.a, swap ? x1 : x0, swap ? y1 : y0);
+        place(e.b, swap ? x0 : x1, swap ? y0 : y1);
+      }
+    }
+  }
+}
+
 class CreateSketch final : public Command {
 public:
   CreateSketch() {
@@ -506,6 +574,7 @@ public:
     try {
       (void)doc.planeFrame(rec.plane, rec.offset);
       sketch::Sketch s = sketch::Sketch::fromJson(getString(in, "data"));
+      followProjections(doc, s, doc.planeFrame(rec.plane, rec.offset));
       evaluateDimensions(doc, s);
       const auto res = sketch::solve(s);
       if (!res.ok) throw CommandError(rec.name + ": " + res.message);

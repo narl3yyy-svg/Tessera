@@ -1,5 +1,7 @@
 #include "ProfileCache.h"
 #include "SketchEditor.h"
+
+#include "tsr/kernel/Kernel.h"
 #include <TopoDS_Face.hxx>
 #include "ParameterCompleter.h"
 #include "Theme.h"
@@ -442,7 +444,20 @@ SketchEditor::Pick SketchEditor::pickPoint(double x, double y, int exclude) cons
 
 // A body edge copied into the sketch: a fixed purple line (reused if it is
 // already there).
-int SketchEditor::projectSegment(const std::array<double, 4>& g) {
+std::string SketchEditor::edgeSource(const TopoDS_Edge& e) const {
+  for (const auto& b : session_.document().bodies())
+    for (TopExp_Explorer x(b.shape, TopAbs_EDGE); x.More(); x.Next())
+      if (x.Current().IsSame(e)) {
+        try {
+          return b.name + "|" + tsr::kernel::completeEdgeReferences(b.shape, tsr::kernel::edgeReference(b.shape, e));
+        } catch (const std::exception&) {
+          return {};
+        }
+      }
+  return {};
+}
+
+int SketchEditor::projectSegment(const std::array<double, 4>& g, const std::string& source) {
   for (int i = 0; i < static_cast<int>(sk_.entities.size()); ++i) {
     const auto& e = sk_.entities[i];
     if (!e.projected || e.type != EntityType::Line) continue;
@@ -453,13 +468,14 @@ int SketchEditor::projectSegment(const std::array<double, 4>& g) {
   }
   const int line = sk_.addLine(g[0], g[1], g[2], g[3]);
   sk_.entities[line].projected = true;
+  sk_.entities[line].source = source;
   for (int q : {sk_.entities[line].a, sk_.entities[line].b})
     sk_.addConstraint({ConstraintType::Fix, {q}, {}, sk_.points[q].x, sk_.points[q].y});
   return line;
 }
 
 // A round body edge copied into the sketch: a fixed circle or arc.
-int SketchEditor::projectArc(const std::array<double, 5>& g) {
+int SketchEditor::projectArc(const std::array<double, 5>& g, const std::string& source) {
   const bool full = std::abs(std::abs(g[4]) - 2 * kPi) < 1e-9;
   for (int i = 0; i < static_cast<int>(sk_.entities.size()); ++i) {
     const auto& e = sk_.entities[i];
@@ -482,6 +498,7 @@ int SketchEditor::projectArc(const std::array<double, 5>& g) {
     curve = sk_.addArc(c, s0, s1);
   }
   sk_.entities[curve].projected = true;
+  sk_.entities[curve].source = source;
   if (full) sk_.addConstraint({ConstraintType::Radius, {}, {curve}, g[2]});
   return curve;
 }
@@ -489,7 +506,7 @@ int SketchEditor::projectArc(const std::array<double, 5>& g) {
 // Any body edge seen along the sketch normal: a straight edge becomes a
 // segment (or a point when it points straight at the plane), a circle or arc
 // facing the plane becomes one. False for other curves.
-bool SketchEditor::projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out) const {
+bool SketchEditor::projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out, const std::string& source) const {
   if (BRep_Tool::Degenerated(edge)) return false;
   BRepAdaptor_Curve c(edge);
   const double t0 = c.FirstParameter(), t1 = c.LastParameter();
@@ -504,6 +521,8 @@ bool SketchEditor::projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out) co
       return true;
     }
     out.segments.push_back({x0, y0, x1, y1});
+    out.segmentSources.resize(out.segments.size() - 1);
+    out.segmentSources.push_back(source);
     return true;
   }
   if (c.GetType() == GeomAbs_Circle) {
@@ -522,6 +541,8 @@ bool SketchEditor::projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out) co
       sweep = sm < s1 ? s1 : s1 - 2 * kPi;
     }
     out.arcs.push_back({cx, cy, circ.Radius(), a0, sweep});
+    out.arcSources.resize(out.arcs.size() - 1);
+    out.arcSources.push_back(source);
     return true;
   }
   // Anything else (a tilted circle seen as an ellipse, a spline ...): points
@@ -544,8 +565,8 @@ bool SketchEditor::projectCurvePoints(const BRepAdaptor_Curve& c, double t0, dou
 }
 
 int SketchEditor::addProjected(const PlaneEdges& g) {
-  for (const auto& s : g.segments) (void)projectSegment(s);
-  for (const auto& a : g.arcs) (void)projectArc(a);
+  for (size_t i = 0; i < g.segments.size(); ++i) (void)projectSegment(g.segments[i], g.sourceOf(g.segmentSources, i));
+  for (size_t i = 0; i < g.arcs.size(); ++i) (void)projectArc(g.arcs[i], g.sourceOf(g.arcSources, i));
   for (const auto& pts : g.curves) {
     // A fixed spline through the points (closed when the curve is).
     const bool closed = pts.size() > 3 && std::hypot(pts.front().first - pts.back().first,
@@ -652,7 +673,7 @@ void SketchEditor::projectAt(const QPointF& widgetPos) {
     return;
   }
   PlaneEdges g;
-  for (const auto& e : picked) (void)projectEdgeShape(e, g);
+  for (const auto& e : picked) (void)projectEdgeShape(e, g, edgeSource(e));
   if (g.segments.empty() && g.arcs.empty() && g.curves.empty() && g.vertices.empty()) {
     emit message(tr("That edge cannot be projected."));
     return;
@@ -793,10 +814,11 @@ int SketchEditor::materialize(const Pick& p) {
   // edges become fixed purple lines with the point on them; anything else
   // becomes a fixed point.
   if (p.bodySegment >= 0 && p.bodySegment < static_cast<int>(bodyEdges_.segments.size())) {
-    const int line = projectSegment(bodyEdges_.segments[p.bodySegment]);
+    const int line = projectSegment(bodyEdges_.segments[p.bodySegment],
+                                    bodyEdges_.sourceOf(bodyEdges_.segmentSources, p.bodySegment));
     (void)sketch::addConstraintChecked(sk_, {ConstraintType::PointOnEntity, {pt}, {line}});
   } else if (p.bodyArc >= 0 && p.bodyArc < static_cast<int>(bodyEdges_.arcs.size())) {
-    const int curve = projectArc(bodyEdges_.arcs[p.bodyArc]);
+    const int curve = projectArc(bodyEdges_.arcs[p.bodyArc], bodyEdges_.sourceOf(bodyEdges_.arcSources, p.bodyArc));
     (void)sketch::addConstraintChecked(sk_, {ConstraintType::PointOnEntity, {pt}, {curve}});
   } else if (p.bodyPoint) {
     sk_.addConstraint({ConstraintType::Fix, {pt}, {}, p.x, p.y});
@@ -936,8 +958,16 @@ void SketchEditor::collectBodyEdges() {
       double x0, y0, x1, y1;
       sketch::toSketch(frame_, p0, x0, y0);
       sketch::toSketch(frame_, p1, x1, y1);
+      auto source = [&] {
+        try {
+          return b.name + "|" + tsr::kernel::completeEdgeReferences(b.shape, tsr::kernel::edgeReference(b.shape, e));
+        } catch (const std::exception&) {
+          return std::string();
+        }
+      };
       if (c.GetType() == GeomAbs_Line) {
         bodyEdges_.segments.push_back({x0, y0, x1, y1});
+        bodyEdges_.segmentSources.push_back(source());
       } else if (c.GetType() == GeomAbs_Circle) {
         const gp_Circ circ = c.Circle();
         double cx, cy;
@@ -956,6 +986,7 @@ void SketchEditor::collectBodyEdges() {
           sweep = sm < s1 ? s1 : s1 - 2 * kPi;
         }
         bodyEdges_.arcs.push_back({cx, cy, circ.Radius(), a0, sweep});
+        bodyEdges_.arcSources.push_back(source());
         bodyEdges_.vertices.emplace_back(cx, cy);   // centres snap too
       } else {
         continue;

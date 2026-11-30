@@ -191,12 +191,19 @@ private:
     std::vector<std::array<double, 4>> segments;          // x1, y1, x2, y2
     std::vector<std::array<double, 5>> arcs;              // cx, cy, r, a0, sweep (full circle: sweep 2*pi)
     std::vector<std::vector<std::pair<double, double>>> curves;   // anything else: points along it
+    // The body edge each segment / arc came from ("Body1|<edge reference>",
+    // empty: none), in step with `segments` and `arcs`.
+    std::vector<std::string> segmentSources, arcSources;
+    std::string sourceOf(const std::vector<std::string>& v, size_t i) const { return i < v.size() ? v[i] : std::string(); }
   } bodyEdges_;
+  // A body edge's reference for projected geometry ("Body1|<signature>"), or
+  // empty when it is on no body.
+  std::string edgeSource(const TopoDS_Edge& e) const;
   // Adds projected (fixed, purple) geometry: lines, arcs and other curves (as
   // splines through their points). Returns how many curves were added.
   int addProjected(const PlaneEdges& g);
   void intersectAt(const QPointF& widgetPos);
-  bool projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out) const;
+  bool projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out, const std::string& source = {}) const;
   bool projectCurvePoints(const BRepAdaptor_Curve& c, double t0, double t1, PlaneEdges& out) const;
   void collectBodyEdges();
   // Constraint labels that belong to projected geometry are not shown.
@@ -231,8 +238,8 @@ private:
   Pick pickPoint(double x, double y, int exclude = -1) const;
   void press(double x, double y, Qt::KeyboardModifiers mods, const QPointF& widgetPos);
   void constraintPick(double x, double y);
-  int projectSegment(const std::array<double, 4>& g);
-  int projectArc(const std::array<double, 5>& g);
+  int projectSegment(const std::array<double, 4>& g, const std::string& source = {});
+  int projectArc(const std::array<double, 5>& g, const std::string& source = {});
   void projectAt(const QPointF& widgetPos);
   // Include 3D Geometry: the clicked body edge (or a face's edges) kept in 3D.
   void includeAt(const QPointF& widgetPos);
