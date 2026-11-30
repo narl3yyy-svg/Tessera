@@ -102,10 +102,47 @@ struct Profile {
 };
 struct Features {};
 struct ExtrudeFeatures {};
+struct RevolveFeatures {};
 struct ExtrudeFeature {
   std::string name;
 };
+struct RevolveFeature {
+  std::string name;
+};
+struct ConstructionAxis {
+  std::string spec;   // "X", "Y", "Z"
+};
+struct SketchArcs {
+  std::string sketch;
+};
+struct SketchArc {
+  std::string sketch;
+  int index;
+};
 enum class FeatureOperations { Join = 0, Cut = 1, Intersect = 2, NewBody = 3, NewComponent = 4 };
+const char* operationName(FeatureOperations op) {
+  return op == FeatureOperations::Join        ? "Join"
+         : op == FeatureOperations::Cut       ? "Cut"
+         : op == FeatureOperations::Intersect ? "Intersect"
+                                              : "New Body";
+}
+struct ExtrudeFeatureInput {
+  std::string sketch;
+  int profile = 0;
+  FeatureOperations op = FeatureOperations::NewBody;
+  bool symmetric = false;
+  bool set = false;
+  ValueInput distance;
+};
+struct RevolveFeatureInput {
+  std::string sketch;
+  int profile = 0;
+  std::string axis;
+  FeatureOperations op = FeatureOperations::NewBody;
+  bool symmetric = false;
+  bool set = false;
+  ValueInput angle;
+};
 
 // The sketch feature's data changed through `edit`, as one step.
 int sketchFeatureId(const std::string& name) {
@@ -118,7 +155,7 @@ auto editSketch(const std::string& name, F&& edit) {
   const auto rec = activeSession().document().sketch(name);
   if (!rec) throw std::runtime_error("sketch '" + name + "' no longer exists");
   nlohmann::json data = nlohmann::json::parse(rec->data.empty() ? std::string("{}") : rec->data);
-  if (!data.contains("points")) data["points"] = nlohmann::json::array();
+  if (!data.contains("points") || data["points"].empty()) data["points"] = nlohmann::json::array({{0.0, 0.0}});
   if (!data.contains("entities")) data["entities"] = nlohmann::json::array();
   if (!data.contains("constraints")) data["constraints"] = nlohmann::json::array();
   // A point at those coordinates (shared, so lines drawn end to end join).
@@ -303,7 +340,8 @@ void bindAdsk(py::module_& adsk) {
 
   py::class_<SketchCurves>(fusion, "SketchCurves")
       .def_property_readonly("sketchLines", [](const SketchCurves& c) { return SketchLines{c.sketch}; })
-      .def_property_readonly("sketchCircles", [](const SketchCurves& c) { return SketchCircles{c.sketch}; });
+      .def_property_readonly("sketchCircles", [](const SketchCurves& c) { return SketchCircles{c.sketch}; })
+      .def_property_readonly("sketchArcs", [](const SketchCurves& c) { return SketchArcs{c.sketch}; });
 
   auto profilesOf = [](const std::string& name) {
     const auto rec = activeSession().document().sketch(name);
@@ -329,7 +367,8 @@ void bindAdsk(py::module_& adsk) {
   py::class_<Sketches>(fusion, "Sketches")
       .def("add",
            [](const Sketches&, const ConstructionPlane& plane) {
-             const std::string data = R"({"points":[],"entities":[],"constraints":[]})";
+             // Point 0 is always the sketch's origin.
+             const std::string data = R"({"points":[[0,0]],"entities":[],"constraints":[]})";
              raiseIfError(activeSession().run(doc::kCmdSketch, {{"plane", plane.spec}, {"data", data}}));
              return Sketch{activeSession().document().sketches().back().name};
            },
@@ -352,7 +391,97 @@ void bindAdsk(py::module_& adsk) {
   py::class_<ExtrudeFeature>(fusion, "ExtrudeFeature")
       .def_property_readonly("name", [](const ExtrudeFeature& f) { return f.name; });
 
+  // A profile as Tessera's commands take it: a point inside it.
+  auto pickOf = [profilesOf](const std::string& sketchName, int index) {
+    const auto all = profilesOf(sketchName);
+    if (index < 0 || index >= static_cast<int>(all.size())) throw std::runtime_error("that profile no longer exists");
+    char pick[64];
+    std::snprintf(pick, sizeof pick, "%.12g,%.12g", all[static_cast<size_t>(index)].x, all[static_cast<size_t>(index)].y);
+    return std::string(pick);
+  };
+  auto valueOf = [](const ValueInput& v) -> Value { return v.isReal ? Value(v.real) : Value(v.text); };
+
+  py::class_<ExtrudeFeatureInput>(fusion, "ExtrudeFeatureInput")
+      .def("setDistanceExtent",
+           [](ExtrudeFeatureInput& i, bool isSymmetric, const ValueInput& distance) {
+             i.symmetric = isSymmetric;
+             i.distance = distance;
+             i.set = true;
+             return true;
+           },
+           py::arg("isSymmetric"), py::arg("distance"));
+  py::class_<RevolveFeatureInput>(fusion, "RevolveFeatureInput")
+      .def("setAngleExtent",
+           [](RevolveFeatureInput& i, bool isSymmetric, const ValueInput& angle) {
+             i.symmetric = isSymmetric;
+             i.angle = angle;
+             i.set = true;
+             return true;
+           },
+           py::arg("isSymmetric"), py::arg("angle"));
+  py::class_<RevolveFeature>(fusion, "RevolveFeature")
+      .def_property_readonly("name", [](const RevolveFeature& f) { return f.name; });
+  py::class_<ConstructionAxis>(fusion, "ConstructionAxis")
+      .def_property_readonly("name", [](const ConstructionAxis& a) { return a.spec; });
+
+  py::class_<RevolveFeatures>(fusion, "RevolveFeatures")
+      .def("createInput",
+           [](const RevolveFeatures&, const Profile& p, const ConstructionAxis& axis, FeatureOperations op) {
+             return RevolveFeatureInput{p.sketch, p.index, axis.spec, op, false, false, {}};
+           },
+           py::arg("profile"), py::arg("axis"), py::arg("operation"))
+      .def("add",
+           [pickOf, valueOf](const RevolveFeatures&, const RevolveFeatureInput& i) {
+             if (!i.set) throw std::runtime_error("set the angle first (setAngleExtent)");
+             tsr::Inputs in;
+             in["sketch"] = i.sketch;
+             in["profiles"] = pickOf(i.sketch, i.profile);
+             in["axis"] = i.axis;
+             in["angle"] = valueOf(i.angle);
+             in["direction"] = std::string(i.symmetric ? "Symmetric" : "One Side");
+             in["operation"] = std::string(operationName(i.op));
+             raiseIfError(activeSession().run(doc::kCmdRevolve, in));
+             return RevolveFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"));
+
+  py::class_<SketchArc>(fusion, "SketchArc");
+  py::class_<SketchArcs>(fusion, "SketchArcs")
+      .def("addByCenterStartSweep",
+           [](const SketchArcs& a, const Point3D& centre, const Point3D& start, double sweep) {
+             if (std::abs(sweep) < 1e-12) throw std::runtime_error("the sweep must not be zero");
+             return editSketch(a.sketch, [&](nlohmann::json& d, auto& point) {
+               const double r = std::hypot(start.x - centre.x, start.y - centre.y);
+               const double a0 = std::atan2(start.y - centre.y, start.x - centre.x);
+               const double ex = centre.x + r * std::cos(a0 + sweep), ey = centre.y + r * std::sin(a0 + sweep);
+               const int pc = point(centre.x, centre.y), ps = point(start.x, start.y), pe = point(ex, ey);
+               // Stored anticlockwise: a negative sweep runs from the end back to the start.
+               d["entities"].push_back({{"type", "arc"}, {"c", pc}, {"p", sweep > 0 ? nlohmann::json{ps, pe} : nlohmann::json{pe, ps}},
+                                        {"r", r}});
+               return SketchArc{a.sketch, static_cast<int>(d["entities"].size() - 1)};
+             });
+           },
+           py::arg("centerPoint"), py::arg("startPoint"), py::arg("sweepAngle"));
+
   py::class_<ExtrudeFeatures>(fusion, "ExtrudeFeatures")
+      .def("createInput",
+           [](const ExtrudeFeatures&, const Profile& p, FeatureOperations op) {
+             return ExtrudeFeatureInput{p.sketch, p.index, op, false, false, {}};
+           },
+           py::arg("profile"), py::arg("operation"))
+      .def("add",
+           [pickOf, valueOf](const ExtrudeFeatures&, const ExtrudeFeatureInput& i) {
+             if (!i.set) throw std::runtime_error("set the extent first (setDistanceExtent)");
+             tsr::Inputs in;
+             in["sketch"] = i.sketch;
+             in["profiles"] = pickOf(i.sketch, i.profile);
+             in["distance"] = valueOf(i.distance);
+             in["direction"] = std::string(i.symmetric ? "Symmetric" : "One Side");
+             in["operation"] = std::string(operationName(i.op));
+             raiseIfError(activeSession().run(doc::kCmdExtrude, in));
+             return ExtrudeFeature{activeSession().document().features().back().name};
+           },
+           py::arg("input"))
       .def("addSimple",
            [profilesOf](const ExtrudeFeatures&, const Profile& profile, const ValueInput& distance, FeatureOperations op) {
              const auto all = profilesOf(profile.sketch);
@@ -376,7 +505,8 @@ void bindAdsk(py::module_& adsk) {
            py::arg("profile"), py::arg("distance"), py::arg("operation"));
 
   py::class_<Features>(fusion, "Features")
-      .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; });
+      .def_property_readonly("extrudeFeatures", [](const Features&) { return ExtrudeFeatures{}; })
+      .def_property_readonly("revolveFeatures", [](const Features&) { return RevolveFeatures{}; });
 
   py::class_<Component>(fusion, "Component")
       .def_property_readonly("bRepBodies", [](const Component&) { return BRepBodies{}; })
@@ -384,7 +514,10 @@ void bindAdsk(py::module_& adsk) {
       .def_property_readonly("features", [](const Component&) { return Features{}; })
       .def_property_readonly("xYConstructionPlane", [](const Component&) { return ConstructionPlane{"XY"}; })
       .def_property_readonly("xZConstructionPlane", [](const Component&) { return ConstructionPlane{"XZ"}; })
-      .def_property_readonly("yZConstructionPlane", [](const Component&) { return ConstructionPlane{"YZ"}; });
+      .def_property_readonly("yZConstructionPlane", [](const Component&) { return ConstructionPlane{"YZ"}; })
+      .def_property_readonly("xConstructionAxis", [](const Component&) { return ConstructionAxis{"X"}; })
+      .def_property_readonly("yConstructionAxis", [](const Component&) { return ConstructionAxis{"Y"}; })
+      .def_property_readonly("zConstructionAxis", [](const Component&) { return ConstructionAxis{"Z"}; });
 
   py::class_<Design, Product>(fusion, "Design")
       .def_static("cast", [](py::object o) -> py::object {

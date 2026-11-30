@@ -33,4 +33,32 @@ root.features.extrudeFeatures.addSimple(s2.profiles.item(0), adsk.core.ValueInpu
                                         adsk.fusion.FeatureOperations.CutFeatureOperation)
 assert root.bRepBodies.item(0).volume < 12 - math.pi * 0.25 - 0.1, root.bRepBodies.item(0).volume
 assert root.sketches.count == 2 and root.sketches.item(1).name == s2.name
+# The triangle kept its corners (none moved to the sketch origin).
+import json, tsr
+pts = json.loads(tsr.sketch_data(s2.name))["points"]
+assert [1, 0] in [[round(p[0], 9), round(p[1], 9)] for p in pts], pts
+
+# createInput / add: a symmetric extrude, and a revolve about Z.
+tsr.new_document()
+root = adsk.fusion.Design.cast(adsk.core.Application.get().activeProduct).rootComponent
+s3 = root.sketches.add(root.xYConstructionPlane)
+s3.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(0, 0, 0), 1.0)
+ext = root.features.extrudeFeatures
+inp = ext.createInput(s3.profiles.item(0), adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+inp.setDistanceExtent(True, adsk.core.ValueInput.createByReal(2.0))
+ext.add(inp)
+lo, hi = tsr.bounding_box("Body1")
+assert abs(lo[2] + 2) < 1e-9 and abs(hi[2] - 2) < 1e-9, (lo, hi)       # symmetric: the distance each side (half length)
+s4 = root.sketches.add(root.xZConstructionPlane)
+s4.sketchCurves.sketchLines.addTwoPointRectangle(adsk.core.Point3D.create(3, 0, 0), adsk.core.Point3D.create(4, 1, 0))
+rev = root.features.revolveFeatures
+ri = rev.createInput(s4.profiles.item(0), root.zConstructionAxis, adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
+ri.setAngleExtent(False, adsk.core.ValueInput.createByReal(2 * math.pi))
+rev.add(ri)
+assert abs(root.bRepBodies.item(1).volume - 2 * math.pi * 3.5 * 1.0) < 1e-6, root.bRepBodies.item(1).volume
+# An arc closed by a line: a half disc.
+s5 = root.sketches.add(root.xYConstructionPlane)
+s5.sketchCurves.sketchArcs.addByCenterStartSweep(adsk.core.Point3D.create(10, 0, 0), adsk.core.Point3D.create(11, 0, 0), math.pi)
+s5.sketchCurves.sketchLines.addByTwoPoints(adsk.core.Point3D.create(9, 0, 0), adsk.core.Point3D.create(11, 0, 0))
+assert s5.profiles.count == 1
 print("adsk sketch and extrude: OK")
