@@ -96,6 +96,8 @@ inline constexpr const char* kCmdSheetEdgeFlange = "tsr.sheet.edgeFlange";
 inline constexpr const char* kCmdSheetContourFlange = "tsr.sheet.contourFlange";
 inline constexpr const char* kCmdSheetBend = "tsr.sheet.bend";
 inline constexpr const char* kCmdSheetFlatPattern = "tsr.sheet.flatPattern";
+inline constexpr const char* kCmdSheetUnfold = "tsr.sheet.unfold";
+inline constexpr const char* kCmdSheetRefold = "tsr.sheet.refold";
 inline constexpr const char* kCmdSphere = "tsr.primitive.sphere";
 
 // The world axis Revolve turns about, from its inputs (sketch, axis choice,

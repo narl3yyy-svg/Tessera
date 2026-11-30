@@ -90,6 +90,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_textures.py)
   add_test(NAME api_conic_rho
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_conic_rho.py)
+  add_test(NAME api_sheet_unfold
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sheet_unfold.py)
   add_test(NAME api_surface_ruled
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface_ruled.py)
   add_test(NAME api_sheet_metal

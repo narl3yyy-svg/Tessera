@@ -2,6 +2,7 @@
 #include "tsr/doc/Document.h"
 
 #include "tsr/kernel/Io.h"
+#include <BRepClass3d_SolidClassifier.hxx>
 #include "tsr/kernel/Kernel.h"
 #include <TopoDS_Wire.hxx>
 #include <TopTools_HSequenceOfShape.hxx>
@@ -6034,6 +6035,8 @@ public:
     const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
     if (const auto b = doc.body(name); b && b->sheet.empty())
       return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    if (const auto b = doc.body(name); b && b->sheet.find("\"unfold\"") != std::string::npos)
+      return "Body: '" + name + "' is unfolded; Refold it first";
     if (getString(in, "edges").empty()) return "Edges: click the edges to flange";
     return {};
   }
@@ -6228,6 +6231,8 @@ public:
     const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
     if (const auto b = doc.body(name); b && b->sheet.empty())
       return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    if (const auto b = doc.body(name); b && b->sheet.find("\"unfold\"") != std::string::npos)
+      return "Body: '" + name + "' is unfolded; Refold it first";
     return sketchError(doc, in);
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
@@ -6347,6 +6352,142 @@ private:
 
 // Flat Pattern: the sheet laid flat, as a body of its own (beside the folded
 // one, or in place); sketch on its face and Project it to save a DXF.
+// The sheet laid flat as it is now: the flat pattern of its flanges, less the
+// holes and cuts made since - what is missing from the sheet as its features
+// left it, piece by piece, laid flat with the wall it is in.
+TopoDS_Shape flatWithCuts(const Body& body) {
+  const Body* b = &body;
+  TopoDS_Shape flat = b->flat;
+  if (!b->sheetFolded.IsNull()) {
+    try {
+      const Json js = Json::parse(b->sheet);
+      const double t = js.value("t", 0.1);
+      const TopoDS_Shape removed = kernel::boolean(kernel::BooleanOp::Cut, b->sheetFolded, b->shape);
+      for (TopExp_Explorer ex(removed, TopAbs_SOLID); ex.More(); ex.Next()) {
+        const auto mp = kernel::massProperties(ex.Current());
+        if (mp.volume < 1e-9) continue;
+        const gp_XYZ p(mp.centerOfMass.x, mp.centerOfMass.y, mp.centerOfMass.z);
+        int best = -1;
+        double bestD = 1e300;
+        for (size_t i = 0; i < js["walls"].size(); ++i) {
+          const Json& w = js["walls"][i];
+          const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
+          if (std::abs((p - c).Dot(n)) > t * 0.75) continue;   // not within this wall's thickness
+          const double d = (p - c).Modulus();
+          if (d < bestD) {
+            bestD = d;
+            best = static_cast<int>(i);
+          }
+        }
+        if (best < 0) continue;   // in a bend: left out of the flat
+        const TopoDS_Shape laid = BRepBuilderAPI_Transform(ex.Current(), trsfOf(js["walls"][best]["m"]), true).Shape();
+        flat = kernel::boolean(kernel::BooleanOp::Cut, flat, laid);
+      }
+    } catch (const std::exception&) {
+    }
+  }
+  return flat;
+}
+
+// Unfold: the sheet body laid flat where its base is, as a step in the
+// timeline, so holes and cuts can be made on the flat; Refold folds it back.
+class SheetUnfold final : public Command {
+public:
+  explicit SheetUnfold(bool refold) : refold_(refold) {
+    if (refold)
+      sheetDef(def_, kCmdSheetRefold, "Refold", "Folds an unfolded sheet back up; holes and cuts made while it was flat "
+               "go with the walls they are in.", "sheet-bend", "Modify");
+    else
+      sheetDef(def_, kCmdSheetUnfold, "Unfold", "Lays a sheet metal body flat in the timeline, to cut it flat; Refold "
+               "folds it back.", "sheet-flat", "Modify");
+    def_.inputs = {bodyInput()};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
+    const auto b = doc.body(name);
+    if (!b || b->sheet.empty() || b->flat.IsNull())
+      return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    const bool unfolded = b->sheet.find("\"unfold\"") != std::string::npos;
+    if (refold_ && !unfolded) return "Body: '" + name + "' is not unfolded";
+    if (!refold_ && unfolded) return "Body: '" + name + "' is unfolded already (Refold it first)";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string name = bodyName(in, doc);
+    const auto b = doc.body(name);
+    if (!b) throw CommandError("Body: '" + name + "' does not exist");
+    Json js = sheetOf(doc, name);
+    const TopoDS_Shape nominalFlat = b->flat, nominalFolded = b->sheetFolded;
+    if (!refold_) {
+      if (js.contains("unfold")) throw CommandError("Body: it is unfolded already (Refold it first)");
+      const TopoDS_Shape flat = flatWithCuts(*b);
+      js["unfold"] = {{"folded", kernel::toBrep(b->shape)}, {"flat", kernel::toBrep(flat)}};
+      doc.replaceBody(name, flat);
+      doc.setBodySheet(name, js.dump(), nominalFlat, nominalFolded);
+      return;
+    }
+    if (!js.contains("unfold")) throw CommandError("Body: it is not unfolded");
+    TopoDS_Shape folded, flatThen;
+    try {
+      folded = kernel::fromBrep(js["unfold"].value("folded", std::string()));
+      flatThen = kernel::fromBrep(js["unfold"].value("flat", std::string()));
+    } catch (const std::exception&) {
+      throw CommandError("Body: its unfolded state is damaged");
+    }
+    // What was cut while flat: each piece back with the wall it lies in
+    // (its middle there), turned and moved as that wall folds.
+    const double t = js.value("t", 0.1);
+    TopoDS_Shape removed;
+    try {
+      removed = kernel::boolean(kernel::BooleanOp::Cut, flatThen, b->shape);
+    } catch (const kernel::KernelError&) {   // nothing was cut
+    }
+    int left = 0;
+    if (!removed.IsNull() && !nominalFolded.IsNull()) {
+      BRepClass3d_SolidClassifier inside(nominalFolded);
+      for (TopExp_Explorer ex(removed, TopAbs_SOLID); ex.More(); ex.Next()) {
+        const auto mp = kernel::massProperties(ex.Current());
+        if (mp.volume < 1e-9) continue;
+        const gp_Pnt p(mp.centerOfMass.x, mp.centerOfMass.y, mp.centerOfMass.z);
+        int wall = -1;
+        for (size_t i = 0; i < js["walls"].size() && wall < 0; ++i) {
+          const Json& w = js["walls"][i];
+          const gp_Trsf back = trsfOf(w["m"]).Inverted();
+          const gp_Pnt q = p.Transformed(back);
+          const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
+          if (std::abs((q.XYZ() - c).Dot(n)) > t * 0.75) continue;
+          inside.Perform(q, 1e-6);
+          if (inside.State() == TopAbs_IN || inside.State() == TopAbs_ON) wall = static_cast<int>(i);
+        }
+        if (wall < 0) {   // in a bend: not carried back
+          ++left;
+          continue;
+        }
+        const TopoDS_Shape piece =
+            BRepBuilderAPI_Transform(ex.Current(), trsfOf(js["walls"][wall]["m"]).Inverted(), true).Shape();
+        try {
+          folded = kernel::boolean(kernel::BooleanOp::Cut, folded, piece);
+        } catch (const kernel::KernelError& e) {
+          throw CommandError(e.what());
+        }
+      }
+    }
+    (void)left;   // cuts in a bend are not carried back (docs/KNOWN_GAPS.md)
+    js.erase("unfold");
+    doc.replaceBody(name, folded);
+    doc.setBodySheet(name, js.dump(), nominalFlat, nominalFolded);
+  }
+
+private:
+  bool refold_;
+  CommandDef def_;
+};
+
 class SheetFlatPattern final : public Command {
 public:
   SheetFlatPattern() {
@@ -6364,6 +6505,8 @@ public:
     const std::string name = getString(in, "body").empty() ? doc.bodies().back().name : getString(in, "body");
     if (const auto b = doc.body(name); b && (b->sheet.empty() || b->flat.IsNull()))
       return "Body: '" + name + "' is not a sheet metal body (make it with Flange)";
+    if (const auto b = doc.body(name); b && b->sheet.find("\"unfold\"") != std::string::npos)
+      return "Body: '" + name + "' is unfolded; Refold it first";
     return {};
   }
   void prepare(Inputs& in, CommandContext& ctx) const override { defaultBody(in, docOf(ctx)); }
@@ -6371,38 +6514,7 @@ public:
     Document& doc = docOf(ctx);
     const auto b = doc.body(bodyName(in, doc));
     if (!b || b->flat.IsNull()) throw CommandError("Body: it is not a sheet metal body (make it with Flange)");
-    TopoDS_Shape flat = b->flat;
-    // Holes and cuts made after the flanges: what is missing from the sheet as
-    // its features left it, piece by piece, laid flat with the wall it is in.
-    if (!b->sheetFolded.IsNull()) {
-      try {
-        const Json js = Json::parse(b->sheet);
-        const double t = js.value("t", 0.1);
-        const TopoDS_Shape removed = kernel::boolean(kernel::BooleanOp::Cut, b->sheetFolded, b->shape);
-        for (TopExp_Explorer ex(removed, TopAbs_SOLID); ex.More(); ex.Next()) {
-          const auto mp = kernel::massProperties(ex.Current());
-          if (mp.volume < 1e-9) continue;
-          const gp_XYZ p(mp.centerOfMass.x, mp.centerOfMass.y, mp.centerOfMass.z);
-          int best = -1;
-          double bestD = 1e300;
-          for (size_t i = 0; i < js["walls"].size(); ++i) {
-            const Json& w = js["walls"][i];
-            const gp_XYZ n = xyzOf(w["n"]), c = xyzOf(w["c"]);
-            if (std::abs((p - c).Dot(n)) > t * 0.75) continue;   // not within this wall's thickness
-            const double d = (p - c).Modulus();
-            if (d < bestD) {
-              bestD = d;
-              best = static_cast<int>(i);
-            }
-          }
-          if (best < 0) continue;   // in a bend: left out of the flat
-          const TopoDS_Shape laid =
-              BRepBuilderAPI_Transform(ex.Current(), trsfOf(js["walls"][best]["m"]), true).Shape();
-          flat = kernel::boolean(kernel::BooleanOp::Cut, flat, laid);
-        }
-      } catch (const std::exception&) {
-      }
-    }
+    TopoDS_Shape flat = flatWithCuts(*b);
     // Bend centre lines drawn on the flat (Bend Lines off: plain).
     if (!in.count("bendLines") || getBool(in, "bendLines")) {
       std::vector<std::pair<kernel::Vec3, kernel::Vec3>> lines;
@@ -6599,6 +6711,8 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<SheetBend>());
   registry.add(std::make_unique<SheetEdgeFlange>());
   registry.add(std::make_unique<SheetFlatPattern>());
+  registry.add(std::make_unique<SheetUnfold>(false));
+  registry.add(std::make_unique<SheetUnfold>(true));
 }
 
 } // namespace tsr::doc

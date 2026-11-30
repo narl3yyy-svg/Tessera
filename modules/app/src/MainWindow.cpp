@@ -716,7 +716,10 @@ void MainWindow::buildRibbon() {
     auto& sheet = tabs["Sheet Metal"];
     for (const char* id : {doc::kCmdHole, doc::kCmdExtrude})
       if (auto it = byId.find(QString::fromLatin1(id)); it != byId.end()) sheet["Create"].push_back(it->second);
-    sheet["Modify"] = tabs["Solid"]["Modify"];
+    // Its own MODIFY tools (Unfold, Refold) first, then the solid ones.
+    auto own = sheet["Modify"];
+    sheet["Modify"] = own;
+    for (const Entry& e : tabs["Solid"]["Modify"]) sheet["Modify"].push_back(e);
     for (const auto& [panel, entries] : tabs["Solid"])
       if (panel != "Create" && panel != "Modify") sheet[panel] = entries;
   }
