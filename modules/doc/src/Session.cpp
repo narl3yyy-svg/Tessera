@@ -306,6 +306,41 @@ std::string Session::activateConfiguration(const std::string& row) {
   return err;
 }
 
+std::string Session::jointMotionInput(const Feature& joint) {
+  std::string type;
+  if (auto it = joint.inputs.find("type"); it != joint.inputs.end())
+    if (auto s = std::get_if<std::string>(&it->second)) type = *s;
+  return type == "Slider" ? "slide" : "rotation";
+}
+
+std::string Session::linkMotion(int joint1, int joint2, const std::string& amount1, const std::string& amount2,
+                                bool reverse) {
+  const auto a = doc_->feature(joint1), b = doc_->feature(joint2);
+  auto isJoint = [](const std::optional<Feature>& f) {
+    return f && (f->commandId == kCmdJoint || f->commandId == kCmdAsBuiltJoint);
+  };
+  if (!isJoint(a) || !isJoint(b)) return "Motion Link: pick two joints";
+  if (joint1 == joint2) return "Motion Link: pick two different joints";
+  const std::string in1 = jointMotionInput(*a), in2 = jointMotionInput(*b);
+  if (amount1.empty() && amount2.empty()) {   // unlink: keep the value it has now
+    const auto it = b->inputs.find(in2);
+    const double now = it != b->inputs.end() && std::get_if<double>(&it->second) ? std::get<double>(it->second) : 0.0;
+    return editFeature(joint2, {{in2, now}});
+  }
+  const auto name = a->parameterNames.find(in1);
+  if (name == a->parameterNames.end() || name->second.empty())
+    return "Motion Link: " + a->name + " has no named motion value";
+  try {
+    const double v1 = doc_->evaluate(amount1, in1 == "slide" ? Unit::Millimeter : Unit::Degree);
+    if (std::abs(v1) < 1e-12) return "Motion Link: the first amount must not be zero";
+    (void)doc_->evaluate(amount2, in2 == "slide" ? Unit::Millimeter : Unit::Degree);
+  } catch (const std::exception& e) {
+    return std::string("Motion Link: ") + e.what();
+  }
+  const std::string expr = std::string(reverse ? "-" : "") + name->second + " / (" + amount1 + ") * (" + amount2 + ")";
+  return editFeature(joint2, {{in2, expr}});
+}
+
 std::string Session::addNamedView(const NamedView& v) {
   auto err = plainEdit(*doc_, "New Named View", [&] { doc_->addNamedView(v); });
   if (err.empty()) notifyChanged();

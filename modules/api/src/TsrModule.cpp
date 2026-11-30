@@ -235,6 +235,10 @@ void bindTsr(py::module_& m) {
   m.def("activate_configuration", [](const std::string& name) {
     if (auto err = activeSession().activateConfiguration(name); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), "Make a configuration the design's state (one undo step).");
+  m.def("link_motion", [](int joint1, int joint2, const std::string& a1, const std::string& a2, bool reverse) {
+    if (auto err = activeSession().linkMotion(joint1, joint2, a1, a2, reverse); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("joint1"), py::arg("joint2"), py::arg("amount1") = "", py::arg("amount2") = "", py::arg("reverse") = false,
+     "Motion Link: joint 2 follows joint 1 (amount1 of joint 1 moves joint 2 by amount2); no amounts: unlink.");
   m.def("timeline_groups", [] {
     py::list out;
     for (const auto& g : activeSession().document().timelineGroups()) {

@@ -78,6 +78,13 @@ public:
   // design's state (its parameter values and suppressions; one undo step).
   std::string setConfigurations(const ConfigTable& t);
   std::string activateConfiguration(const std::string& row);
+  // Motion Link: joint 2's motion follows joint 1's (amount1 of joint 1 moves
+  // joint 2 by amount2, e.g. "360 deg" and "10 mm"), as an expression of joint
+  // 1's motion parameter. Empty amounts remove the link (joint 2 keeps its value).
+  std::string linkMotion(int joint1, int joint2, const std::string& amount1, const std::string& amount2,
+                         bool reverse);
+  // The motion input a joint is driven by ("rotation" or "slide").
+  static std::string jointMotionInput(const Feature& joint);
 
   bool undo();
   bool redo();

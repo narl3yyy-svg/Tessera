@@ -102,7 +102,9 @@ void MainWindow::buildUiCommands() {
   planned("Assemble", "ui.jointOrigin", "Joint Origin", "joint-origin");
   add("Assemble", "ui.driveJoints", "Drive Joints", "motion", "Moves a joint through its range; Play animates it.", "",
       [this] { driveJoints(); });
-  planned("Assemble", "ui.motionLink", "Motion Link", "motion");
+  add("Assemble", "ui.motionLink", "Motion Link", "motion",
+      "Links two joints: moving one moves the other (e.g. 360 deg of a turn slides a rack 10 mm).", "",
+      [this] { openMotionLink(); });
   add("Configure", "ui.configure", "Configurations", "configure",
       "Design variants in a table: each row sets parameter values and which features are suppressed.", "",
       [this] { openConfigurations(); });
@@ -558,6 +560,67 @@ void MainWindow::editMaterial() {
 
 // Drive Joints: pick a joint, move it with the slider (live preview), Play
 // sweeps it back and forth; OK keeps the position as one undo step.
+// ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
+QDialog* MainWindow::openMotionLink() {
+  std::vector<std::pair<int, QString>> joints;
+  for (const auto& f : session_.document().features())
+    if (f.commandId == doc::kCmdJoint || f.commandId == doc::kCmdAsBuiltJoint) joints.emplace_back(f.id, qs(f.name));
+  if (joints.size() < 2) {
+    statusBar()->showMessage(tr("Motion Link needs two joints."), 5000);
+    return nullptr;
+  }
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("motionLinkDialog"));
+  d->setWindowTitle(tr("Motion Link"));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  auto* form = new QFormLayout(d);
+  auto* j1 = new QComboBox;
+  auto* j2 = new QComboBox;
+  for (const auto& [id, name] : joints) {
+    j1->addItem(name, id);
+    j2->addItem(name, id);
+  }
+  j2->setCurrentIndex(1);
+  auto* a1 = new QLineEdit;
+  auto* a2 = new QLineEdit;
+  auto* rev = new QCheckBox(tr("Reverse"));
+  auto defaults = [this, j1, j2, a1, a2] {
+    for (auto [box, edit] : {std::pair{j1, a1}, std::pair{j2, a2}})
+      if (const auto f = session_.document().feature(box->currentData().toInt()))
+        edit->setText(doc::Session::jointMotionInput(*f) == "slide" ? QStringLiteral("10 mm") : QStringLiteral("360 deg"));
+  };
+  defaults();
+  connect(j1, &QComboBox::currentIndexChanged, d, defaults);
+  connect(j2, &QComboBox::currentIndexChanged, d, defaults);
+  form->addRow(tr("Joint 1"), j1);
+  form->addRow(tr("Amount"), a1);
+  form->addRow(tr("Joint 2"), j2);
+  form->addRow(tr("Moves"), a2);
+  form->addRow(QString(), rev);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  QPushButton* unlink = box->addButton(tr("Unlink"), QDialogButtonBox::ResetRole);
+  form->addRow(box);
+  connect(box, &QDialogButtonBox::rejected, d, &QDialog::reject);
+  connect(box, &QDialogButtonBox::accepted, d, [this, d, j1, j2, a1, a2, rev] {
+    if (auto err = session_.linkMotion(j1->currentData().toInt(), j2->currentData().toInt(), a1->text().toStdString(),
+                                       a2->text().toStdString(), rev->isChecked());
+        !err.empty()) {
+      statusBar()->showMessage(qs(err), 6000);
+      return;
+    }
+    statusBar()->showMessage(tr("%1 now follows %2.").arg(j2->currentText(), j1->currentText()), 5000);
+    d->accept();
+  });
+  connect(unlink, &QPushButton::clicked, d, [this, d, j1, j2] {
+    if (auto err = session_.linkMotion(j1->currentData().toInt(), j2->currentData().toInt(), {}, {}, false); !err.empty())
+      statusBar()->showMessage(qs(err), 6000);
+    else
+      d->accept();
+  });
+  d->show();
+  return d;
+}
+
 // CONFIGURE > Configurations: the design's variants in a table. Columns are
 // user parameters (their expression per row) or a feature's suppression;
 // Activate (or double-click a row's name) makes that row the design's state.

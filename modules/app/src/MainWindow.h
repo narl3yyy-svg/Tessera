@@ -144,6 +144,7 @@ private:
   void driveJoints();
 public:
   QDialog* openConfigurations();   // CONFIGURE > Configurations
+  QDialog* openMotionLink();       // ASSEMBLE > Motion Link
 private:
 public:
   // Inspect > Zebra / Draft / Curvature Map / Curvature Comb (0..3).
