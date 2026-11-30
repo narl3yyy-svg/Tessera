@@ -148,7 +148,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Fillet
 
-- Selection sets: up to three, Constant radius type only; the canvas highlights the edges of the set that takes the clicks.
+- Selection sets: up to three, for the Constant and Chord Length types (each set its own radius or chord); the canvas highlights the edges of the set that takes the clicks.
 
 - Chord Length takes each edge's angle at its middle: exact where the two faces meet at a constant angle (flat faces), close where the angle changes along the edge.
 - No Corner Type: where three fillets meet the corner is OCCT's own blend, like Rolling Ball; Setback is not available (OCCT has no setback corner).

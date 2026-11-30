@@ -1369,8 +1369,8 @@ public:
                              .max = std::nullopt, .minExclusive = true, .visibleWhen = "radiusType=Variable"});
       // More selection sets, as the familiar panel's +: edges with a radius of their own.
       InputDef sets = choice("sets", "Selection Sets", {"1", "2", "3"},
-                             "More sets of edges, each with its own radius (Constant radius type).");
-      sets.visibleWhen = "radiusType=Constant";
+                             "More sets of edges, each with its own radius (or chord length).");
+      sets.visibleWhen = "radiusType=Constant|Chord Length";
       def_.inputs.push_back(sets);
       for (const char* k : {"2", "3"}) {
         const std::string when = std::string("sets=") + (k[0] == '2' ? "2|3" : "3");
@@ -1445,8 +1445,21 @@ public:
         const std::string type = in.count("radiusType") ? getString(in, "radiusType") : "Constant";
         if (type == "Variable")
           result = kernel::fillet(body->shape, edges, getReal(in, "radius"), getReal(in, "endRadius"));
-        else if (type == "Chord Length")
-          result = kernel::filletChord(body->shape, edges, getReal(in, "chord"));
+        else if (type == "Chord Length") {
+          // Selection sets 2 and 3 carry their own chord lengths.
+          std::vector<TopoDS_Shape> all = edges;
+          std::vector<double> chords(edges.size(), getReal(in, "chord"));
+          const int n = std::stoi(stringOr(in, "sets", "1"));
+          for (int k = 2; k <= n; ++k) {
+            const std::string e = stringOr(in, "edges" + std::to_string(k), "");
+            if (e.empty()) continue;
+            for (const auto& x : kernel::resolveEdges(body->shape, e)) {
+              all.push_back(x);
+              chords.push_back(getReal(in, "radius" + std::to_string(k)));
+            }
+          }
+          result = kernel::filletChords(body->shape, all, chords);
+        }
         else {
           // Selection sets 2 and 3 (when shown and picked) round in the same operation.
           std::vector<std::pair<std::vector<TopoDS_Shape>, double>> sets{{edges, getReal(in, "radius")}};

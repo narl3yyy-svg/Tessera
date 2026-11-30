@@ -50,3 +50,15 @@ r = 0.2 / (2 * math.sin(a / 2))
 removed = (math.tan(a / 2) - a / 2) * r * r * 2.0
 assert abs(v0 - vol() - removed) < 1e-6, (v0 - vol(), removed)
 print("fillet chord length: OK")
+
+# Selection sets with Chord Length: a 4 mm chord on one edge and 8 mm on another.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=3.0, height=2.0)
+v0 = vol()
+cmd("tsr.feature.fillet", edges="2,0,2", radiusType="Chord Length", chord=0.4, sets="2", edges2="2,3,0", radius2=0.8)
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+r1, r2 = 0.4 / math.sqrt(2), 0.8 / math.sqrt(2)
+want = v0 - (1 - math.pi / 4) * (r1 * r1 + r2 * r2) * 4.0
+assert abs(vol() - want) < 1e-6, (vol(), want)
+print("fillet chord sets: OK")
+

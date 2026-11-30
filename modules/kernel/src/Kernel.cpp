@@ -1062,8 +1062,14 @@ TopoDS_Shape fillet(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& 
 }
 
 TopoDS_Shape filletChord(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges, double chord) {
-  requirePositive(chord, "fillet chord length");
+  return filletChords(shape, edges, std::vector<double>(edges.size(), chord));
+}
+
+TopoDS_Shape filletChords(const TopoDS_Shape& shape, const std::vector<TopoDS_Shape>& edges,
+                          const std::vector<double>& chords) {
+  for (double chord : chords) requirePositive(chord, "fillet chord length");
   if (edges.empty()) throw KernelError("Fillet: select at least one edge");
+  if (chords.size() != edges.size()) throw KernelError("Fillet: a chord length for each edge");
   TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
   TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
   std::vector<double> radii;
@@ -1087,7 +1093,7 @@ TopoDS_Shape filletChord(const TopoDS_Shape& shape, const std::vector<TopoDS_Sha
     }
     const double angle = normals[0].Angle(normals[1]);
     if (angle < 1e-6) throw KernelError("Fillet: an edge between faces that meet flat cannot be rounded");
-    radii.push_back(chord / (2 * std::sin(angle / 2)));
+    radii.push_back(chords[radii.size()] / (2 * std::sin(angle / 2)));
   }
   TopoDS_Shape r;
   try {
