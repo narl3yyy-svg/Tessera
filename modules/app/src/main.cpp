@@ -1346,6 +1346,23 @@ int main(int argc, char** argv) {
       d->setDimensionSuffix(2, QStringLiteral("+0.1/-0.05"));
       // Base view Right: the Front view now shows the model's right side, so
       // the front view is as wide as the model is deep.
+      // Break: the Front view leaves out its middle; the overall dimensions
+      // still read the true lengths.
+      d->addSheet();
+      const double frontWhole = d->viewSize(QStringLiteral("front")).width();
+      QStringList dimsWhole = d->dimensionTexts();
+      d->setBreak(true);
+      const double frontBroken = d->viewSize(QStringLiteral("front")).width();
+      QStringList dimsBroken = d->dimensionTexts();
+      (void)d->grab().save(prefix + QStringLiteral("_break.png"));
+      dimsWhole.sort();
+      dimsBroken.sort();
+      d->removeSheet(1);
+      const bool breakOk = frontBroken < 0.7 * frontWhole && frontBroken > 0.6 * frontWhole && dimsWhole == dimsBroken &&
+                           !dimsWhole.isEmpty();
+      if (!breakOk)
+        std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
+                     qPrintable(dimsBroken.join(',')));
       const QSizeF rightBefore = d->viewSize(QStringLiteral("right"));
       d->addSheet();
       d->setBaseView(3);
@@ -1388,7 +1405,7 @@ int main(int argc, char** argv) {
                   detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

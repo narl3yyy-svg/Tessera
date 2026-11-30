@@ -43,6 +43,9 @@ public:
   bool exportDxf(const QString& path);
   double scale() const { return scale_; }
   int viewCount() const;
+  // Break: on or off; a view's drawn width (sheet mm) shows its effect.
+  void setBreak(bool on);
+  double viewWidth(const QString& key) const;
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
   bool addDimension(const QString& view, QPointF a, QPointF b, QPointF at);
@@ -115,6 +118,7 @@ private:
     QRectF box;                  // the drawn geometry, group coordinates
     double cx = 0, cy = 0;       // the view-plane point (cm) at the group's origin
     double k = 10;               // sheet mm per model cm in this view
+    double breakX = 1e300, breakGap = 0;   // a break: its x and the length left out there (sheet mm)
   };
   // A detail view: part of another view, enlarged, inside a circle.
   struct Detail {
@@ -181,6 +185,13 @@ private:
   void applyBaseView();
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
+  // Break: the middle of the Front and Top views left out (long parts).
+  QCheckBox* break_ = nullptr;
+  struct Break {
+    double at = 0;        // view-plane x (cm) of the gap's middle, after the break
+    double removed = 0;   // model length left out (cm)
+  };
+  std::map<QString, Break> breaks_;
   int partRows_ = 0;
   int finishSymbols_ = 0, weldSymbols_ = 0;
   void drawPartsList();
