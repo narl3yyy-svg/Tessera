@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <optional>
+#include <array>
 #include <vector>
 
 namespace tsr::kernel {
@@ -368,5 +369,22 @@ EdgeFlange edgeFlange(const TopoDS_Shape& body, const TopoDS_Shape& edge, double
 // The flat strip a flange becomes: the side face swept `length` along `dir`.
 TopoDS_Shape flatStrip(const TopoDS_Shape& side, Vec3 dir, double length);
 TopoDS_Shape fuseSheet(const TopoDS_Shape& a, const TopoDS_Shape& b);
+
+// ---------------------------------------------------------------------------
+// Drawings: hidden-line projections.
+
+struct Polyline2D {
+  std::vector<std::pair<double, double>> points;   // in the view plane (cm)
+  bool circle = false;                             // a circle or arc seen square on
+  double cx = 0, cy = 0, r = 0, a0 = 0, a1 = 0;    // ... its centre, radius, start / end angle (radians)
+};
+struct Projection2D {
+  std::vector<Polyline2D> visible, tangent, hidden;   // tangent: smooth edges between faces
+  std::array<double, 4> box{0, 0, 0, 0};               // xmin, ymin, xmax, ymax
+};
+// The bodies seen from `towardViewer` (pointing at the viewer) with `right`
+// to the right; curves split into visible and hidden parts.
+Projection2D projectView(const std::vector<TopoDS_Shape>& shapes, Vec3 towardViewer, Vec3 right, bool withHidden,
+                         double deflection = 0.005);
 
 } // namespace tsr::kernel

@@ -177,3 +177,10 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Construct
 
 - Plane Along Path: no drag handle along the path yet (type the distance). Construction axes fill axis fields (patterns, revolve ...) and construction points fill vertex fields of Construct commands; origin axes and the origin point are picked from the fields' lists, not in the canvas.
+
+## Drawings
+
+- A drawing is made from the design's visible bodies when opened and is not saved with the design (export it as PDF or DXF); it does not follow later changes to the model (open a new drawing).
+- Views: Front, Top, Right and Isometric only (no base view from another direction, section, detail, break or auxiliary views); the isometric view shows visible edges only. Views move freely (they are not kept aligned with their parent view).
+- Dimensions: linear (horizontal / vertical), aligned, and diameter; no radius, angle, ordinate or baseline dimensions, no tolerances, centre marks, notes, balloons, parts lists or GD&T. Hand-placed dimensions are kept when the options change but are lost when the window closes.
+- DXF holds lines, circles, arcs and text (curves other than circles are written as short lines).

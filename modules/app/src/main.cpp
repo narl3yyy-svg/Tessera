@@ -1,5 +1,6 @@
 #include "CommandDialog.h"
 #include "MainWindow.h"
+#include "DrawingWindow.h"
 #include "MarkingMenu.h"
 #include "ParametersDialog.h"
 #include "SketchEditor.h"
@@ -804,6 +805,11 @@ int main(int argc, char** argv) {
   QCommandLineOption iconSheetOpt(QStringLiteral("icon-sheet"), QStringLiteral("Save every icon, ribbon size, to FILE and exit."),
                                   QStringLiteral("file"));
   parser.addOption(iconSheetOpt);
+  QCommandLineOption drawingOpt(QStringLiteral("drawing"),
+                                QStringLiteral("Open a drawing of the design, add a dimension, write PREFIX.pdf, "
+                                               "PREFIX.dxf and PREFIX.png, then exit."),
+                                QStringLiteral("prefix"));
+  parser.addOption(drawingOpt);
   parser.addPositionalArgument(QStringLiteral("file"), QStringLiteral("Design to open (.tsr)."), QStringLiteral("[file]"));
   parser.process(app);
 
@@ -899,6 +905,23 @@ int main(int argc, char** argv) {
     QTimer::singleShot(400, &window, [&window, &session, name] {
       for (const auto& f : session.document().features())
         if (f.name == name) window.editSketch(f.id);
+    });
+  }
+  if (parser.isSet(drawingOpt)) {
+    const QString prefix = parser.value(drawingOpt);
+    QTimer::singleShot(300, &window, [&window, prefix] {
+      tsr::app::DrawingWindow* d = window.openDrawing();
+      const int dimsBefore = d->dimensionCount();
+      // A hand-placed dimension too: across the front view's bottom corners.
+      const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30));
+      const bool pdf = d->exportPdf(prefix + QStringLiteral(".pdf"));
+      const bool dxf = d->exportDxf(prefix + QStringLiteral(".dxf"));
+      const bool png = d->grab().save(prefix + QStringLiteral(".png"));
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d\n", d->viewCount(), dimsBefore,
+                  d->dimensionCount() - dimsBefore, d->scale(), pdf, dxf, png);
+      if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
+      std::fflush(stdout);
+      QApplication::exit(pdf && dxf && png && d->viewCount() > 0 ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {

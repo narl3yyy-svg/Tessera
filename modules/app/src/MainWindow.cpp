@@ -1,5 +1,6 @@
 #include "ProfileCache.h"
 #include "MainWindow.h"
+#include "DrawingWindow.h"
 #include <QInputDialog>
 #include <QKeyEvent>
 #include "tsr/sketch/Sketch.h"
@@ -476,6 +477,11 @@ void MainWindow::buildAppBar() {
   fileMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as")), tr("Save &As…"), QKeySequence::SaveAs,
                       this, [this] { saveAs(); });
   setIcon(fileMenu->addAction(tr("Export…"), this, [this] { exportDesign(); }), QStringLiteral("export"));
+  {
+    QAction* drawing = fileMenu->addAction(tr("New Drawing from Design…"), this, [this] { openDrawing(); });
+    drawing->setObjectName(QStringLiteral("newDrawing"));
+    setIcon(drawing, QStringLiteral("drawing"));
+  }
   setIcon(fileMenu->addAction(tr("Insert Mesh / CAD File…"), this, [this] { insertFile(); }), QStringLiteral("insert"));
   fileMenu->addSeparator();
   setIcon(fileMenu->addAction(tr("3D Print…"), this, [this] { print3d(); }), QStringLiteral("print"));
@@ -2004,3 +2010,19 @@ void MainWindow::closeEvent(QCloseEvent* e) {
 }
 
 } // namespace tsr::app
+
+namespace tsr::app {
+
+// File > New Drawing from Design: the visible bodies on a sheet.
+DrawingWindow* MainWindow::openDrawing() {
+  std::vector<DrawingWindow::Source> bodies;
+  for (const auto& b : session_.document().bodies())
+    if (viewport_->isBodyVisible(QString::fromStdString(b.name))) bodies.push_back({QString::fromStdString(b.display), b.shape});
+  const QString name =
+      session_.path() ? QFileInfo(QString::fromStdString(session_.path()->string())).completeBaseName() : tr("Untitled");
+  auto* w = new DrawingWindow(std::move(bodies), name, QString::fromStdString(session_.document().lengthUnit()), this);
+  w->show();
+  return w;
+}
+
+}  // namespace tsr::app

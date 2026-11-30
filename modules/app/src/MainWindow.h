@@ -38,6 +38,7 @@ namespace tsr::app {
 extern const char* const kMoveInputs[6];
 
 class CommandDialog;
+class DrawingWindow;
 class ParametersDialog;
 class SketchEditor;
 class SketchPalette;
@@ -123,6 +124,9 @@ private:
   void setSelectionFilter(const std::vector<TopAbs_ShapeEnum>& types);
   void chooseUnits(const QPoint& globalPos);
   void exportDesign();
+public:
+  DrawingWindow* openDrawing();   // File > New Drawing from Design
+private:
   void print3d();
   void insertFile();
   void captureImage();

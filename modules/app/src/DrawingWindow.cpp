@@ -1,0 +1,816 @@
+#include "DrawingWindow.h"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDate>
+#include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGraphicsItemGroup>
+#include <QGraphicsPathItem>
+#include <QGraphicsRectItem>
+#include <QGraphicsScene>
+#include <QGraphicsSimpleTextItem>
+#include <QGraphicsView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPageSize>
+#include <QPainter>
+#include <QPdfWriter>
+#include <QScrollBar>
+#include <QStatusBar>
+#include <QTextStream>
+#include <QToolBar>
+#include <QVBoxLayout>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace tsr::app {
+
+namespace {
+
+constexpr double kGap = 20;          // mm between views
+constexpr double kBorder = 10;       // mm from the paper's edge to the frame
+constexpr double kTitleW = 180, kTitleH = 40;
+constexpr double kTextPx = 40;       // font size the text items are drawn at, scaled to mm
+constexpr int kLayer = 0, kCircle = 1, kCx = 2, kCy = 3, kR = 4, kA0 = 5, kA1 = 6, kTextH = 7;
+
+struct Dir {
+  const char* key;
+  kernel::Vec3 toward, right;
+};
+const Dir kDirs[] = {
+    {"front", {0, -1, 0}, {1, 0, 0}},
+    {"top", {0, 0, 1}, {1, 0, 0}},
+    {"right", {1, 0, 0}, {0, 1, 0}},
+    {"iso", {1 / std::numbers::sqrt3, -1 / std::numbers::sqrt3, 1 / std::numbers::sqrt3},
+     {1 / std::numbers::sqrt2, 1 / std::numbers::sqrt2, 0}},
+};
+
+QPen pen(double width, Qt::PenStyle style = Qt::SolidLine, QColor c = Qt::black) {
+  QPen p(c, width, style, Qt::RoundCap, Qt::RoundJoin);
+  p.setCosmetic(false);
+  if (style == Qt::DashLine) p.setDashPattern({3.0 / width, 1.5 / width});
+  return p;
+}
+
+QGraphicsSimpleTextItem* text(QGraphicsItem* parent, QGraphicsScene* scene, const QString& s, QPointF centre,
+                              double height, double rotation = 0, const char* layer = "TEXT") {
+  auto* t = new QGraphicsSimpleTextItem(s);
+  QFont f(QStringLiteral("DejaVu Sans"));
+  f.setPixelSize(static_cast<int>(kTextPx));
+  t->setFont(f);
+  t->setBrush(Qt::black);
+  const QRectF br = t->boundingRect();
+  t->setTransformOriginPoint(br.center());
+  t->setScale(height / (kTextPx * 0.72));   // cap height ~ 0.72 em
+  t->setRotation(rotation);
+  t->setPos(centre - br.center());
+  t->setData(kLayer, QString::fromLatin1(layer));
+  t->setData(kTextH, height);
+  if (parent) t->setParentItem(parent);
+  else scene->addItem(t);
+  return t;
+}
+
+QGraphicsPathItem* pathItem(QGraphicsItem* parent, QGraphicsScene* scene, const QPainterPath& p, const QPen& pn,
+                            const char* layer, bool filled = false) {
+  auto* it = new QGraphicsPathItem(p);
+  it->setPen(pn);
+  it->setBrush(filled ? QBrush(Qt::black) : QBrush(Qt::NoBrush));
+  it->setData(kLayer, QString::fromLatin1(layer));
+  if (parent) it->setParentItem(parent);
+  else scene->addItem(it);
+  return it;
+}
+
+// Puts an item made in a view's own coordinates into the view's group
+// (addToGroup keeps scene positions, so it is moved there first).
+void attach(QGraphicsItemGroup* g, QGraphicsItem* it) {
+  it->moveBy(g->scenePos().x(), g->scenePos().y());
+  g->addToGroup(it);
+}
+
+// A filled arrowhead with its tip at `tip`, pointing along `dir`.
+void arrow(QPainterPath& p, QPointF tip, QPointF dir) {
+  const double len = std::hypot(dir.x(), dir.y());
+  if (len < 1e-12) return;
+  const QPointF u = dir / len, n(-u.y(), u.x());
+  const QPointF base = tip - u * 3.0;
+  p.moveTo(tip);
+  p.lineTo(base + n * 0.6);
+  p.lineTo(base - n * 0.6);
+  p.closeSubpath();
+}
+
+}  // namespace
+
+DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, const QString& unit, QWidget* parent)
+    : QMainWindow(parent), bodies_(std::move(bodies)), unit_(unit) {
+  setObjectName(QStringLiteral("drawingWindow"));
+  setWindowTitle(tr("%1 — Drawing — Tessera").arg(title));
+  setAttribute(Qt::WA_DeleteOnClose);
+  resize(1400, 900);
+
+  scene_ = new QGraphicsScene(this);
+  scene_->setBackgroundBrush(QColor(96, 100, 108));
+  view_ = new QGraphicsView(scene_);
+  view_->setObjectName(QStringLiteral("drawingView"));
+  view_->setRenderHint(QPainter::Antialiasing);
+  view_->setDragMode(QGraphicsView::RubberBandDrag);
+  view_->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+  view_->viewport()->installEventFilter(this);
+  setCentralWidget(view_);
+
+  // Settings, as the familiar Drawing panel: sheet, views, scale, title block.
+  auto* panel = new QWidget;
+  auto* form = new QFormLayout(panel);
+  sheet_ = new QComboBox;
+  sheet_->setObjectName(QStringLiteral("sheet"));
+  sheet_->addItems({QStringLiteral("A4"), QStringLiteral("A3"), QStringLiteral("A2"), QStringLiteral("A1"),
+                    QStringLiteral("Letter"), QStringLiteral("Tabloid")});
+  sheet_->setCurrentIndex(1);
+  form->addRow(tr("Sheet (landscape)"), sheet_);
+  angle_ = new QComboBox;
+  angle_->addItems({tr("Third Angle"), tr("First Angle")});
+  form->addRow(tr("Projection"), angle_);
+  scaleBox_ = new QComboBox;
+  scaleBox_->setObjectName(QStringLiteral("scale"));
+  scaleBox_->addItems({tr("Auto"), QStringLiteral("10:1"), QStringLiteral("5:1"), QStringLiteral("2:1"),
+                       QStringLiteral("1:1"), QStringLiteral("1:2"), QStringLiteral("1:5"), QStringLiteral("1:10"),
+                       QStringLiteral("1:20"), QStringLiteral("1:50"), QStringLiteral("1:100")});
+  form->addRow(tr("Scale"), scaleBox_);
+  auto check = [&](const QString& label, bool on) {
+    auto* c = new QCheckBox(label);
+    c->setChecked(on);
+    form->addRow(QString(), c);
+    return c;
+  };
+  front_ = check(tr("Front view"), true);
+  top_ = check(tr("Top view"), true);
+  right_ = check(tr("Right view"), true);
+  iso_ = check(tr("Isometric view"), true);
+  hidden_ = check(tr("Hidden lines"), true);
+  tangent_ = check(tr("Tangent edges"), true);
+  dims_ = check(tr("Overall dimensions"), true);
+  title_ = new QLineEdit(title);
+  number_ = new QLineEdit;
+  author_ = new QLineEdit(qEnvironmentVariable("USER"));
+  form->addRow(tr("Title"), title_);
+  form->addRow(tr("Part number"), number_);
+  form->addRow(tr("Drawn by"), author_);
+  hint_ = new QLabel;
+  hint_->setWordWrap(true);
+  form->addRow(hint_);
+  auto* dock = new QDockWidget(tr("Drawing"), this);
+  dock->setObjectName(QStringLiteral("drawingSettings"));
+  dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
+  dock->setWidget(panel);
+  addDockWidget(Qt::LeftDockWidgetArea, dock);
+
+  for (QComboBox* c : {sheet_, angle_, scaleBox_})
+    connect(c, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
+  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_})
+    connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
+  for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
+
+  auto* bar = addToolBar(tr("Drawing"));
+  bar->setObjectName(QStringLiteral("drawingBar"));
+  auto* tools = new QActionGroup(this);
+  QAction* sel = bar->addAction(tr("Select"));
+  QAction* dim = bar->addAction(tr("Dimension (D)"));
+  for (QAction* a : {sel, dim}) {
+    a->setCheckable(true);
+    tools->addAction(a);
+  }
+  sel->setChecked(true);
+  dim->setShortcut(QKeySequence(Qt::Key_D));
+  connect(sel, &QAction::triggered, this, [this] { setTool(Tool::Select); });
+  connect(dim, &QAction::triggered, this, [this] { setTool(Tool::Dimension); });
+  bar->addSeparator();
+  bar->addAction(tr("Fit (F6)"), QKeySequence(Qt::Key_F6), this,
+                 [this] { view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio); });
+  bar->addAction(tr("Clear Dimensions"), this, [this] {
+    userDims_.clear();
+    rebuild();
+  });
+  bar->addSeparator();
+  bar->addAction(tr("Export PDF…"), this, [this] {
+    const QString f = QFileDialog::getSaveFileName(this, tr("Export PDF"), title_->text() + QStringLiteral(".pdf"),
+                                                   tr("PDF (*.pdf)"));
+    if (!f.isEmpty() && !exportPdf(f)) QMessageBox::warning(this, tr("Export PDF"), tr("Could not write %1").arg(f));
+  });
+  bar->addAction(tr("Export DXF…"), this, [this] {
+    const QString f = QFileDialog::getSaveFileName(this, tr("Export DXF"), title_->text() + QStringLiteral(".dxf"),
+                                                   tr("DXF (*.dxf)"));
+    if (!f.isEmpty() && !exportDxf(f)) QMessageBox::warning(this, tr("Export DXF"), tr("Could not write %1").arg(f));
+  });
+
+  setTool(Tool::Select);
+  rebuild();
+  view_->fitInView(QRectF(QPointF(), sheetSize()), Qt::KeepAspectRatio);
+}
+
+QSizeF DrawingWindow::sheetSize() const {
+  switch (sheet_ ? sheet_->currentIndex() : 1) {
+    case 0: return {297, 210};
+    case 2: return {594, 420};
+    case 3: return {841, 594};
+    case 4: return {279.4, 215.9};
+    case 5: return {431.8, 279.4};
+    default: return {420, 297};
+  }
+}
+
+const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
+  auto it = projections_.find(key);
+  if (it != projections_.end()) return it->second;
+  std::vector<TopoDS_Shape> shapes;
+  for (const auto& b : bodies_) shapes.push_back(b.shape);
+  kernel::Projection2D p;
+  for (const Dir& d : kDirs)
+    if (key == QLatin1String(d.key)) {
+      try {
+        p = kernel::projectView(shapes, d.toward, d.right, key != QLatin1String("iso"));
+      } catch (const kernel::KernelError& e) {
+        statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
+      }
+    }
+  return projections_.emplace(key, std::move(p)).first->second;
+}
+
+void DrawingWindow::setTool(Tool t) {
+  tool_ = t;
+  picks_.clear();
+  pendingCircle_.reset();
+  view_->setDragMode(t == Tool::Select ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
+  view_->viewport()->setCursor(t == Tool::Select ? Qt::ArrowCursor : Qt::CrossCursor);
+  hint_->setText(t == Tool::Select
+                     ? tr("Drag views to move them. Wheel zooms, middle drag pans. D: dimension.")
+                     : tr("Click two points of a view (corners, ends, circle centres), then where the dimension goes; "
+                          "hold Shift for an aligned one. Click a circle for its diameter. Esc stops."));
+}
+
+int DrawingWindow::viewCount() const { return static_cast<int>(views_.size()); }
+
+int DrawingWindow::dimensionCount() const {
+  int n = 0;
+  for (QGraphicsItem* it : scene_->items())
+    if (it->data(kLayer).toString() == QLatin1String("DIMTEXT")) ++n;
+  return n;
+}
+
+QString DrawingWindow::formatLength(double paperMm) const {
+  double v = paperMm / scale_;   // model mm
+  if (unit_ == QLatin1String("cm")) v /= 10;
+  else if (unit_ == QLatin1String("m")) v /= 1000;
+  else if (unit_ == QLatin1String("in")) v /= 25.4;
+  QString s = QString::number(v, 'f', unit_ == QLatin1String("in") ? 3 : 2);
+  while (s.contains(QLatin1Char('.')) && (s.endsWith(QLatin1Char('0')) || s.endsWith(QLatin1Char('.')))) s.chop(1);
+  return s;
+}
+
+void DrawingWindow::drawFrame() {
+  const QSizeF s = sheetSize();
+  auto* paper = scene_->addRect(QRectF(QPointF(), s), QPen(Qt::NoPen), QBrush(Qt::white));
+  paper->setZValue(-10);
+  paper->setData(kLayer, QStringLiteral("SHEET"));
+  QPainterPath frame;
+  frame.addRect(QRectF(kBorder, kBorder, s.width() - 2 * kBorder, s.height() - 2 * kBorder));
+  // Title block, bottom right.
+  const double x0 = s.width() - kBorder - kTitleW, y0 = s.height() - kBorder - kTitleH;
+  const double x1 = s.width() - kBorder;
+  frame.addRect(QRectF(x0, y0, kTitleW, kTitleH));
+  const double rowH = kTitleH / 4;
+  for (int r = 1; r < 4; ++r) {
+    frame.moveTo(x0, y0 + r * rowH);
+    frame.lineTo(x1, y0 + r * rowH);
+  }
+  const double mid = x0 + kTitleW / 2;
+  for (int r = 1; r < 4; ++r) {
+    frame.moveTo(mid, y0 + r * rowH);
+    frame.lineTo(mid, y0 + (r + 1) * rowH);
+  }
+  pathItem(nullptr, scene_, frame, pen(0.5), "FRAME");
+  auto cell = [&](double cx, double cy, const QString& label, const QString& value) {
+    text(nullptr, scene_, label, QPointF(cx, cy - rowH * 0.28), 1.6);
+    text(nullptr, scene_, value, QPointF(cx, cy + rowH * 0.15), 3.0);
+  };
+  text(nullptr, scene_, title_->text().isEmpty() ? tr("Untitled") : title_->text(),
+       QPointF((x0 + x1) / 2, y0 + rowH / 2), 5.0);
+  const QString scaleText = scale_ >= 1 ? QStringLiteral("%1:1").arg(scale_) : QStringLiteral("1:%1").arg(1 / scale_);
+  cell((x0 + mid) / 2, y0 + 1.5 * rowH, tr("PART NUMBER"), number_->text().isEmpty() ? QStringLiteral("-") : number_->text());
+  cell((mid + x1) / 2, y0 + 1.5 * rowH, tr("SCALE"), scaleText);
+  cell((x0 + mid) / 2, y0 + 2.5 * rowH, tr("DRAWN BY"), author_->text().isEmpty() ? QStringLiteral("-") : author_->text());
+  cell((mid + x1) / 2, y0 + 2.5 * rowH, tr("DATE"), QDate::currentDate().toString(Qt::ISODate));
+  cell((x0 + mid) / 2, y0 + 3.5 * rowH, tr("UNITS / SHEET"), unit_ + QStringLiteral(" · ") + sheet_->currentText());
+  cell((mid + x1) / 2, y0 + 3.5 * rowH, tr("PROJECTION"), angle_->currentText());
+}
+
+QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Projection2D& p, QPointF centre,
+                                            ViewInfo& info) {
+  auto* g = new QGraphicsItemGroup;
+  scene_->addItem(g);
+  g->setFlag(QGraphicsItem::ItemIsMovable);
+  g->setFlag(QGraphicsItem::ItemIsSelectable);
+  g->setData(kLayer, QStringLiteral("VIEW"));
+  g->setPos(centre);
+  const double k = 10 * scale_;   // cm in the model -> mm on paper
+  const double cx = (p.box[0] + p.box[2]) / 2, cy = (p.box[1] + p.box[3]) / 2;
+  info.key = key;
+  info.group = g;
+  info.cx = cx;
+  info.cy = cy;
+  auto local = [&](double x, double y) { return QPointF((x - cx) * k, -(y - cy) * k); };
+  auto draw = [&](const std::vector<kernel::Polyline2D>& lines, const QPen& pn, const char* layer, bool snaps) {
+    for (const auto& l : lines) {
+      QPainterPath path;
+      path.moveTo(local(l.points.front().first, l.points.front().second));
+      for (size_t i = 1; i < l.points.size(); ++i) path.lineTo(local(l.points[i].first, l.points[i].second));
+      auto* it = pathItem(nullptr, scene_, path, pn, layer);
+      if (l.circle) {
+        it->setData(kCircle, true);
+        const QPointF c = local(l.cx, l.cy);
+        it->setData(kCx, c.x());
+        it->setData(kCy, c.y());
+        it->setData(kR, l.r * k);
+        it->setData(kA0, l.a0);
+        it->setData(kA1, l.a1);
+        if (snaps) {
+          info.snaps.push_back(c);
+          info.circles.push_back({c, l.r * k});
+        }
+      }
+      attach(g, it);
+      if (snaps) {
+        info.snaps.push_back(local(l.points.front().first, l.points.front().second));
+        info.snaps.push_back(local(l.points.back().first, l.points.back().second));
+      }
+    }
+  };
+  if (hidden_->isChecked()) draw(p.hidden, pen(0.25, Qt::DashLine, QColor(60, 60, 60)), "HIDDEN", false);
+  if (tangent_->isChecked()) draw(p.tangent, pen(0.18, Qt::SolidLine, QColor(110, 110, 110)), "TANGENT", true);
+  draw(p.visible, pen(0.5), "VISIBLE", true);
+  info.box = QRectF(local(p.box[0], p.box[3]), local(p.box[2], p.box[1]));
+  // The view's name under it.
+  static const std::map<QString, QString> names = {{QStringLiteral("front"), QStringLiteral("FRONT")},
+                                                   {QStringLiteral("top"), QStringLiteral("TOP")},
+                                                   {QStringLiteral("right"), QStringLiteral("RIGHT")},
+                                                   {QStringLiteral("iso"), QStringLiteral("ISOMETRIC")}};
+  auto* label = text(nullptr, scene_, names.at(key), QPointF(0, info.box.bottom() + 6), 2.5);
+  attach(g, label);
+  return g;
+}
+
+void DrawingWindow::rebuild() {
+  // Dimensions placed by hand are kept in model terms and put back.
+  scene_->clear();
+  views_.clear();
+  const QSizeF s = sheetSize();
+
+  // Which views where: a 2 x 2 grid, third or first angle.
+  const bool third = angle_->currentIndex() == 0;
+  QString grid[2][2];
+  if (third) {
+    grid[0][0] = QStringLiteral("top");
+    grid[0][1] = QStringLiteral("iso");
+    grid[1][0] = QStringLiteral("front");
+    grid[1][1] = QStringLiteral("right");
+  } else {
+    grid[0][0] = QStringLiteral("right");
+    grid[0][1] = QStringLiteral("front");
+    grid[1][0] = QStringLiteral("iso");
+    grid[1][1] = QStringLiteral("top");
+  }
+  auto shown = [&](const QString& k) {
+    return (k == QLatin1String("front") && front_->isChecked()) || (k == QLatin1String("top") && top_->isChecked()) ||
+           (k == QLatin1String("right") && right_->isChecked()) || (k == QLatin1String("iso") && iso_->isChecked());
+  };
+  auto sizeOf = [&](const QString& k) -> QSizeF {
+    if (!shown(k) || bodies_.empty()) return {0, 0};
+    const auto& p = projection(k);
+    return {(p.box[2] - p.box[0]) * 10, (p.box[3] - p.box[1]) * 10};   // model mm
+  };
+  double colW[2] = {0, 0}, rowH[2] = {0, 0};
+  for (int r = 0; r < 2; ++r)
+    for (int c = 0; c < 2; ++c) {
+      const QSizeF z = sizeOf(grid[r][c]);
+      colW[c] = std::max(colW[c], z.width());
+      rowH[r] = std::max(rowH[r], z.height());
+    }
+  const double availW = s.width() - 2 * kBorder - 2 * kGap;
+  const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap;
+  const int cols = (colW[0] > 0) + (colW[1] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
+  const double needW = colW[0] + colW[1], needH = rowH[0] + rowH[1];
+  // Room for dimensions and labels round each view.
+  const double fit = std::min(needW > 0 ? (availW - cols * 2 * kGap) / needW : 1e9,
+                              needH > 0 ? (availH - rows * 2 * kGap) / needH : 1e9);
+  static const double standard[] = {10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01};
+  if (scaleBox_->currentIndex() == 0) {
+    scale_ = standard[std::size(standard) - 1];
+    for (double v : standard)
+      if (v <= fit) {
+        scale_ = v;
+        break;
+      }
+  } else {
+    scale_ = standard[scaleBox_->currentIndex() - 1];
+  }
+
+  drawFrame();
+  if (bodies_.empty()) {
+    text(nullptr, scene_, tr("There are no visible bodies to draw."), QPointF(s.width() / 2, s.height() / 2), 6);
+    return;
+  }
+  const double bw = (colW[0] + colW[1]) * scale_ + (cols > 1 ? 2 * kGap : 0);
+  const double bh = (rowH[0] + rowH[1]) * scale_ + (rows > 1 ? 2 * kGap : 0);
+  const double ox = kBorder + kGap + std::max(0.0, (availW - bw) / 2);
+  const double oy = kBorder + kGap + std::max(0.0, (availH - bh) / 2);
+  for (int r = 0; r < 2; ++r)
+    for (int c = 0; c < 2; ++c) {
+      const QString k = grid[r][c];
+      if (!shown(k)) continue;
+      const double x = ox + (c == 0 ? colW[0] * scale_ / 2 : colW[0] * scale_ + (colW[0] > 0 ? 2 * kGap : 0) + colW[1] * scale_ / 2);
+      const double y = oy + (r == 0 ? rowH[0] * scale_ / 2 : rowH[0] * scale_ + (rowH[0] > 0 ? 2 * kGap : 0) + rowH[1] * scale_ / 2);
+      ViewInfo info;
+      drawView(k, projection(k), QPointF(x, y), info);
+      views_.push_back(std::move(info));
+    }
+  // Overall sizes on the orthographic views.
+  if (dims_->isChecked())
+    for (auto& v : views_) {
+      if (v.key == QLatin1String("iso") || v.box.width() < 1e-6) continue;
+      const QRectF b = v.box;
+      if (v.key != QLatin1String("right") || !front_->isChecked())
+        addLinear(v, b.bottomLeft(), b.bottomRight(), QPointF(b.center().x(), b.bottom() + 10), false);
+      if (v.key != QLatin1String("top") || !front_->isChecked())
+        addLinear(v, b.bottomRight(), b.topRight(), QPointF(b.right() + 10, b.center().y()), false);
+    }
+  for (const auto& d : userDims_)
+    for (auto& v : views_) {
+      if (v.key != d.view) continue;
+      const double k = 10 * scale_;
+      auto local = [&](QPointF m) { return QPointF((m.x() - v.cx) * k, -(m.y() - v.cy) * k); };
+      if (d.diameter) {
+        for (const auto& c : v.circles)
+          if (std::hypot(c.c.x() - local(d.a).x(), c.c.y() - local(d.a).y()) < 1e-6) addDiameter(v, c, local(d.at));
+      } else {
+        addLinear(v, local(d.a), local(d.b), local(d.at), d.aligned);
+      }
+    }
+}
+
+void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, bool aligned) {
+  QPainterPath lines, heads;
+  QPointF d1, d2;   // ends of the dimension line
+  double rotation = 0;
+  if (aligned) {
+    QPointF u = b - a;
+    const double len = std::hypot(u.x(), u.y());
+    if (len < 1e-9) return;
+    u /= len;
+    const QPointF n(-u.y(), u.x());
+    const double off = QPointF::dotProduct(at - a, n);
+    d1 = a + n * off;
+    d2 = b + n * off;
+    rotation = std::atan2(u.y(), u.x()) * 180 / std::numbers::pi;
+    if (rotation > 90) rotation -= 180;
+    if (rotation < -90) rotation += 180;
+  } else {
+    const double minX = std::min(a.x(), b.x()), maxX = std::max(a.x(), b.x());
+    const bool horizontal = std::abs(a.x() - b.x()) > 1e-9 &&
+                            (std::abs(a.y() - b.y()) < 1e-9 || (at.x() > minX && at.x() < maxX));
+    if (horizontal) {
+      d1 = QPointF(a.x(), at.y());
+      d2 = QPointF(b.x(), at.y());
+    } else {
+      d1 = QPointF(at.x(), a.y());
+      d2 = QPointF(at.x(), b.y());
+      rotation = -90;
+    }
+  }
+  const double len = std::hypot(d2.x() - d1.x(), d2.y() - d1.y());
+  if (len < 1e-6) return;
+  // Extension lines: a small gap off the part, a little past the dimension line.
+  auto extension = [&](QPointF from, QPointF to) {
+    QPointF u = to - from;
+    const double l = std::hypot(u.x(), u.y());
+    if (l < 1e-9) return;
+    u /= l;
+    lines.moveTo(from + u * 1.5);
+    lines.lineTo(to + u * 2.0);
+  };
+  extension(a, d1);
+  extension(b, d2);
+  lines.moveTo(d1);
+  lines.lineTo(d2);
+  arrow(heads, d1, d1 - d2);
+  arrow(heads, d2, d2 - d1);
+  const QPointF mid = (d1 + d2) / 2;
+  // The text sits just off the line, on the side away from the part.
+  QPointF u = (d2 - d1) / len, n(-u.y(), u.x());
+  if (QPointF::dotProduct(mid - (a + b) / 2, n) < 0) n = -n;
+  auto* l = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
+  auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
+  auto* t = text(nullptr, scene_, formatLength(len), mid + n * 2.6, 3.5, rotation, "DIMTEXT");
+  attach(v.group, l);
+  attach(v.group, h);
+  attach(v.group, t);
+}
+
+void DrawingWindow::addDiameter(ViewInfo& v, const ViewInfo::Circle& c, QPointF at) {
+  QPointF u = at - c.c;
+  const double l = std::hypot(u.x(), u.y());
+  if (l < 1e-9) u = QPointF(1, 0);
+  else u /= l;
+  const QPointF onCircle = c.c + u * c.r;
+  QPainterPath lines, heads;
+  lines.moveTo(c.c - u * c.r);
+  lines.lineTo(at);
+  const double shelf = at.x() >= c.c.x() ? 8 : -8;
+  lines.lineTo(at + QPointF(shelf, 0));
+  arrow(heads, onCircle, onCircle - at);
+  arrow(heads, c.c - u * c.r, -(onCircle - at));
+  auto* li = pathItem(nullptr, scene_, lines, pen(0.25), "DIM");
+  auto* h = pathItem(nullptr, scene_, heads, pen(0.1), "DIM", true);
+  auto* t = text(nullptr, scene_, QStringLiteral("⌀") + formatLength(2 * c.r), at + QPointF(shelf / 2, -2.6), 3.5, 0,
+                 "DIMTEXT");
+  attach(v.group, li);
+  attach(v.group, h);
+  attach(v.group, t);
+}
+
+std::optional<std::pair<int, QPointF>> DrawingWindow::snapAt(QPointF scenePos, double tol) const {
+  std::optional<std::pair<int, QPointF>> best;
+  double bestD = tol;
+  for (int i = 0; i < static_cast<int>(views_.size()); ++i)
+    for (const QPointF& p : views_[i].snaps) {
+      const QPointF s = views_[i].group->mapToScene(p);
+      const double d = std::hypot(s.x() - scenePos.x(), s.y() - scenePos.y());
+      if (d < bestD) {
+        bestD = d;
+        best = std::make_pair(i, p);
+      }
+    }
+  return best;
+}
+
+bool DrawingWindow::addDimension(const QString& view, QPointF a, QPointF b, QPointF at) {
+  for (auto& v : views_)
+    if (v.key == view) {
+      const double k = 10 * scale_;
+      auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
+      userDims_.push_back({view, model(a), model(b), model(at), false, false});
+      addLinear(v, a, b, at, false);
+      return true;
+    }
+  return false;
+}
+
+bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (watched != view_->viewport()) return QMainWindow::eventFilter(watched, event);
+  if (event->type() == QEvent::Wheel) {
+    auto* w = static_cast<QWheelEvent*>(event);
+    const double f = std::pow(1.0015, w->angleDelta().y());
+    view_->scale(f, f);
+    return true;
+  }
+  if (event->type() == QEvent::MouseButtonPress) {
+    auto* m = static_cast<QMouseEvent*>(event);
+    if (m->button() == Qt::MiddleButton) {
+      panFrom_ = m->position();
+      panning_ = true;
+      return true;
+    }
+    if (tool_ != Tool::Dimension) return false;
+    if (m->button() == Qt::RightButton) {
+      setTool(Tool::Dimension);
+      return true;
+    }
+    if (m->button() != Qt::LeftButton) return false;
+    const QPointF sp = view_->mapToScene(m->position().toPoint());
+    const double tol = 10 / std::max(view_->transform().m11(), 1e-9);
+    // Placing: the last click says where the dimension goes.
+    if (pendingCircle_) {
+      auto& v = views_[pendingCircle_->first];
+      const auto c = v.circles[pendingCircle_->second];
+      const QPointF at = v.group->mapFromScene(sp);
+      const double k = 10 * scale_;
+      auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
+      userDims_.push_back({v.key, model(c.c), model(c.c), model(at), false, true});
+      addDiameter(v, c, at);
+      setTool(Tool::Dimension);
+      return true;
+    }
+    if (picks_.size() == 2) {
+      auto& v = views_[picks_[0].first];
+      const QPointF at = v.group->mapFromScene(sp);
+      const bool aligned = m->modifiers() & Qt::ShiftModifier;
+      const double k = 10 * scale_;
+      auto model = [&](QPointF l) { return QPointF(l.x() / k + v.cx, -l.y() / k + v.cy); };
+      userDims_.push_back({v.key, model(picks_[0].second), model(picks_[1].second), model(at), aligned, false});
+      addLinear(v, picks_[0].second, picks_[1].second, at, aligned);
+      setTool(Tool::Dimension);
+      return true;
+    }
+    if (const auto snap = snapAt(sp, tol)) {
+      if (!picks_.empty() && picks_[0].first != snap->first) {
+        statusBar()->showMessage(tr("Pick both points in the same view."), 4000);
+        return true;
+      }
+      picks_.push_back(*snap);
+      statusBar()->showMessage(picks_.size() == 1 ? tr("Now the second point.") : tr("Click where the dimension goes."),
+                               4000);
+      return true;
+    }
+    if (picks_.empty())
+      for (int i = 0; i < static_cast<int>(views_.size()); ++i) {
+        const QPointF l = views_[i].group->mapFromScene(sp);
+        for (int c = 0; c < static_cast<int>(views_[i].circles.size()); ++c) {
+          const auto& ci = views_[i].circles[c];
+          if (std::abs(std::hypot(l.x() - ci.c.x(), l.y() - ci.c.y()) - ci.r) < tol) {
+            pendingCircle_ = std::make_pair(i, c);
+            statusBar()->showMessage(tr("Click where the diameter goes."), 4000);
+            return true;
+          }
+        }
+      }
+    return true;
+  }
+  if (event->type() == QEvent::MouseMove && panning_) {
+    auto* m = static_cast<QMouseEvent*>(event);
+    const QPointF d = m->position() - panFrom_;
+    panFrom_ = m->position();
+    view_->horizontalScrollBar()->setValue(view_->horizontalScrollBar()->value() - static_cast<int>(d.x()));
+    view_->verticalScrollBar()->setValue(view_->verticalScrollBar()->value() - static_cast<int>(d.y()));
+    return true;
+  }
+  if (event->type() == QEvent::MouseButtonRelease && panning_) {
+    panning_ = false;
+    return true;
+  }
+  return false;
+}
+
+void DrawingWindow::keyPressEvent(QKeyEvent* e) {
+  if (e->key() == Qt::Key_Escape) {
+    setTool(Tool::Select);
+    for (QAction* a : findChildren<QAction*>())
+      if (a->text() == tr("Select")) a->setChecked(true);
+    return;
+  }
+  QMainWindow::keyPressEvent(e);
+}
+
+bool DrawingWindow::exportPdf(const QString& path) {
+  const QSizeF s = sheetSize();
+  QPdfWriter w(path);
+  w.setPageSize(QPageSize(s, QPageSize::Millimeter));
+  w.setPageMargins(QMarginsF(0, 0, 0, 0));
+  w.setResolution(600);
+  w.setTitle(title_->text());
+  w.setCreator(QStringLiteral("Tessera"));
+  QPainter p;
+  if (!p.begin(&w)) return false;
+  const auto selected = scene_->selectedItems();
+  scene_->clearSelection();
+  scene_->render(&p, QRectF(0, 0, w.width(), w.height()), QRectF(QPointF(), s));
+  p.end();
+  for (QGraphicsItem* it : selected) it->setSelected(true);
+  return QFile(path).size() > 0;
+}
+
+bool DrawingWindow::exportDxf(const QString& path) {
+  QFile f(path);
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) return false;
+  QTextStream o(&f);
+  o.setRealNumberPrecision(9);
+  const double H = sheetSize().height();
+  auto pair = [&](int code, const QString& v) { o << code << '\n' << v << '\n'; };
+  auto num = [&](int code, double v) { o << code << '\n' << QString::number(v, 'f', 6) << '\n'; };
+  // R12 with layers and a dashed line type for hidden lines; millimetres.
+  pair(0, QStringLiteral("SECTION"));
+  pair(2, QStringLiteral("HEADER"));
+  pair(9, QStringLiteral("$ACADVER"));
+  pair(1, QStringLiteral("AC1009"));
+  pair(9, QStringLiteral("$INSUNITS"));
+  pair(70, QStringLiteral("4"));
+  pair(0, QStringLiteral("ENDSEC"));
+  pair(0, QStringLiteral("SECTION"));
+  pair(2, QStringLiteral("TABLES"));
+  pair(0, QStringLiteral("TABLE"));
+  pair(2, QStringLiteral("LTYPE"));
+  pair(70, QStringLiteral("2"));
+  pair(0, QStringLiteral("LTYPE"));
+  pair(2, QStringLiteral("CONTINUOUS"));
+  pair(70, QStringLiteral("0"));
+  pair(3, QStringLiteral("Solid line"));
+  pair(72, QStringLiteral("65"));
+  pair(73, QStringLiteral("0"));
+  num(40, 0);
+  pair(0, QStringLiteral("LTYPE"));
+  pair(2, QStringLiteral("DASHED"));
+  pair(70, QStringLiteral("0"));
+  pair(3, QStringLiteral("Dashed __ __ __"));
+  pair(72, QStringLiteral("65"));
+  pair(73, QStringLiteral("2"));
+  num(40, 4.5);
+  num(49, 3.0);
+  num(49, -1.5);
+  pair(0, QStringLiteral("ENDTAB"));
+  const std::vector<std::tuple<QString, int, QString>> layers = {
+      {QStringLiteral("VISIBLE"), 7, QStringLiteral("CONTINUOUS")}, {QStringLiteral("HIDDEN"), 8, QStringLiteral("DASHED")},
+      {QStringLiteral("TANGENT"), 9, QStringLiteral("CONTINUOUS")}, {QStringLiteral("DIM"), 5, QStringLiteral("CONTINUOUS")},
+      {QStringLiteral("FRAME"), 7, QStringLiteral("CONTINUOUS")},   {QStringLiteral("TEXT"), 7, QStringLiteral("CONTINUOUS")}};
+  pair(0, QStringLiteral("TABLE"));
+  pair(2, QStringLiteral("LAYER"));
+  pair(70, QString::number(layers.size()));
+  for (const auto& [name, color, lt] : layers) {
+    pair(0, QStringLiteral("LAYER"));
+    pair(2, name);
+    pair(70, QStringLiteral("0"));
+    pair(62, QString::number(color));
+    pair(6, lt);
+  }
+  pair(0, QStringLiteral("ENDTAB"));
+  pair(0, QStringLiteral("ENDSEC"));
+  pair(0, QStringLiteral("SECTION"));
+  pair(2, QStringLiteral("ENTITIES"));
+  for (QGraphicsItem* it : scene_->items(Qt::AscendingOrder)) {
+    QString layer = it->data(kLayer).toString();
+    if (layer == QLatin1String("DIMTEXT")) layer = QStringLiteral("DIM");
+    if (layer.isEmpty() || layer == QLatin1String("SHEET") || layer == QLatin1String("VIEW")) continue;
+    if (auto* t = dynamic_cast<QGraphicsSimpleTextItem*>(it)) {
+      const QPointF c = t->mapToScene(t->boundingRect().center());
+      pair(0, QStringLiteral("TEXT"));
+      pair(8, layer);
+      num(10, c.x());
+      num(20, H - c.y());
+      num(30, 0);
+      num(40, t->data(kTextH).toDouble());
+      pair(1, t->text());
+      num(50, -t->rotation());
+      pair(72, QStringLiteral("1"));
+      pair(73, QStringLiteral("2"));
+      num(11, c.x());
+      num(21, H - c.y());
+      num(31, 0);
+      continue;
+    }
+    auto* pi = dynamic_cast<QGraphicsPathItem*>(it);
+    if (!pi) continue;
+    if (pi->data(kCircle).toBool()) {
+      const QPointF c = pi->mapToScene(QPointF(pi->data(kCx).toDouble(), pi->data(kCy).toDouble()));
+      const double r = pi->data(kR).toDouble();
+      const double a0 = pi->data(kA0).toDouble(), a1 = pi->data(kA1).toDouble();
+      if (std::abs(a1 - a0) >= 2 * std::numbers::pi - 1e-6) {
+        pair(0, QStringLiteral("CIRCLE"));
+        pair(8, layer);
+        num(10, c.x());
+        num(20, H - c.y());
+        num(30, 0);
+        num(40, r);
+      } else {
+        auto deg = [](double a) {
+          double d = std::fmod(a * 180 / std::numbers::pi, 360.0);
+          return d < 0 ? d + 360 : d;
+        };
+        pair(0, QStringLiteral("ARC"));
+        pair(8, layer);
+        num(10, c.x());
+        num(20, H - c.y());
+        num(30, 0);
+        num(40, r);
+        num(50, deg(a0));
+        num(51, deg(a1));
+      }
+      continue;
+    }
+    for (const QPolygonF& poly : pi->path().toSubpathPolygons(pi->sceneTransform()))
+      for (int i = 1; i < poly.size(); ++i) {
+        pair(0, QStringLiteral("LINE"));
+        pair(8, layer);
+        num(10, poly[i - 1].x());
+        num(20, H - poly[i - 1].y());
+        num(30, 0);
+        num(11, poly[i].x());
+        num(21, H - poly[i].y());
+        num(31, 0);
+      }
+  }
+  pair(0, QStringLiteral("ENDSEC"));
+  pair(0, QStringLiteral("EOF"));
+  return o.status() == QTextStream::Ok;
+}
+
+}  // namespace tsr::app
