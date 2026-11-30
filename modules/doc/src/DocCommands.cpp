@@ -3351,8 +3351,14 @@ public:
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true},
         {.id = "profiles", .label = "Profiles", .tooltip = "Click regions. None picked: all of them.",
          .type = InputType::Profiles, .defaultValue = std::string{}, .optional = true},
+        choice("pathType", "Path", {"Sketch", "Edges"},
+               "Sketch: the curves of another sketch. Edges: body edges clicked in the canvas, end to end."),
         {.id = "path", .label = "Path sketch", .tooltip = "Sketch whose curves form the path. Empty: the latest sketch.",
-         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true},
+         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "pathType=Sketch"},
+        {.id = "pathEdges", .label = "Path edges", .tooltip = "Click the edges of a body the profile follows.",
+         .type = InputType::Edges, .defaultValue = std::string{}, .optional = true, .visibleWhen = "pathType=Edges"},
+        {.id = "pathBody", .label = "Path body", .tooltip = {}, .type = InputType::String,
+         .defaultValue = std::string{}, .optional = true, .visibleWhen = "pathBody=-"},
         {.id = "distance", .label = "Distance", .tooltip = "How much of the path to sweep along (0 - 1).",
          .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = 1.0, .minExclusive = true},
         {.id = "taper", .label = "Taper Angle", .tooltip = "The profile grows (positive) or shrinks along the path.",
@@ -3365,10 +3371,16 @@ public:
   }
   const CommandDef& def() const override { return def_; }
 
-  // Defaults: path = latest sketch, profile = the one before it.
+  static bool edgePath(const Inputs& in) { return in.count("pathType") && getString(in, "pathType") == "Edges"; }
+  // Defaults: path = latest sketch, profile = the one before it (along
+  // edges: the profile is the latest sketch).
   static std::pair<std::string, std::string> names(const Document& doc, const Inputs& in) {
-    std::string profile = getString(in, "sketch"), path = getString(in, "path");
+    std::string profile = getString(in, "sketch"), path = edgePath(in) ? std::string() : getString(in, "path");
     const auto all = doc.sketches();
+    if (edgePath(in)) {
+      if (profile.empty() && !all.empty()) profile = all.back().name;
+      return {profile, path};
+    }
     if (path.empty() && !all.empty()) path = all.back().name;
     if (profile.empty())
       for (auto it = all.rbegin(); it != all.rend(); ++it)
@@ -3381,30 +3393,56 @@ public:
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
     const auto [profile, path] = names(doc, in);
+    if (edgePath(in)) {
+      if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch";
+      if (!in.count("pathEdges") || getString(in, "pathEdges").empty()) return "Path edges: click the edges to follow";
+      return validateOperation(in, doc);
+    }
     if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch (Sweep needs two sketches)";
     if (!doc.sketch(path)) return "Path sketch: there is no path sketch";
     if (profile == path) return "Path sketch: must be a different sketch from the profile";
     return validateOperation(in, doc);
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
-    const auto [profile, path] = names(docOf(ctx), in);
+    const Document& doc = docOf(ctx);
+    const auto [profile, path] = names(doc, in);
     in["sketch"] = profile;
-    in["path"] = path;
+    if (!edgePath(in)) {
+      in["path"] = path;
+      return;
+    }
+    // The body the edges belong to, and their references made lasting.
+    const std::string ref = getString(in, "pathEdges");
+    std::string body = in.count("pathBody") ? getString(in, "pathBody") : std::string{};
+    if (body.empty() || !doc.body(body)) body = edgeAxisBody(doc, ref);
+    if (body.empty()) throw CommandError("Path edges: no body has those edges");
+    in["pathBody"] = body;
+    try {
+      in["pathEdges"] = kernel::completeEdgeReferences(doc.body(body)->shape, ref);
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Path edges: ") + e.what());
+    }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
     const auto [profileName, pathName] = names(doc, in);
     const auto prof = doc.sketch(profileName);
-    const auto path = doc.sketch(pathName);
-    if (!prof || !path) throw CommandError("Sweep: missing sketch");
+    const auto path = edgePath(in) ? std::nullopt : doc.sketch(pathName);
+    if (!prof || (!path && !edgePath(in))) throw CommandError("Sweep: missing sketch");
     try {
       const SketchProfiles sp = profilesOf(doc, *prof);
       if (sp.profiles.empty()) throw CommandError(prof->name + " has no closed profile");
       const auto faces = pickedFaces(sp, getString(in, "profiles"), prof->name);
-      const gp_Ax3 pf = doc.planeFrame(path->plane, path->offset);
-      const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(path->data), pf, false);
       std::vector<TopoDS_Shape> edges;
-      for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
+      if (edgePath(in)) {
+        const auto b = doc.body(in.count("pathBody") ? getString(in, "pathBody") : std::string());
+        if (!b) throw CommandError("Path edges: their body no longer exists");
+        edges = kernel::resolveEdges(b->shape, getString(in, "pathEdges"));
+      } else {
+        const gp_Ax3 pf = doc.planeFrame(path->plane, path->offset);
+        const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(path->data), pf, false);
+        for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
+      }
       auto real = [&](const char* id, double d) { return in.count(id) ? getReal(in, id) : d; };
       applyOperation(doc, in, kernel::sweep(faces, edges, real("twist", 0), real("taper", 0), real("distance", 1)),
                      "Sweep");

@@ -53,3 +53,22 @@ try:
 except RuntimeError:
     pass
 print("sweep options: OK")
+
+# Along body edges: a 4 mm round bar swept along a box's bottom front edge
+# (40 mm), as a new body.
+import json as _json
+import math as _math
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=4.0, height=1.0)
+cmd("tsr.sketch.create", plane="YZ", data=_json.dumps({
+    "points": [[0, 0], [0.2, 0]], "entities": [{"type": "circle", "c": 0, "r": 0.2}], "constraints": []}))
+cmd("tsr.feature.sweep", sketch="Sketch1", pathType="Edges", pathEdges="2,0,0", operation="New Body")
+f = tsr.features()[-1]
+assert f["error"] == "" and f["inputs"]["pathBody"] == "Body1", f
+assert abs(tsr.mass_properties("Body2")["volume"] - _math.pi * 0.04 * 4) < 1e-6, tsr.mass_properties("Body2")
+try:
+    cmd("tsr.feature.sweep", sketch="Sketch1", pathType="Edges", operation="New Body")
+    raise AssertionError("swept along no edges")
+except RuntimeError as e:
+    assert "Path edges" in str(e), e
+print("sweep along edges: OK")
