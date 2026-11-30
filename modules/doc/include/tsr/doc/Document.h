@@ -49,6 +49,9 @@
 
 namespace tsr::doc {
 
+// An appearance as written: "#rrggbb", optionally ";matte", ";glossy" or ";metal".
+bool appearanceSpecOk(const std::string& spec);
+
 class DocumentError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;

@@ -62,4 +62,17 @@ try:
     raise AssertionError("an unknown material was accepted")
 except RuntimeError:
     pass
+# An appearance column: each configuration paints the body.
+tsr.set_configurations({"columns": [{"kind": "appearance", "target": "Body1"}],
+                        "rows": [{"name": "Red", "values": ["#cc2020;glossy"]}, {"name": "Plain", "values": [""]}]})
+tsr.activate_configuration("Red")
+assert tsr.mass_properties("Body1")["color"] == "#cc2020;glossy", tsr.mass_properties("Body1")
+tsr.activate_configuration("Plain")
+assert tsr.mass_properties("Body1")["color"] == ""
+try:
+    tsr.set_configurations({"columns": [{"kind": "appearance", "target": "Body1"}],
+                            "rows": [{"name": "X", "values": ["red"]}]})
+    raise AssertionError("a bad appearance was accepted")
+except RuntimeError as e:
+    assert "appearance" in str(e), e
 print("configurations: OK")

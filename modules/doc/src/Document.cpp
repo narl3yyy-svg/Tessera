@@ -1044,7 +1044,6 @@ void removeLibraryMaterial(const std::string& name) {
   writeLibrary(list);
 }
 
-namespace {
 // "#rrggbb", optionally followed by ";matte", ";glossy" or ";metal".
 bool appearanceSpecOk(const std::string& spec) {
   const std::string hex = spec.substr(0, spec.find(';'));
@@ -1053,7 +1052,6 @@ bool appearanceSpecOk(const std::string& spec) {
                      std::all_of(hex.begin() + 1, hex.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
   return hexOk && (finish.empty() || finish == "matte" || finish == "glossy" || finish == "metal");
 }
-}  // namespace
 
 void Document::setBodyColor(const std::string& name, const std::string& color) {
   requireTransaction("setBodyColor");

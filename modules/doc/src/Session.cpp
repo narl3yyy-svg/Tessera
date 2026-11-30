@@ -458,7 +458,8 @@ std::string Session::setConfigurations(const ConfigTable& t) {
       if (!doc_->feature(id)) return "a suppression column names a feature that does not exist";
     }
     if (c.kind == "material" && !doc_->body(c.target)) return "there is no body '" + c.target + "'";
-    if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material")
+    if (c.kind == "appearance" && !doc_->body(c.target)) return "there is no body '" + c.target + "'";
+    if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material" && c.kind != "appearance")
       return "unknown column kind '" + c.kind + "'";
   }
   for (size_t i = 0; i < t.columns.size(); ++i)
@@ -466,6 +467,11 @@ std::string Session::setConfigurations(const ConfigTable& t) {
       for (const auto& r : t.rows)
         if (i < r.values.size() && !r.values[i].empty() && !doc_->material(r.values[i]))
           return "there is no material '" + r.values[i] + "'";
+  for (size_t i = 0; i < t.columns.size(); ++i)
+    if (t.columns[i].kind == "appearance")
+      for (const auto& r : t.rows)
+        if (i < r.values.size() && !r.values[i].empty() && !appearanceSpecOk(r.values[i]))
+          return "'" + r.values[i] + "' is not an appearance (#rrggbb, optionally ;matte, ;glossy or ;metal)";
   auto err = plainEdit(*doc_, "Configurations", [&] { doc_->setConfigurations(t); });
   if (err.empty()) notifyChanged();
   return err;
@@ -488,6 +494,8 @@ std::string Session::activateConfiguration(const std::string& row) {
         doc_->setFeatureSuppressed(std::stoi(c.target), v == "Suppressed");
       } else if (c.kind == "material") {
         if (doc_->body(c.target)) doc_->setBodyMaterial(c.target, v);
+      } else if (c.kind == "appearance") {
+        if (doc_->body(c.target)) doc_->setBodyColor(c.target, v);
       }
     }
     doc_->setConfigurations(t);
