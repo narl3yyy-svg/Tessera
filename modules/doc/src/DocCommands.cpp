@@ -2943,7 +2943,7 @@ public:
         {kCmdPointEdgePlane, "Point at Edge and Plane", "Where an edge (extended if straight) crosses a plane.", "point"},
         {kCmdPlaneThreePoints, "Plane Through Three Points", "Through three vertices.", "plane"},
         {kCmdPlaneTangent, "Tangent Plane",
-         "Tangent to a cylindrical face, turned round it by an angle from a reference plane's direction.", "plane"},
+         "Tangent to a cylindrical or conical face, turned round it by an angle from a reference plane's direction.", "plane"},
         {kCmdPlaneTwoEdges, "Plane Through Two Edges", "Through two straight edges that lie in one plane.", "plane"},
         {kCmdPlaneFacePoint, "Plane Tangent to Face at Point", "Touches a face where a vertex on it is.", "plane"},
         {kCmdAxisNormalAtPoint, "Axis Perpendicular at Point", "Through a vertex, square to the face it is on.", "axis"},
@@ -3285,9 +3285,10 @@ private:
       throw CommandError(std::string("Face: ") + err.what());
     }
     BRepAdaptor_Surface s(TopoDS::Face(f), true);
-    if (s.GetType() != GeomAbs_Cylinder) throw CommandError("Face: pick a cylindrical face");
-    const gp_Cylinder cyl = s.Cylinder();
-    const gp_Ax1 axis = cyl.Axis();
+    if (s.GetType() != GeomAbs_Cylinder && s.GetType() != GeomAbs_Cone)
+      throw CommandError("Face: pick a cylindrical or conical face");
+    const bool cone = s.GetType() == GeomAbs_Cone;
+    const gp_Ax1 axis = cone ? s.Cone().Axis() : s.Cylinder().Axis();
     const gp_Ax3 ref = planeOf(doc, in);
     const gp_Vec a(axis.Direction());
     gp_Vec d0 = gp_Vec(ref.Direction()) - a * gp_Vec(ref.Direction()).Dot(a);
@@ -3298,8 +3299,17 @@ private:
     BRepGProp::SurfaceProperties(f, g);
     // The axis point level with the face's middle, out by the radius.
     const gp_Pnt mid = g.CentreOfMass();
-    const gp_Pnt onAxis = axis.Location().Translated(a * gp_Vec(axis.Location(), mid).Dot(a));
-    return gp_Ax3(onAxis.Translated(gp_Vec(n) * cyl.Radius()), n, axis.Direction());
+    const double along = gp_Vec(axis.Location(), mid).Dot(a);
+    const gp_Pnt onAxis = axis.Location().Translated(a * along);
+    if (!cone) return gp_Ax3(onAxis.Translated(gp_Vec(n) * s.Cylinder().Radius()), n, axis.Direction());
+    // A cone: the plane along the generator line there, leaning with the side.
+    const gp_Cone c = s.Cone();
+    const double tanA = std::tan(c.SemiAngle());
+    const double radius = c.RefRadius() + along * tanA;
+    if (radius <= 1e-9) throw CommandError("Face: the cone comes to its tip there; pick another angle or face");
+    const gp_Dir normal(gp_Vec(n) - a * tanA);
+    const gp_Dir generator(a + gp_Vec(n) * tanA);
+    return gp_Ax3(onAxis.Translated(gp_Vec(n) * radius), normal, generator);
   }
 
   Kind kind_;

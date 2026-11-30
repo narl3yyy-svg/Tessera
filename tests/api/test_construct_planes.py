@@ -1,3 +1,4 @@
+import math
 # Plane Through Three Points (body vertices) and Tangent Plane (on a
 # cylinder's side, turned round it from a reference plane's normal).
 import json
@@ -44,6 +45,21 @@ try:
     raise AssertionError("a flat face accepted")
 except RuntimeError as e:
     assert "cylindrical" in str(e), e
+# A cone frustum (radius 10 mm at the base, 5 mm at the top, 20 mm high):
+# the tangent plane lies along the side's slant line facing -Y.
+tsr.new_document()
+cmd("tsr.primitive.cone", diameter=2.0, top=1.0, height=2.0)
+cmd("tsr.construct.tangentPlane", body="Body1", faces="0,-0.75,1", plane="XZ")
+name, origin, normal = tsr.construction()["planes"][-1]
+n = [v / math.sqrt(1 + 0.25 ** 2) for v in (0, -1, 0.25)]
+assert all(abs(a - b) < 1e-9 for a, b in zip(normal, n)), normal
+for p in ((0, -1, 0), (0, -0.5, 2)):   # both ends of the slant line are on it
+    assert abs(sum((p[i] - origin[i]) * normal[i] for i in range(3))) < 1e-9, (p, origin)
+# A sketch disc on it, extruded outward, clears the cone.
+cmd("tsr.sketch.create", plane=name, data=json.dumps(disc))
+cmd("tsr.feature.extrude", distance=0.1, operation="New Body")
+near_v = math.pi * 0.2 ** 2 * 0.1
+assert abs(tsr.mass_properties("Body2")["volume"] - near_v) < 1e-6
 print("construct planes: OK")
 
 # --- Plane Through Two Edges, Plane Tangent to Face at Point, Axis
