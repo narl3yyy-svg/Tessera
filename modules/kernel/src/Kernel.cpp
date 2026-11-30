@@ -36,6 +36,7 @@
 #include <Geom_Surface.hxx>
 #include <ShapeAnalysis_Surface.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <BRepAdaptor_Curve2d.hxx>
 #include <gp_Pnt2d.hxx>
 
 #include <cstdio>
@@ -3031,6 +3032,53 @@ int smoothPatchCount(const TopoDS_Shape& s) {
   int count = 0;
   for (int i = 1; i <= n; ++i) count += root(i) == i;
   return count;
+}
+
+std::vector<TopoDS_Shape> tangentFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, double angleTol) {
+  TopTools_IndexedDataMapOfShapeListOfShape edgeFaces;
+  TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  // The outward normal of `face` at the middle of `edge` (on it).
+  auto normalAt = [](const TopoDS_Face& face, const TopoDS_Edge& edge) -> std::optional<gp_Dir> {
+    try {
+      BRepAdaptor_Curve2d c2(edge, face);
+      const gp_Pnt2d uv = c2.Value((c2.FirstParameter() + c2.LastParameter()) / 2);
+      BRepAdaptor_Surface s(face, false);
+      BRepLProp_SLProps p(s, uv.X(), uv.Y(), 1, 1e-9);
+      if (!p.IsNormalDefined()) return std::nullopt;
+      gp_Dir n = p.Normal();
+      if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+      return n;
+    } catch (const Standard_Failure&) {
+      return std::nullopt;
+    }
+  };
+  TopTools_IndexedMapOfShape seen;
+  std::vector<TopoDS_Shape> out, todo;
+  for (const auto& f : faces)
+    if (!f.IsNull() && seen.Add(f)) {
+      out.push_back(f);
+      todo.push_back(f);
+    }
+  while (!todo.empty()) {
+    const TopoDS_Face f = TopoDS::Face(todo.back());
+    todo.pop_back();
+    for (TopExp_Explorer ex(f, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e)) continue;
+      const int i = edgeFaces.FindIndex(e);
+      if (i == 0) continue;
+      for (TopTools_ListIteratorOfListOfShape it(edgeFaces(i)); it.More(); it.Next()) {
+        const TopoDS_Face g = TopoDS::Face(it.Value());
+        if (g.IsSame(f) || seen.Contains(g)) continue;
+        const auto na = normalAt(f, e), nb = normalAt(g, e);
+        if (!na || !nb || na->Angle(*nb) > angleTol) continue;
+        seen.Add(g);
+        out.push_back(g);
+        todo.push_back(g);
+      }
+    }
+  }
+  return out;
 }
 
 std::vector<TopoDS_Shape> tangentChain(const TopoDS_Shape& body, const TopoDS_Shape& edge, double angleTol) {

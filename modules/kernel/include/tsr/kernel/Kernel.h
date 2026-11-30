@@ -73,6 +73,10 @@ std::vector<TopoDS_Shape> resolveEdges(const TopoDS_Shape& body, const std::stri
 // one edge of the chain rounds all of it.
 std::vector<TopoDS_Shape> tangentChain(const TopoDS_Shape& body, const TopoDS_Shape& edge,
                                        double angleTol = 0.5 * 3.14159265358979323846 / 180);
+// The faces of `body` reached from `faces` across smooth edges (the faces'
+// normals there within angleTol radians), the picked faces first.
+std::vector<TopoDS_Shape> tangentFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces,
+                                       double angleTol = 1.0 * 3.14159265358979323846 / 180);
 // A point on the middle of an edge, for referring to it later.
 Vec3 edgeMidpoint(const TopoDS_Shape& edge);
 

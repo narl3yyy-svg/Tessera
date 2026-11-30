@@ -719,6 +719,14 @@ void bindTsr(py::module_& m) {
     out["points"] = points;
     return out;
   }, "Construction geometry: planes (name, origin, normal), axes (name, origin, direction), points (name, position), cm.");
+  m.def("tangent_faces", [](const std::string& body, const std::string& faces) {
+    const auto b = activeSession().document().body(body);
+    if (!b) throw std::runtime_error("no body named '" + body + "'");
+    py::list out;
+    for (const auto& f : kernel::tangentFaces(b->shape, kernel::resolveFaces(b->shape, faces)))
+      out.append(kernel::faceReference(b->shape, f));
+    return out;
+  }, "The faces joined smoothly to the given ones (references 'x,y,z;...'), the given ones first.");
   m.def("boundary_fill_cells", [](const std::string& tools, const std::string& plane) {
     py::list out;
     try {

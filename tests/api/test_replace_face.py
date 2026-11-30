@@ -46,3 +46,17 @@ for bad in [dict(faces="2,1.5,2"), dict(target=up)]:
     else:
         raise AssertionError("accepted %r" % bad)
 print("replace face: OK")
+
+# Tangent Chain: a box with its top front edge rounded; the top face's chain
+# is the top, the fillet and the front face (all smoothly joined).
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=3.0, height=2.0)
+cmd("tsr.feature.fillet", body="Body1", edges="2,0,2", radius=0.5)
+assert len(tsr.tangent_faces("Body1", "2,1.5,2")) == 3, tsr.tangent_faces("Body1", "2,1.5,2")
+assert len(tsr.tangent_faces("Body1", "0,1.5,1")) == 1        # the left side meets everything square
+# With no smooth neighbours, Tangent Chain changes nothing: up to z = 3.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=3.0, height=2.0)
+cmd("tsr.construct.offsetPlane", plane="XY", distance=3.0)
+cmd("tsr.feature.replaceFace", body="Body1", faces="2,1.5,2", target=tsr.features()[-1]["name"], tangentChain=True)
+assert abs(vol() - 36) < 1e-9, vol()

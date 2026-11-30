@@ -3704,6 +3704,9 @@ public:
     def_.inputs = {bodyInput(),
                    {.id = "faces", .label = "Source Faces", .tooltip = "Click the faces to replace.",
                     .type = InputType::Faces, .defaultValue = std::string{}},
+                   {.id = "tangentChain", .label = "Tangent Chain", .tooltip = "Also replace the faces joined smoothly "
+                    "to the picked ones (a fillet round a picked face, say).",
+                    .type = InputType::Bool, .defaultValue = false},
                    {.id = "target", .label = "Target Faces", .tooltip = "A plane, or a face (flat or curved, of any body).",
                     .type = InputType::Plane, .defaultValue = std::string{}}};
   }
@@ -3734,7 +3737,8 @@ public:
     const TopoDS_Shape shape = doc.body(name)->shape;
     const std::string t = getString(in, "target");
     try {
-      const auto faces = kernel::resolveFaces(shape, getString(in, "faces"));
+      auto faces = kernel::resolveFaces(shape, getString(in, "faces"));
+      if (in.count("tangentChain") && getBool(in, "tangentChain")) faces = kernel::tangentFaces(shape, faces);
       TopoDS_Shape target;
       if (t.rfind("face:", 0) == 0) {
         const auto bar = t.find('|');

@@ -163,7 +163,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Replace Face
 
-- The target's surface is extended in full: where it meets the body away from the source faces, the body is trimmed there too. No Tangent Chain option.
+- The target's surface is extended in full: where it meets the body away from the source faces, the body is trimmed there too. Tangent Chain adds every face joined smoothly (within 1 deg) to the picked ones, off by default.
 
 ## Align
 
