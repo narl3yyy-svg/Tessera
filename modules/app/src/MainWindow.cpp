@@ -327,6 +327,9 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     if (!active_) return;
     if (spec.startsWith(QLatin1String("axis:")) && active_->hasAxisInput()) active_->pickAxis(spec.mid(5));
     else if (spec.startsWith(QLatin1String("point:")) && active_->hasVerticesInput()) active_->pickPoint(spec.mid(6));
+    else if (spec.startsWith(QLatin1String("jointOrigin:")) && active_->hasJointOriginInput() &&
+             active_->commandId() != QLatin1String(doc::kCmdJointOrigin))
+      active_->pickJointOrigin(spec.mid(12));
   });
   // Move/Copy's triad: a drag sets the values it changed; typing in its box
   // sets the value of the handle used last.
@@ -621,7 +624,10 @@ void MainWindow::buildRibbon() {
   for (auto& [tab, panels] : tabs)
     for (auto& [panel, entries] : panels)
       std::stable_partition(entries.begin(), entries.end(),
-                            [](const Entry& e) { return e.id != QLatin1String(doc::kCmdComponentsFromBodies); });
+                            [](const Entry& e) {
+                              return e.id != QLatin1String(doc::kCmdComponentsFromBodies) &&
+                                     e.id != QLatin1String(doc::kCmdJointOrigin);
+                            });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.
     auto& surf = tabs["Surface"];
@@ -1203,7 +1209,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
     updateEdgePicking();   // fields shown with an option (Move/Copy: Point to Point) pick sub-shapes
     syncPickedShapes();   // Clear, typed or edited picks: the highlight follows
     updateDragArrow();
-    viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput());
+    viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput() || dlg->hasJointOriginInput());
     // Inputs that appear with an option (Extrude: To Object) switch plane picking.
     if (dlg->hasPlaneInput() && dlg->planeInputShown() != viewport_->planePicking())
       viewport_->setPlanePicking(dlg->planeInputShown());
@@ -1233,7 +1239,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   refresh();
   updateProfilePicking();
   if (dlg->planeInputShown()) viewport_->setPlanePicking(true);   // click a plane or flat face
-  viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput());
+  viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput() || dlg->hasJointOriginInput());
   viewport_->setBodyPlanePicks(extrudeDialog || dlg->commandId() == QLatin1String(doc::kCmdReplaceFace));
   // Editing an existing feature: show its edges (one entry per reference,
   // null when the reference does not resolve on the current body).
@@ -1539,6 +1545,10 @@ void MainWindow::refresh() {
     for (const auto& p : d.points())
       if (shown(p.name)) points.emplace_back(p.name, p.point);
     viewport_->setConstructionAxesPoints(axes, points);
+    std::vector<std::pair<std::string, gp_Ax3>> origins;
+    for (const auto& o : doc::jointOriginFrames(d))
+      if (shown(o.name)) origins.emplace_back(o.name, o.frame);
+    viewport_->setJointOrigins(origins);
   }
   refreshBrowser(name);
   refreshTimeline();

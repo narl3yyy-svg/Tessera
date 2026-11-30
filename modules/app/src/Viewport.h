@@ -194,6 +194,8 @@ public:
   // clickable while plane picking is on.
   void setConstructionPlanes(const std::vector<std::pair<std::string, gp_Ax3>>& planes);
   // Construction axes (dashed lines) and points (small rings), with names.
+  // Saved joint origins: small triads, clicked to fill a joint's origin.
+  void setJointOrigins(const std::vector<std::pair<std::string, gp_Ax3>>& origins);
   void setConstructionAxesPoints(const std::vector<std::pair<std::string, gp_Ax1>>& axes,
                                  const std::vector<std::pair<std::string, gp_Pnt>>& points);
   // Parts of bodies become clickable (edges for Fillet, faces for Shell,
@@ -295,7 +297,7 @@ signals:
   void secondArrowTyped(const QString& text); // Enter in the second value box
   void triadDragged(int handle, const QVector<double>& values);   // all six values, while dragged
   void triadTyped(int handle, const QString& text);                // typing in the triad's box
-  void constructionPicked(const QString& spec);   // "axis:Axis1" or "point:Point1" clicked
+  void constructionPicked(const QString& spec);   // "axis:Axis1", "point:Point1" or "jointOrigin:JointOrigin1"
 
 protected:
   void initializeGL() override;
@@ -385,6 +387,7 @@ private:
   std::vector<std::pair<std::string, gp_Ax3>> constructionPlanes_;
   std::vector<std::pair<std::string, gp_Ax1>> constructionAxes_;
   std::vector<std::pair<std::string, gp_Pnt>> constructionPoints_;
+  std::vector<std::pair<std::string, gp_Ax3>> jointOrigins_;
   std::vector<std::pair<Handle(AIS_InteractiveObject), std::string>> constructionObjects_;
   // Construction axes and points ("axis:Axis1", "point:Point1"), clickable
   // while a command takes one.

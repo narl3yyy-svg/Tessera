@@ -99,7 +99,6 @@ void MainWindow::buildUiCommands() {
   add("Modify", "ui.changeParameters", "Change Parameters", "parameters",
       "User parameters and every feature's values in one table; expressions such as width / 2 + 3 mm.", "",
       [this] { showParameters(); });
-  planned("Assemble", "ui.jointOrigin", "Joint Origin", "joint-origin");
   add("Assemble", "ui.driveJoints", "Drive Joints", "motion", "Moves a joint through its range; Play animates it.", "",
       [this] { driveJoints(); });
   add("Assemble", "ui.motionLink", "Motion Link", "motion",

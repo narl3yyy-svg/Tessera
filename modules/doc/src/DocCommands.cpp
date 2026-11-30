@@ -4140,7 +4140,56 @@ struct JointPick {
   gp_Ax3 frame;
 };
 
+JointPick jointOrigin(const Document& doc, const std::string& spec, const char* label);
+
+// A saved Joint Origin by name: its pick, moved by its offsets, turned and
+// flipped as it says.
+std::optional<JointPick> savedJointOrigin(const Document& doc, const std::string& name, const char* label) {
+  for (const auto& f : doc.features()) {
+    if (f.name != name || f.commandId != kCmdJointOrigin) continue;
+    if (f.suppressed || f.rolledBack) throw CommandError(std::string(label) + ": " + name + " is suppressed");
+    auto real = [&](const char* id) {
+      const auto it = f.inputs.find(id);
+      if (it == f.inputs.end()) return 0.0;
+      if (const double* d = std::get_if<double>(&it->second)) return *d;
+      if (const std::string* t = std::get_if<std::string>(&it->second)) return doc.evaluate(*t, std::string(id) == "angle" ? Unit::Degree : Unit::Millimeter);
+      return 0.0;
+    };
+    const auto o = f.inputs.find("origin");
+    const std::string pick = o == f.inputs.end() ? std::string{} : std::get<std::string>(o->second);
+    if (pick.find('|') == std::string::npos) throw CommandError(std::string(label) + ": " + name + " has no place");
+    JointPick p = jointOrigin(doc, pick, label);
+    const gp_Ax3 base = p.frame;
+    gp_Pnt at = base.Location().Translated(gp_Vec(base.XDirection()) * real("offsetX") +
+                                           gp_Vec(base.YDirection()) * real("offsetY") +
+                                           gp_Vec(base.Direction()) * real("offsetZ"));
+    gp_Dir x = base.XDirection().Rotated(gp_Ax1(base.Location(), base.Direction()), real("angle"));
+    gp_Dir z = base.Direction();
+    const auto fl = f.inputs.find("flip");
+    if (fl != f.inputs.end())
+      if (const bool* b = std::get_if<bool>(&fl->second); b && *b) z.Reverse();
+    p.frame = gp_Ax3(at, z, x);
+    return p;
+  }
+  return std::nullopt;
+}
+
+// The body a saved joint origin sits on (from its pick), if there is one.
+std::optional<std::string> savedOriginBody(const Document& doc, const std::string& name) {
+  for (const auto& f : doc.features()) {
+    if (f.name != name || f.commandId != kCmdJointOrigin) continue;
+    const auto o = f.inputs.find("origin");
+    if (o == f.inputs.end()) return std::nullopt;
+    const std::string pick = std::get<std::string>(o->second);
+    if (pick.find('|') == std::string::npos) return std::nullopt;
+    return pick.substr(0, pick.find('|'));
+  }
+  return std::nullopt;
+}
+
 JointPick jointOrigin(const Document& doc, const std::string& spec, const char* label) {
+  if (!spec.empty() && spec.find('|') == std::string::npos)
+    if (auto saved = savedJointOrigin(doc, spec, label)) return *saved;
   const auto bar1 = spec.find('|'), bar2 = spec.find('|', bar1 == std::string::npos ? 0 : bar1 + 1);
   if (spec.empty() || bar1 == std::string::npos || bar2 == std::string::npos)
     throw CommandError(std::string(label) + ": click a face, edge or point");
@@ -4202,6 +4251,65 @@ JointPick jointOrigin(const Document& doc, const std::string& spec, const char* 
   }
   return out;
 }
+
+// Joint Origin, as in the familiar ASSEMBLE panel: a named place on a body
+// (a face's centre, a circle's centre, an edge's middle, a point), moved and
+// turned as needed, that joints then take by its name.
+class JointOriginCmd final : public Command {
+public:
+  JointOriginCmd() {
+    commonDef(def_, kCmdJointOrigin, "Joint Origin", "Saves a place on a body for joints: click a face, edge or point, "
+              "then move or turn it.", "joint-origin", "Assemble");
+    def_.inputs = {
+        {.id = "origin", .label = "Origin", .tooltip = "Click a face, edge or point of a body.",
+         .type = InputType::JointOrigin, .defaultValue = std::string{}},
+        {.id = "offsetX", .label = "Offset X", .tooltip = "Along the origin's X.", .type = InputType::Real,
+         .defaultValue = 0.0, .unit = Unit::Millimeter},
+        {.id = "offsetY", .label = "Offset Y", .tooltip = "Along the origin's Y.", .type = InputType::Real,
+         .defaultValue = 0.0, .unit = Unit::Millimeter},
+        {.id = "offsetZ", .label = "Offset Z", .tooltip = "Along the origin's Z (out of the face).",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter},
+        {.id = "angle", .label = "Angle", .tooltip = "Turns the origin about its Z.", .type = InputType::Real,
+         .defaultValue = 0.0, .unit = Unit::Degree},
+        {.id = "flip", .label = "Flip", .tooltip = "Z the other way.", .type = InputType::Bool, .defaultValue = false}};
+  }
+  const CommandDef& def() const override { return def_; }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const std::string o = getString(in, "origin");
+    if (o.find('|') == std::string::npos) return "Origin: click a face, edge or point of a body";
+    try {
+      (void)jointOrigin(docOf(ctx), o, "Origin");
+    } catch (const CommandError& e) {
+      return e.what();
+    }
+    return {};
+  }
+  // A face or edge pick becomes its full signature, so the origin finds the
+  // same face again after the body changes.
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const std::string spec = getString(in, "origin");
+    const auto bar1 = spec.find('|'), bar2 = spec.find('|', bar1 == std::string::npos ? 0 : bar1 + 1);
+    if (bar1 == std::string::npos || bar2 == std::string::npos) return;
+    const std::string body = spec.substr(0, bar1), kind = spec.substr(bar1 + 1, bar2 - bar1 - 1);
+    const auto b = doc.body(body);
+    if (!b) return;
+    try {
+      if (kind == "face") in["origin"] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
+      if (kind == "edge") in["origin"] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Origin: ") + e.what());
+    }
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    // Nothing is made: the origin is worked out from its inputs whenever a
+    // joint (or the canvas) needs it. Checked here so a broken one shows.
+    (void)jointOrigin(docOf(ctx), getString(in, "origin"), "Origin");
+  }
+
+private:
+  CommandDef def_;
+};
 
 // Align, as in the familiar Modify menu: a body moved so a face, edge or
 // point of it lines up with one on another body. Faces end up touching,
@@ -4331,11 +4439,19 @@ public:
       const std::string spec = getString(in, id);
       const std::string label = id == std::string("origin1") ? "Component 1" : "Component 2";
       if (spec.empty()) return label + ": click a face, edge or point";
+      if (spec.find('|') == std::string::npos) {
+        if (!savedOriginBody(doc, spec)) return label + ": there is no joint origin '" + spec + "'";
+        continue;
+      }
       const std::string body = spec.substr(0, spec.find('|'));
       if (!doc.body(body)) return label + ": body '" + body + "' does not exist";
     }
-    const std::string b1 = getString(in, "origin1").substr(0, getString(in, "origin1").find('|'));
-    const std::string b2 = getString(in, "origin2").substr(0, getString(in, "origin2").find('|'));
+    auto bodyOf = [&](const char* id) {
+      const std::string spec = getString(in, id);
+      if (spec.find('|') == std::string::npos) return savedOriginBody(doc, spec).value_or(std::string{});
+      return spec.substr(0, spec.find('|'));
+    };
+    const std::string b1 = bodyOf("origin1"), b2 = bodyOf("origin2");
     const auto c1 = doc.componentOfBody(b1);
     if (!c1) return "Component 1: " + b1 + " is not in a component (use New Component first)";
     const auto c2 = doc.componentOfBody(b2);
@@ -5529,6 +5645,18 @@ void Align::apply(const Inputs& in, CommandContext& ctx) const {
   else doc.replaceBody(a.body, moved);
 }
 
+std::vector<JointOriginFrame> jointOriginFrames(const Document& doc) {
+  std::vector<JointOriginFrame> out;
+  for (const auto& f : doc.features()) {
+    if (f.commandId != kCmdJointOrigin || f.suppressed || f.rolledBack) continue;
+    try {
+      if (auto p = savedJointOrigin(doc, f.name, "Joint Origin")) out.push_back({f.name, p->body, p->frame});
+    } catch (const std::exception&) {
+    }
+  }
+  return out;
+}
+
 void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<CreateSketch>());
   registry.add(std::make_unique<Extrude>());
@@ -5580,6 +5708,7 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<RibWeb>(false));
   registry.add(std::make_unique<RibWeb>(true));
   registry.add(std::make_unique<Joint>(true));
+  registry.add(std::make_unique<JointOriginCmd>());
   registry.add(std::make_unique<RigidGroup>());
   registry.add(std::make_unique<ComponentsFromBodies>());
   registry.add(std::make_unique<Emboss>());

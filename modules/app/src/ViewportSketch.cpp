@@ -97,7 +97,11 @@ QPointF Viewport::toWidget(const gp_Pnt& p) const {
 
 double Viewport::modelPerPixel() const {
   if (view_.IsNull()) return 0.01;
-  return view_->Convert(100) / 100.0 * devicePixelRatioF();
+  try {
+    return view_->Convert(100) / 100.0 * devicePixelRatioF();
+  } catch (const Standard_Failure&) {
+    return 0.01;   // the window is not mapped yet
+  }
 }
 
 void Viewport::lookAt(const gp_Ax3& frame, double size, std::optional<gp_Pnt> center) {
@@ -201,6 +205,11 @@ void Viewport::setConstructionAxesPoints(const std::vector<std::pair<std::string
   rebuildConstruction();
 }
 
+void Viewport::setJointOrigins(const std::vector<std::pair<std::string, gp_Ax3>>& origins) {
+  jointOrigins_ = origins;
+  rebuildConstruction();
+}
+
 void Viewport::setConstructionPicking(bool on) {
   constructionPicking_ = on;
   if (context_.IsNull()) return;
@@ -268,6 +277,27 @@ void Viewport::rebuildConstruction() {
     constructionObjects_.emplace_back(pt, std::string());
     constructionPicks_.emplace_back(pt, "point:" + name);
     label(name, p.Translated(gp_Vec(0, 0, modelPerPixel() * 12)));
+  }
+  // Joint origins: X red, Y green, Z blue, drawn over the bodies; the Z arm
+  // (the joint's axis) is the one that answers clicks.
+  // (The scale is only asked for when there is something to draw: an
+  // unmapped view cannot answer.)
+  const double arm = jointOrigins_.empty() ? 0.0 : modelPerPixel() * 40;
+  for (const auto& [name, f] : jointOrigins_) {
+    const gp_Pnt o = f.Location();
+    const std::pair<gp_Dir, Quantity_Color> arms[] = {{f.XDirection(), rgb(220, 60, 60)},
+                                                      {f.YDirection(), rgb(60, 170, 60)},
+                                                      {f.Direction(), rgb(60, 110, 230)}};
+    for (const auto& [d, col] : arms) {
+      Handle(AIS_Shape) l = new AIS_Shape(BRepBuilderAPI_MakeEdge(o, o.Translated(gp_Vec(d) * arm)).Shape());
+      lineStyle(l, col, 3.0, Aspect_TOL_SOLID);
+      context_->Display(l, AIS_WireFrame, 0, false);
+      context_->SetZLayer(l, Graphic3d_ZLayerId_Topmost);
+      if (!constructionPicking_) context_->Deactivate(l);
+      constructionObjects_.emplace_back(l, std::string());
+      constructionPicks_.emplace_back(l, "jointOrigin:" + name);
+    }
+    label(name, o.Translated(gp_Vec(f.Direction()) * arm * 1.1));
   }
   redrawAll();
 }

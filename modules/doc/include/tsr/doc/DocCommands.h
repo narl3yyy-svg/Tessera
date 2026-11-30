@@ -1,5 +1,6 @@
 #pragma once
 #include <gp_Ax1.hxx>
+#include <gp_Ax3.hxx>
 #include <TopoDS_Shape.hxx>
 #include "tsr/core/CommandRegistry.h"
 
@@ -36,6 +37,7 @@ inline constexpr const char* kCmdNewComponent = "tsr.assemble.newComponent";
 inline constexpr const char* kCmdRigidGroup = "tsr.assemble.rigidGroup";
 inline constexpr const char* kCmdComponentsFromBodies = "tsr.assemble.componentsFromBodies";
 inline constexpr const char* kCmdJoint = "tsr.assemble.joint";
+inline constexpr const char* kCmdJointOrigin = "tsr.assemble.jointOrigin";
 inline constexpr const char* kCmdAsBuiltJoint = "tsr.assemble.asBuiltJoint";
 inline constexpr const char* kCmdThread = "tsr.feature.thread";
 inline constexpr const char* kCmdOffsetFace = "tsr.feature.offsetFace";
@@ -128,6 +130,8 @@ inline constexpr const char* kCmdCone = "tsr.primitive.cone";
 //   tsr.feature.thread       body, faces (one cylinder), pitch (0: ISO coarse), fullLength, length, offset,
 //                            hand ("Right"/"Left")
 //   tsr.assemble.newComponent  name, bodies ("Body1;Body2")
+//   tsr.assemble.jointOrigin origin (JointOrigin pick), offsetX/Y/Z, angle, flip: a saved joint origin that
+//                            joints take by its name ("JointOrigin1") as origin1 / origin2
 //   tsr.assemble.joint       origin1, origin2 (JointOrigin), type ("Rigid"/"Revolute"/"Slider"/"Cylindrical"),
 //                            angle, offset, flip, rotation (motion, rad), slide (motion, cm)
 //   tsr.feature.pipe         path (sketch), section, size, hollow ("No"/"Yes"), thickness, operation
@@ -150,5 +154,14 @@ struct BoundaryCell {
   double volume = 0;
 };
 std::vector<BoundaryCell> boundaryFillCells(const Document& doc, const std::string& tools, const std::string& plane);
+
+// The saved joint origins (Joint Origin features that are not suppressed or
+// rolled back) where they stand now: name, body and frame. Ones that cannot
+// be placed are left out.
+struct JointOriginFrame {
+  std::string name, body;
+  gp_Ax3 frame;
+};
+std::vector<JointOriginFrame> jointOriginFrames(const Document& doc);
 
 } // namespace tsr::doc

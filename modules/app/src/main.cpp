@@ -250,6 +250,21 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (s.document().bodies().size() != 2 || !tsr::kernel::isSurfaceBody(s.document().bodies().back().shape))
     return fail("ruled made no surface body");
 
+  // ASSEMBLE > Joint Origin through the dialog: a face click, then a lift; it shows in the canvas list.
+  s.newDocument();
+  if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("box");
+  auto* jod = w.startCommand(QString::fromLatin1(tsr::doc::kCmdJointOrigin));
+  if (!jod || !jod->hasJointOriginInput()) return fail("joint origin dialog");
+  jod->pickJointOrigin(QStringLiteral("Body1|face|1,1,2"));
+  if (!jod->setInputForTest(QStringLiteral("offsetZ"), 5.0)) return fail("joint origin offset");
+  jod->accept();
+  QApplication::processEvents();
+  {
+    const auto frames = tsr::doc::jointOriginFrames(s.document());
+    if (frames.size() != 1 || std::abs(frames[0].frame.Location().Z() - 2.5) > 1e-9)
+      return fail("joint origin not placed");
+  }
+
   // Autosave: a copy for recovery while there are unsaved changes, removed by Save.
   {
     QTemporaryDir tmp;
