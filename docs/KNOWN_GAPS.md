@@ -122,7 +122,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Boundary Fill
 
 - Cells are ticked in the panel's list only; they are not shown or clickable in the canvas.
-- Tools are solid bodies and at most one plane (there are no surface bodies yet). Operations: New Body, Join and Cut (Join and Cut act on the first tool picked); no Intersect or New Component.
+- Tools are bodies (solids or surfaces) and at most one plane. Operations: New Body, Join and Cut (Join and Cut act on the first tool picked); no Intersect or New Component.
 
 ## Move/Copy
 

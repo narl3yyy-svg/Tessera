@@ -95,4 +95,18 @@ assert len(inner) == 1, cells
 refused("Plane", tools="Body1;" + plate, withPlane=True, cells=inner[0]["ref"])
 cmd("tsr.feature.boundaryFill", tools="Body1;" + plate, withPlane=True, plane=plane, cells=inner[0]["ref"], operation="Join")
 near(vol("Body1"), 8 * math.pi)
+# Surface bodies as tools: an open tube and two patches enclose a 40 x 30 x 10 mm box.
+import json
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+    "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                 {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}], "constraints": []}))
+cmd("tsr.surface.extrude", distance=1.0)
+cmd("tsr.surface.patch", source="Sketch", sketch="Sketch1")
+cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1;4,1.5,1;2,3,1;0,1.5,1")
+cells = tsr.boundary_fill_cells("Body1;Body2;Body3", "")
+assert len(cells) == 1 and abs(cells[0]["volume"] - 12.0) < 1e-6, cells
+cmd("tsr.feature.boundaryFill", tools="Body1;Body2;Body3", cells=cells[0]["ref"], operation="New Body")
+assert abs(tsr.mass_properties("Body1")["volume"] - 12.0) < 1e-6
 print("boundary fill: OK")
