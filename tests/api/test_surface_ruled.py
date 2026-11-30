@@ -123,4 +123,21 @@ near(mp("Body2")["area"], math.pi * 4, 1e-6)
 cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1", continuity="Tangent")
 assert mp("Body3")["area"] > math.pi * 4 * 1.1, mp("Body3")
 assert tsr.bounding_box("Body3")[0][2] < 0.5, tsr.bounding_box("Body3")
+# Operation Join: a second wall extruded from a line that meets the first is
+# stitched onto it, one surface body of two faces.
+tsr.new_document()
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0]], "entities": [{"type": "line", "p": [0, 1]}], "constraints": []}))
+cmd("tsr.surface.extrude", distance=2.0)
+cmd("tsr.sketch.create", plane="XY", data=json.dumps({
+    "points": [[0, 0], [4, 0], [4, 3]], "entities": [{"type": "line", "p": [1, 2]}], "constraints": []}))
+cmd("tsr.surface.extrude", sketch="Sketch2", distance=2.0, surfaceOp="Join", surfaceTarget="Body1")
+m = mp("Body1")
+assert m["faces"] == 2 and m["surface"], m
+near(m["area"], 8.0 + 6.0)
+try:
+    tsr.bounding_box("Body2")
+    raise AssertionError("a join made a new body")
+except RuntimeError:
+    pass
 print("surface ruled: OK")

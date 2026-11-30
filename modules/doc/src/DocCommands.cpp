@@ -4990,12 +4990,43 @@ std::vector<TopoDS_Shape> sketchCurves(const Document& doc, const SketchRecord& 
   return out;
 }
 
-// A surface result: one new body (several when the pieces do not touch).
+// A surface result: one new body (several when the pieces do not touch), or
+// with Operation Join stitched onto the target surface body.
+const Inputs* gSurfaceInputs = nullptr;   // the running command's inputs (set by SurfaceOp)
 void storeSurface(Document& doc, const TopoDS_Shape& s, const std::string& what) {
   if (s.IsNull()) throw CommandError(what + ": nothing was made");
+  const Inputs* in = gSurfaceInputs;
+  if (in && in->count("surfaceOp") && getString(*in, "surfaceOp") == "Join") {
+    const std::string target = in->count("surfaceTarget") ? getString(*in, "surfaceTarget") : std::string();
+    const auto t = doc.body(target);
+    if (!t) throw CommandError("Target: choose the surface body to join to");
+    if (!kernel::isSurfaceBody(t->shape)) throw CommandError("Target: '" + target + "' is a solid; join to a surface body");
+    try {
+      doc.replaceBody(t->name, kernel::stitch({t->shape, s}, 1e-4));
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    return;
+  }
   doc.noteTool(s, "new", "");
   doc.addBody(doc.nextBodyName(), s);
 }
+
+// Operation, as the familiar surface tools have: a new body, or joined
+// (stitched) onto another surface body.
+void addSurfaceOperation(CommandDef& d) {
+  d.inputs.push_back(choice("surfaceOp", "Operation", {"New Body", "Join"},
+                            "New Body: a surface body of its own. Join: stitched onto the target surface."));
+  d.inputs.push_back(InputDef{.id = "surfaceTarget", .label = "Target", .tooltip = "The surface body to join to.",
+                              .type = InputType::Body, .defaultValue = std::string{}, .optional = true,
+                              .visibleWhen = "surfaceOp=Join"});
+}
+
+// Sets the inputs storeSurface looks at for the time of one apply().
+struct SurfaceOp {
+  explicit SurfaceOp(const Inputs& in) { gSurfaceInputs = &in; }
+  ~SurfaceOp() { gSurfaceInputs = nullptr; }
+};
 
 std::string sketchError(const Document& doc, const Inputs& in, const char* id = "sketch") {
   const std::string name = getString(in, id);
@@ -5016,6 +5047,7 @@ public:
                     .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter},
                    {.id = "distance2", .label = "Distance (side 2)", .tooltip = {}, .type = InputType::Real,
                     .defaultValue = 1.0, .unit = Unit::Millimeter, .visibleWhen = "direction=Two Sides"}};
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5028,6 +5060,7 @@ public:
       if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     const auto rec = sketchFor(doc, getString(in, "sketch"));
     if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
@@ -5060,6 +5093,7 @@ public:
         choice("direction", "Direction", {"One Side", "Symmetric"}, "Symmetric turns half the angle each way."),
         {.id = "angle", .label = "Angle", .tooltip = "360 deg for a full turn.", .type = InputType::Real,
          .defaultValue = 2 * 3.14159265358979323846, .unit = Unit::Degree}};
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5072,6 +5106,7 @@ public:
       if (auto rec = sketchFor(docOf(ctx), "")) in["sketch"] = rec->name;
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     const auto rec = sketchFor(doc, getString(in, "sketch"));
     if (!rec) throw CommandError("Sketch: '" + getString(in, "sketch") + "' does not exist");
@@ -5101,6 +5136,7 @@ public:
     def_.inputs = {sketchInput("sketch", "Profile sketch", "Sketch with the profile curves. Empty: the second latest."),
                    profilesInput(),
                    sketchInput("path", "Path sketch", "Sketch whose curves form the path. Empty: the latest sketch.")};
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   static std::pair<std::string, std::string> names(const Document& doc, const Inputs& in) {
@@ -5129,6 +5165,7 @@ public:
     in["path"] = path;
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     const auto [profileName, pathName] = names(doc, in);
     const auto prof = doc.sketch(profileName);
@@ -5162,6 +5199,7 @@ public:
         choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight between the sections."),
         {.id = "closed", .label = "Closed", .tooltip = "Back round from the last section to the first.",
          .type = InputType::Bool, .defaultValue = false}};
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
@@ -5184,6 +5222,7 @@ public:
     in["sections"] = joined;
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     std::vector<TopoDS_Shape> sections;
     for (const auto& n : sectionNames(doc, in)) {
@@ -5226,6 +5265,7 @@ public:
     def_.inputs[3].visibleWhen = "source=Sketch";
     def_.inputs[4].visibleWhen = "source=Sketch";
     def_.inputs[4].tooltip = "Click the regions to fill. None picked: all of them.";
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5252,6 +5292,7 @@ public:
     }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     try {
       if (getString(in, "source") == "Sketch") {
@@ -5521,6 +5562,7 @@ public:
                     .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
                    {.id = "flip", .label = "Flip", .tooltip = "The other way.", .type = InputType::Bool,
                     .defaultValue = false}};
+    addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5541,6 +5583,7 @@ public:
     }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    const SurfaceOp op(in);
     Document& doc = docOf(ctx);
     try {
       const TopoDS_Shape s = doc.body(bodyName(in, doc))->shape;
