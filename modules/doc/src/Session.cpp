@@ -395,8 +395,15 @@ std::string Session::setConfigurations(const ConfigTable& t) {
       }
       if (!doc_->feature(id)) return "a suppression column names a feature that does not exist";
     }
-    if (c.kind != "parameter" && c.kind != "suppress") return "unknown column kind '" + c.kind + "'";
+    if (c.kind == "material" && !doc_->body(c.target)) return "there is no body '" + c.target + "'";
+    if (c.kind != "parameter" && c.kind != "suppress" && c.kind != "material")
+      return "unknown column kind '" + c.kind + "'";
   }
+  for (size_t i = 0; i < t.columns.size(); ++i)
+    if (t.columns[i].kind == "material")
+      for (const auto& r : t.rows)
+        if (i < r.values.size() && !r.values[i].empty() && !doc_->material(r.values[i]))
+          return "there is no material '" + r.values[i] + "'";
   auto err = plainEdit(*doc_, "Configurations", [&] { doc_->setConfigurations(t); });
   if (err.empty()) notifyChanged();
   return err;
@@ -417,6 +424,8 @@ std::string Session::activateConfiguration(const std::string& row) {
         if (!v.empty() && v != p->expression) doc_->setUserParameter(c.target, v, p->comment);
       } else if (c.kind == "suppress") {
         doc_->setFeatureSuppressed(std::stoi(c.target), v == "Suppressed");
+      } else if (c.kind == "material") {
+        if (doc_->body(c.target)) doc_->setBodyMaterial(c.target, v);
       }
     }
     doc_->setConfigurations(t);

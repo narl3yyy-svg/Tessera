@@ -1096,6 +1096,7 @@ QDialog* MainWindow::openConfigurations() {
   QPushButton* removeRow = button(tr("Remove"));
   QPushButton* addParam = button(tr("Add Parameter…"));
   QPushButton* addSuppress = button(tr("Add Suppression…"));
+  QPushButton* addMaterial = button(tr("Add Material…"));
   QPushButton* removeCol = button(tr("Remove Column"));
   buttons->addStretch();
   QPushButton* activate = button(tr("Activate"));
@@ -1134,6 +1135,9 @@ QDialog* MainWindow::openConfigurations() {
     for (const auto& c : t.columns) {
       if (c.kind == "parameter") {
         headers << qs(c.target);
+      } else if (c.kind == "material") {
+        const auto b = doc.body(c.target);
+        headers << tr("Material %1").arg(b ? qs(b->display) : qs(c.target));
       } else {
         int id = 0;
         try {
@@ -1186,6 +1190,9 @@ QDialog* MainWindow::openConfigurations() {
       if (c.kind == "parameter") {
         const auto p = doc.userParameter(c.target);
         row.values.push_back(p ? p->expression : std::string());
+      } else if (c.kind == "material") {
+        const auto b = doc.body(c.target);
+        row.values.push_back(b ? b->material : std::string());
       } else {
         int id = 0;
         try {
@@ -1254,6 +1261,29 @@ QDialog* MainWindow::openConfigurations() {
   };
   connect(addParam, &QPushButton::clicked, d, [addColumn] { addColumn(false); });
   connect(addSuppress, &QPushButton::clicked, d, [addColumn] { addColumn(true); });
+  connect(addMaterial, &QPushButton::clicked, d, [this, d, read, store] {
+    auto& doc = session_.document();
+    doc::ConfigTable t = read();
+    QStringList choices;
+    std::vector<std::string> targets;
+    for (const auto& b : doc.bodies())
+      if (std::none_of(t.columns.begin(), t.columns.end(),
+                       [&](const doc::ConfigColumn& c) { return c.kind == "material" && c.target == b.name; })) {
+        choices << qs(b.display);
+        targets.push_back(b.name);
+      }
+    if (choices.isEmpty()) {
+      statusBar()->showMessage(tr("Every body already has a material column."), 5000);
+      return;
+    }
+    bool ok = false;
+    const QString pick = QInputDialog::getItem(d, tr("Add Material"), tr("Body:"), choices, 0, false, &ok);
+    if (!ok) return;
+    const std::string target = targets[static_cast<size_t>(choices.indexOf(pick))];
+    t.columns.push_back({"material", target});
+    for (auto& r : t.rows) r.values.push_back(doc.body(target)->material);
+    store(t);
+  });
   connect(removeCol, &QPushButton::clicked, d, [table, read, store] {
     doc::ConfigTable t = read();
     const int c = table->currentColumn() - 1;

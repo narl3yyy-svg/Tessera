@@ -45,4 +45,21 @@ try:
     raise AssertionError("activated a missing row")
 except RuntimeError:
     pass
+# A material column: each configuration gives a body its material (its mass follows).
+tsr.new_document()
+tsr.run_command("tsr.primitive.box", length=1.0, width=1.0, height=1.0)
+tsr.set_configurations({"columns": [{"kind": "material", "target": "Body1"}],
+                        "rows": [{"name": "Alu", "values": ["Aluminum"]}, {"name": "Steel", "values": ["Steel"]}]})
+tsr.activate_configuration("Alu")
+assert tsr.mass_properties("Body1")["material"] == "Aluminum"
+tsr.activate_configuration("Steel")
+assert tsr.mass_properties("Body1")["material"] == "Steel"
+tsr.undo()
+assert tsr.mass_properties("Body1")["material"] == "Aluminum"
+try:
+    tsr.set_configurations({"columns": [{"kind": "material", "target": "Body1"}],
+                            "rows": [{"name": "X", "values": ["Unobtainium"]}]})
+    raise AssertionError("an unknown material was accepted")
+except RuntimeError:
+    pass
 print("configurations: OK")
