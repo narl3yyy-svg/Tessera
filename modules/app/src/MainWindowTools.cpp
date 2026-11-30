@@ -136,7 +136,9 @@ void MainWindow::buildUiCommands() {
       "", [this] { insertDxf(); });
   add("Insert", "ui.insertSvg", "Insert SVG", "insert-2d", "A new sketch from an SVG drawing (paths, shapes; curves exact).",
       "", [this] { insertDxf(true); });
-  planned("Insert", "ui.canvas", "Canvas", "image");
+  add("Insert", "ui.canvas", "Canvas", "image",
+      "Places a reference image (PNG, JPEG ...) on a plane to trace over; edit its size and place from the Browser.", "",
+      [this] { insertCanvas(); });
   planned("Insert", "ui.decal", "Decal", "image");
   add("Select", "ui.select", "Select", "select",
       "Click a face or edge; drag a window (left to right) or crossing (right to left) box; click and hold for "
@@ -560,6 +562,93 @@ void MainWindow::editMaterial() {
 
 // Drive Joints: pick a joint, move it with the slider (live preview), Play
 // sweeps it back and forth; OK keeps the position as one undo step.
+// INSERT > Canvas: an image on a plane, then its settings.
+void MainWindow::insertCanvas() {
+  if (editor_ || active_) {
+    statusBar()->showMessage(tr("Finish the current command first."), 3000);
+    return;
+  }
+  const QString path = QFileDialog::getOpenFileName(this, tr("Insert Canvas"), QString(),
+                                                    tr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)"));
+  if (path.isEmpty()) return;
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) {
+    statusBar()->showMessage(tr("Cannot read %1").arg(path), 5000);
+    return;
+  }
+  const QByteArray bytes = f.readAll();
+  if (QImage::fromData(bytes).isNull()) {
+    statusBar()->showMessage(tr("%1 is not an image Tessera can read.").arg(QFileInfo(path).fileName()), 5000);
+    return;
+  }
+  QStringList planes = {QStringLiteral("XY"), QStringLiteral("XZ"), QStringLiteral("YZ")};
+  for (const auto& p : session_.document().planes()) planes << qs(p.name);
+  bool ok = false;
+  const QString plane = QInputDialog::getItem(this, tr("Insert Canvas"), tr("Plane:"), planes, 0, false, &ok);
+  if (!ok) return;
+  doc::Canvas c;
+  c.plane = plane.toStdString();
+  c.width = 10;   // 100 mm wide to start; Edit Canvas sets the real size
+  c.image = bytes.toBase64().toStdString();
+  if (auto err = session_.addCanvas(c); !err.empty()) {
+    statusBar()->showMessage(qs(err), 5000);
+    return;
+  }
+  editCanvas(qs(session_.document().canvases().back().name));
+}
+
+// Edit Canvas: its place, size, turn, opacity and mirror, applied as typed.
+void MainWindow::editCanvas(const QString& name) {
+  const auto all = session_.document().canvases();
+  const auto it = std::find_if(all.begin(), all.end(), [&](const doc::Canvas& c) { return qs(c.name) == name; });
+  if (it == all.end()) return;
+  const doc::Canvas start = *it;
+  auto* d = new QDialog(this);
+  d->setObjectName(QStringLiteral("canvasDialog"));
+  d->setWindowTitle(tr("Canvas — %1").arg(name));
+  d->setAttribute(Qt::WA_DeleteOnClose);
+  auto* form = new QFormLayout(d);
+  auto spin = [](double v, double lo, double hi, const QString& suffix, int dec = 2) {
+    auto* s = new QDoubleSpinBox;
+    s->setRange(lo, hi);
+    s->setDecimals(dec);
+    s->setSuffix(suffix);
+    s->setValue(v);
+    return s;
+  };
+  auto* x = spin(start.x * 10, -1e6, 1e6, QStringLiteral(" mm"));
+  auto* y = spin(start.y * 10, -1e6, 1e6, QStringLiteral(" mm"));
+  auto* w = spin(start.width * 10, 0.01, 1e7, QStringLiteral(" mm"));
+  auto* a = spin(start.angle * 180 / M_PI, -360, 360, QStringLiteral(" deg"));
+  auto* o = spin(start.opacity * 100, 5, 100, QStringLiteral(" %"), 0);
+  auto* flip = new QCheckBox(tr("Mirror left to right"));
+  flip->setChecked(start.flip);
+  form->addRow(tr("Horizontal offset"), x);
+  form->addRow(tr("Vertical offset"), y);
+  form->addRow(tr("Width"), w);
+  form->addRow(tr("Rotation"), a);
+  form->addRow(tr("Opacity"), o);
+  form->addRow(QString(), flip);
+  auto* box = new QDialogButtonBox(QDialogButtonBox::Ok);
+  form->addRow(box);
+  connect(box, &QDialogButtonBox::accepted, d, &QDialog::accept);
+  auto apply = [this, name, start, x, y, w, a, o, flip] {
+    doc::Canvas c = start;
+    c.image.clear();   // kept as it is
+    c.x = x->value() / 10;
+    c.y = y->value() / 10;
+    c.width = w->value() / 10;
+    c.angle = a->value() * M_PI / 180;
+    c.opacity = o->value() / 100;
+    c.flip = flip->isChecked();
+    if (auto err = session_.updateCanvas(name.toStdString(), c); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+  };
+  for (QDoubleSpinBox* s : {x, y, w, a, o}) connect(s, &QDoubleSpinBox::editingFinished, d, apply);
+  connect(flip, &QCheckBox::toggled, d, apply);
+  connect(d, &QDialog::accepted, this, apply);
+  d->show();
+}
+
 // ASSEMBLE > Motion Link: joint 2's motion follows joint 1's.
 QDialog* MainWindow::openMotionLink() {
   std::vector<std::pair<int, QString>> joints;

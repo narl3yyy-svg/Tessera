@@ -85,6 +85,11 @@ public:
                          bool reverse);
   // The motion input a joint is driven by ("rotation" or "slide").
   static std::string jointMotionInput(const Feature& joint);
+  // Canvases: add (name empty: Canvas<n>), change (by name) or remove one;
+  // each is one undo step.
+  std::string addCanvas(Canvas c);
+  std::string updateCanvas(const std::string& name, const Canvas& c);
+  std::string removeCanvas(const std::string& name);
 
   bool undo();
   bool redo();

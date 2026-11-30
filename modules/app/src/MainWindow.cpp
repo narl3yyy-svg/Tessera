@@ -80,6 +80,7 @@ constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
 constexpr int kGroupRole = Qt::UserRole + 13;         // a timeline group's folder: its name
 constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed, its feature ids
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
+constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -117,6 +118,14 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   // Renaming in place, as in the familiar Browser: click a selected name again, or F2.
   browser_->setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
   connect(browser_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int) {
+    if (const QString canvas = item->data(0, kCanvasRole).toString(); !canvas.isEmpty()) {
+      const bool on = item->checkState(0) == Qt::Checked;
+      if (on == !hiddenCanvases_.contains(canvas)) return;
+      if (on) hiddenCanvases_.remove(canvas);
+      else hiddenCanvases_.insert(canvas);
+      QTimer::singleShot(0, this, [this] { refresh(); });
+      return;
+    }
     {
       const QString text = item->text(0).trimmed();
       if (const QString view = item->data(0, kViewRole).toString(); !view.isEmpty()) {
@@ -1434,6 +1443,31 @@ void MainWindow::refresh() {
   undo_->setEnabled(editor_ ? editor_->canUndo() : idle && d.canUndo());
   redo_->setEnabled(editor_ ? editor_->canRedo() : idle && d.canRedo());
   viewport_->setBodies(d.bodies());
+  {
+    // Canvases: centred at (x, y) on their plane, turned and maybe mirrored.
+    std::vector<Viewport::CanvasView> views;
+    for (const auto& c : d.canvases()) {
+      Viewport::CanvasView v;
+      v.name = qs(c.name);
+      v.image = QImage::fromData(QByteArray::fromBase64(QByteArray::fromStdString(c.image)));
+      if (v.image.isNull()) continue;
+      if (c.flip) v.image = v.image.flipped(Qt::Horizontal);
+      try {
+        const gp_Ax3 plane = d.planeFrame(c.plane);
+        const gp_Pnt centre = sketch::toWorld(plane, c.x, c.y);
+        gp_Dir right = plane.XDirection().Rotated(gp_Ax1(centre, plane.Direction()), c.angle);
+        v.frame = gp_Ax3(centre, plane.Direction(), right);
+      } catch (const std::exception&) {
+        continue;
+      }
+      v.width = c.width;
+      v.height = c.width * v.image.height() / std::max(1, v.image.width());
+      v.opacity = c.opacity;
+      v.visible = !hiddenCanvases_.contains(v.name);
+      views.push_back(std::move(v));
+    }
+    viewport_->setCanvases(std::move(views));
+  }
   if (unitsLabel_) unitsLabel_->setText(tr("Units: %1").arg(qs(d.lengthUnit())));
 
   std::vector<SketchDisplay> sketches;
@@ -1523,6 +1557,13 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
     connect(a, &QAction::triggered, this, [this, planeSpec] {
       if (startSketch(planeSpec)) statusBar()->showMessage(tr("Sketching on %1.").arg(planeSpec), 3000);
     });
+  }
+  if (const QString canvas = it->data(0, kCanvasRole).toString(); !canvas.isEmpty()) {
+    m.addAction(icon(QStringLiteral("image")), tr("Edit Canvas"), this, [this, canvas] { editCanvas(canvas); })
+        ->setEnabled(!active_ && !editor_);
+    m.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), this, [this, canvas] {
+      if (auto err = session_.removeCanvas(canvas.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    })->setEnabled(!active_ && !editor_);
   }
   if (const QString comp = it->data(0, kComponentRole).toString(); !comp.isEmpty()) {
     const bool grounded = session_.document().isGrounded(comp.toStdString());
@@ -1742,6 +1783,19 @@ void MainWindow::refreshBrowser(const QString& docName) {
     }
   }
 
+  if (const auto canvases = d.canvases(); !canvases.empty()) {
+    auto* folder = new QTreeWidgetItem(root, {tr("Canvases (%1)").arg(canvases.size())});
+    folder->setIcon(0, icon(QStringLiteral("image")));
+    for (const auto& c : canvases) {
+      auto* it = new QTreeWidgetItem(folder, {qs(c.name)});
+      it->setIcon(0, icon(QStringLiteral("image")));
+      it->setData(0, kCanvasRole, qs(c.name));
+      it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+      it->setCheckState(0, hiddenCanvases_.contains(qs(c.name)) ? Qt::Unchecked : Qt::Checked);
+      it->setToolTip(0, tr("Reference image on %1; right-click to edit").arg(qs(c.plane)));
+    }
+    folder->setExpanded(true);
+  }
   const auto sketches = d.sketches();
   if (!sketches.empty()) {
     auto* sk = new QTreeWidgetItem(root, {tr("Sketches (%1)").arg(sketches.size())});

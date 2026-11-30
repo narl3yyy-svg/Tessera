@@ -306,6 +306,50 @@ std::string Session::activateConfiguration(const std::string& row) {
   return err;
 }
 
+std::string Session::addCanvas(Canvas c) {
+  auto all = doc_->canvases();
+  if (c.image.empty()) return "Canvas: no image";
+  if (c.width <= 0) return "Canvas: the width must be more than zero";
+  try {
+    (void)doc_->planeFrame(c.plane);
+  } catch (const std::exception& e) {
+    return std::string("Canvas: ") + e.what();
+  }
+  if (c.name.empty())
+    for (int n = 1;; ++n) {
+      c.name = "Canvas" + std::to_string(n);
+      if (std::none_of(all.begin(), all.end(), [&](const Canvas& o) { return o.name == c.name; })) break;
+    }
+  for (const auto& o : all)
+    if (o.name == c.name) return "there is already a canvas named '" + c.name + "'";
+  all.push_back(c);
+  auto err = plainEdit(*doc_, "Insert Canvas", [&] { doc_->setCanvases(all); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::updateCanvas(const std::string& name, const Canvas& c) {
+  auto all = doc_->canvases();
+  const auto it = std::find_if(all.begin(), all.end(), [&](const Canvas& o) { return o.name == name; });
+  if (it == all.end()) return "there is no canvas named '" + name + "'";
+  if (c.width <= 0) return "Canvas: the width must be more than zero";
+  const std::string image = it->image;   // kept when not given
+  *it = c;
+  if (it->image.empty()) it->image = image;
+  auto err = plainEdit(*doc_, "Edit Canvas", [&] { doc_->setCanvases(all); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
+std::string Session::removeCanvas(const std::string& name) {
+  auto all = doc_->canvases();
+  const auto n = std::erase_if(all, [&](const Canvas& o) { return o.name == name; });
+  if (n == 0) return "there is no canvas named '" + name + "'";
+  auto err = plainEdit(*doc_, "Delete Canvas", [&] { doc_->setCanvases(all); });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::jointMotionInput(const Feature& joint) {
   std::string type;
   if (auto it = joint.inputs.find("type"); it != joint.inputs.end())

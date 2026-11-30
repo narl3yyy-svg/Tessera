@@ -52,6 +52,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_configurations.py)
   add_test(NAME api_motion_link
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_motion_link.py)
+  add_test(NAME api_canvas
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_canvas.py)
   add_test(NAME api_surface
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_surface.py)
   add_test(NAME api_sheet_metal

@@ -171,7 +171,7 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] V hides / shows the selected bodies, or the Browser item (Day 6).
 - [ ] Shift-click a range of bodies in the Browser (Day 7).
 - [x] Appearance (A): a swatch onto a body or onto selected faces (Days 2, 7, 9); click to paint rather than drag.
-- [ ] Insert > Canvas (reference image) with Calibrate (Day 2).
+- [x] Insert > Canvas (reference image; width typed in Edit Canvas). Not yet: Calibrate by clicking two points (Day 2).
 - [ ] Capture Design History on an imported STEP file (Create Components from Bodies: done) (Day 10).
 
 ### Interface

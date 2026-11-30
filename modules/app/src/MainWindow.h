@@ -145,6 +145,8 @@ private:
 public:
   QDialog* openConfigurations();   // CONFIGURE > Configurations
   QDialog* openMotionLink();       // ASSEMBLE > Motion Link
+  void insertCanvas();             // INSERT > Canvas
+  void editCanvas(const QString& name);
 private:
 public:
   // Inspect > Zebra / Draft / Curvature Map / Curvature Comb (0..3).
@@ -219,7 +221,8 @@ private:
   QTabWidget* ribbon_ = nullptr;
   QTreeWidget* browser_ = nullptr;
   QListWidget* timeline_ = nullptr;
-  QSet<QString> expandedGroups_;   // timeline groups shown open (view state only)
+  QSet<QString> expandedGroups_;
+  QSet<QString> hiddenCanvases_;   // canvases hidden in the Browser (view state)   // timeline groups shown open (view state only)
   QFrame* timelineDropBar_ = nullptr;   // where a dragged timeline item goes
   int timelineDragRow_ = -1;
   QPoint timelineDragStart_;

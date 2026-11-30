@@ -47,6 +47,7 @@ constexpr int kComponentsTag = 8;
 constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
+constexpr int kCanvasesTag = 16;   // one child per canvas: Name + NamedData
 constexpr int kConfigurationsTag = 15;   // name: JSON of the ConfigTable
 constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
 constexpr int kTimelineGroupsTag = 13;   // name: JSON [{"name", "features": [ids]}]
@@ -200,6 +201,52 @@ void Document::initLayout() {
   doc_->Main().FindChild(kNamedViewsTag, true);
   doc_->Main().FindChild(kFavoritesTag, true);
   doc_->Main().FindChild(kBodyLooksTag, true);
+}
+
+std::vector<Canvas> Document::canvases() const {
+  std::vector<Canvas> out;
+  const TDF_Label root = doc_->Main().FindChild(kCanvasesTag, false);
+  if (root.IsNull()) return out;
+  for (TDF_ChildIterator it(root); it.More(); it.Next()) {
+    Handle(TDataStd_NamedData) nd;
+    if (!it.Value().FindAttribute(TDataStd_NamedData::GetID(), nd)) continue;
+    Canvas c;
+    c.name = nameOf(it.Value());
+    c.plane = stringOf(nd, "plane");
+    c.image = stringOf(nd, "image");
+    auto real = [&](const char* k, double fallback) {
+      const TCollection_ExtendedString key(k);
+      return nd->HasReal(key) ? nd->GetReal(key) : fallback;
+    };
+    c.x = real("x", 0);
+    c.y = real("y", 0);
+    c.width = real("width", 10);
+    c.angle = real("angle", 0);
+    c.opacity = real("opacity", 0.5);
+    c.flip = real("flip", 0) != 0;
+    out.push_back(std::move(c));
+  }
+  return out;
+}
+
+void Document::setCanvases(const std::vector<Canvas>& canvases) {
+  requireTransaction("setCanvases");
+  const TDF_Label root = doc_->Main().FindChild(kCanvasesTag, true);
+  for (TDF_ChildIterator it(root); it.More(); it.Next()) it.Value().ForgetAllAttributes(true);
+  int tag = 1;
+  for (const auto& c : canvases) {
+    const TDF_Label l = root.FindChild(tag++, true);
+    TDataStd_Name::Set(l, ext(c.name));
+    Handle(TDataStd_NamedData) nd = TDataStd_NamedData::Set(l);
+    nd->SetString(ext("plane"), ext(c.plane));
+    nd->SetString(ext("image"), ext(c.image));
+    nd->SetReal(ext("x"), c.x);
+    nd->SetReal(ext("y"), c.y);
+    nd->SetReal(ext("width"), c.width);
+    nd->SetReal(ext("angle"), c.angle);
+    nd->SetReal(ext("opacity"), c.opacity);
+    nd->SetReal(ext("flip"), c.flip ? 1 : 0);
+  }
 }
 
 ConfigTable Document::configurations() const {

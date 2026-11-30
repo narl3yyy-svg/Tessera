@@ -68,6 +68,21 @@ Value fromPy(const py::handle& o) {
   if (py::isinstance<py::str>(o)) return o.cast<std::string>();
   throw py::type_error("unsupported input value type");
 }
+std::string base64(const std::string& in) {
+  static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve((in.size() + 2) / 3 * 4);
+  for (size_t i = 0; i < in.size(); i += 3) {
+    const unsigned n = (static_cast<unsigned>(static_cast<unsigned char>(in[i])) << 16) |
+                       (i + 1 < in.size() ? static_cast<unsigned>(static_cast<unsigned char>(in[i + 1])) << 8 : 0u) |
+                       (i + 2 < in.size() ? static_cast<unsigned>(static_cast<unsigned char>(in[i + 2])) : 0u);
+    out += t[(n >> 18) & 63];
+    out += t[(n >> 12) & 63];
+    out += i + 1 < in.size() ? t[(n >> 6) & 63] : '=';
+    out += i + 2 < in.size() ? t[n & 63] : '=';
+  }
+  return out;
+}
 } // namespace
 
 void bindTsr(py::module_& m) {
@@ -239,6 +254,56 @@ void bindTsr(py::module_& m) {
     if (auto err = activeSession().linkMotion(joint1, joint2, a1, a2, reverse); !err.empty()) throw std::runtime_error(err);
   }, py::arg("joint1"), py::arg("joint2"), py::arg("amount1") = "", py::arg("amount2") = "", py::arg("reverse") = false,
      "Motion Link: joint 2 follows joint 1 (amount1 of joint 1 moves joint 2 by amount2); no amounts: unlink.");
+  m.def("insert_canvas", [](const std::string& path, const std::string& plane, double width, double x, double y,
+                            double angle, double opacity, bool flip, const std::string& name) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw std::runtime_error("cannot read " + path);
+    const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    tsr::doc::Canvas c{name, plane, x, y, width, angle, opacity, flip, base64(bytes)};
+    if (auto err = activeSession().addCanvas(c); !err.empty()) throw std::runtime_error(err);
+    return activeSession().document().canvases().back().name;
+  }, py::arg("path"), py::arg("plane") = "XY", py::arg("width") = 10.0, py::arg("x") = 0.0, py::arg("y") = 0.0,
+     py::arg("angle") = 0.0, py::arg("opacity") = 0.5, py::arg("flip") = false, py::arg("name") = "",
+     "Insert a canvas: a reference image (PNG, JPEG ...) on a plane, width in cm. Returns its name.");
+  m.def("canvases", [] {
+    py::list out;
+    for (const auto& c : activeSession().document().canvases()) {
+      py::dict d;
+      d["name"] = c.name;
+      d["plane"] = c.plane;
+      d["x"] = c.x;
+      d["y"] = c.y;
+      d["width"] = c.width;
+      d["angle"] = c.angle;
+      d["opacity"] = c.opacity;
+      d["flip"] = c.flip;
+      d["image_size"] = c.image.size();
+      out.append(d);
+    }
+    return out;
+  }, "The design's canvases (without the image data).");
+  m.def("update_canvas", [](const std::string& name, const py::kwargs& kw) {
+    const auto all = activeSession().document().canvases();
+    auto it = std::find_if(all.begin(), all.end(), [&](const tsr::doc::Canvas& c) { return c.name == name; });
+    if (it == all.end()) throw std::runtime_error("there is no canvas named '" + name + "'");
+    tsr::doc::Canvas c = *it;
+    for (const auto& [k, v] : kw) {
+      const std::string key = py::str(k);
+      if (key == "x") c.x = v.cast<double>();
+      else if (key == "y") c.y = v.cast<double>();
+      else if (key == "width") c.width = v.cast<double>();
+      else if (key == "angle") c.angle = v.cast<double>();
+      else if (key == "opacity") c.opacity = v.cast<double>();
+      else if (key == "flip") c.flip = v.cast<bool>();
+      else if (key == "plane") c.plane = v.cast<std::string>();
+      else if (key == "name") c.name = v.cast<std::string>();
+      else throw std::runtime_error("unknown canvas setting '" + key + "'");
+    }
+    if (auto err = activeSession().updateCanvas(name, c); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"), "Change a canvas: x, y, width, angle, opacity, flip, plane, name.");
+  m.def("remove_canvas", [](const std::string& name) {
+    if (auto err = activeSession().removeCanvas(name); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"));
   m.def("timeline_groups", [] {
     py::list out;
     for (const auto& g : activeSession().document().timelineGroups()) {

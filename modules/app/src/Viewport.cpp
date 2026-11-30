@@ -1,4 +1,8 @@
 #include "Viewport.h"
+#include <cstring>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <Image_PixMap.hxx>
+#include <AIS_TexturedShape.hxx>
 #include "Theme.h"
 
 #include <AIS_AnimationCamera.hxx>
@@ -421,6 +425,7 @@ void Viewport::initializeGL() {
     return;
   }
   glReady_ = true;
+  if (!canvases_.empty()) showCanvases();
   if (qEnvironmentVariableIsSet("TSR_VIEW_DEBUG")) {
     int n = 0;
     for (V3d_ListOfLightIterator it(view_->ActiveLightIterator()); it.More(); it.Next(), ++n)
@@ -852,6 +857,42 @@ void Viewport::clearSelection() {
   context_->ClearSelected(false);
   refreshSelectionOverlay();
   redrawAll();
+}
+
+void Viewport::setCanvases(std::vector<CanvasView> canvases) {
+  canvases_ = std::move(canvases);
+  if (glReady_) showCanvases();
+}
+
+void Viewport::showCanvases() {
+  if (context_.IsNull()) return;
+  for (auto& o : canvasObjects_) context_->Remove(o, false);
+  canvasObjects_.clear();
+  for (const auto& c : canvases_) {
+    if (!c.visible || c.image.isNull()) continue;
+    // The image as RGBA, top row first.
+    const QImage img = c.image.convertToFormat(QImage::Format_RGBA8888);
+    Handle(Image_PixMap) pix = new Image_PixMap();
+    if (!pix->InitTrash(Image_Format_RGBA, static_cast<Standard_Size>(img.width()), static_cast<Standard_Size>(img.height())))
+      continue;
+    pix->SetTopDown(true);
+    for (int r = 0; r < img.height(); ++r)
+      std::memcpy(pix->ChangeRow(static_cast<Standard_Size>(r)), img.constScanLine(r), static_cast<size_t>(img.width()) * 4);
+    const gp_Pln pl(c.frame);
+    const TopoDS_Face face = BRepBuilderAPI_MakeFace(pl, -c.width / 2, c.width / 2, -c.height / 2, c.height / 2).Face();
+    Handle(AIS_TexturedShape) shape = new AIS_TexturedShape(face);
+    shape->SetTexturePixMap(pix);
+    shape->SetTextureMapOn();
+    shape->SetTextureRepeat(false, 1, 1);
+    shape->SetTextureScale(true, 1, 1);
+    shape->DisableTextureModulate();
+    shape->SetDisplayMode(3);   // textured
+    shape->SetTransparency(1.0 - std::clamp(c.opacity, 0.05, 1.0));
+    context_->Display(shape, 3, -1, false);
+    context_->Deactivate(shape);
+    canvasObjects_.push_back(shape);
+  }
+  context_->UpdateCurrentViewer();
 }
 
 void Viewport::setBodies(const std::vector<doc::Body>& bodies) {

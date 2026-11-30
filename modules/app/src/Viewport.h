@@ -104,6 +104,17 @@ public:
   QString unavailableReason() const { return reason_; }
 
   void setBodies(const std::vector<doc::Body>& bodies);
+  // Canvases: reference images on planes (INSERT > Canvas), see-through and
+  // never picked. `frame`: the image's centre, its right and its normal.
+  struct CanvasView {
+    QString name;
+    gp_Ax3 frame;
+    double width = 10, height = 10;   // cm
+    double opacity = 0.5;
+    QImage image;
+    bool visible = true;
+  };
+  void setCanvases(std::vector<CanvasView> canvases);
   void setBodyVisible(const QString& name, bool visible);
   bool isBodyVisible(const QString& name) const;
 
@@ -337,6 +348,9 @@ private:
   Handle(AIS_ViewCube) cube_;
 
   std::vector<doc::Body> bodies_;
+  std::vector<CanvasView> canvases_;
+  std::vector<Handle(AIS_InteractiveObject)> canvasObjects_;
+  void showCanvases();
   std::map<std::string, Handle(AIS_Shape)> shapes_;
   std::map<std::string, bool> hidden_;
   std::map<std::string, TopoDS_Shape> overrides_;

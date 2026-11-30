@@ -165,6 +165,18 @@ struct TimelineGroup {
 // Configurations (CONFIGURE panel): design variants in a table. Each column
 // is a user parameter (its expression per row) or a feature's suppression
 // ("Suppressed" / "Unsuppressed" per row, the feature by id).
+// Canvas (INSERT > Canvas): a reference image on a plane, to trace over.
+struct Canvas {
+  std::string name;        // "Canvas1"
+  std::string plane;       // plane spec (XY, Plane1, custom:...)
+  double x = 0, y = 0;     // its centre in the plane (cm)
+  double width = 10;       // cm; the height follows the image's proportions
+  double angle = 0;        // turned in the plane (rad)
+  double opacity = 0.5;    // 0..1
+  bool flip = false;       // mirrored left to right
+  std::string image;       // the image file's bytes, base64
+};
+
 struct ConfigColumn {
   std::string kind;     // "parameter" or "suppress"
   std::string target;   // the parameter's name, or the feature's id
@@ -208,6 +220,8 @@ public:
   // Timeline groups; ids of deleted features are left out when read.
   std::vector<TimelineGroup> timelineGroups() const;
   ConfigTable configurations() const;
+  std::vector<Canvas> canvases() const;
+  void setCanvases(const std::vector<Canvas>& canvases);
   void setConfigurations(const ConfigTable& t);
   void setTimelineGroups(const std::vector<TimelineGroup>& groups);
   std::vector<NamedView> namedViews() const;
