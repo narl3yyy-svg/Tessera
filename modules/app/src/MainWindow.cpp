@@ -1470,6 +1470,11 @@ void MainWindow::showTimelineMenu(const QPoint& pos) {
     m.addSeparator();
   }
   m.addAction(tr("Edit Feature"), this, [this, id] { editFeature(id); });
+  if (f->commandId == doc::kCmdInsert)
+    m.addAction(tr("Update from File"), this, [this, id] {
+      if (auto err = updateInsertFromFile(id); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+      else statusBar()->showMessage(tr("Updated from its file."), 3000);
+    });
   m.addAction(tr("Rename"), this, [this, id, f] {
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Rename"), tr("Name:"), QLineEdit::Normal, qs(f->name), &ok).trimmed();
@@ -1677,6 +1682,18 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
     });
     g->setObjectName(QStringLiteral("browserGround"));
     g->setEnabled(!active_ && !editor_);
+    // A component inserted from a file: read that file again.
+    for (const auto& f : session_.document().features()) {
+      const auto c = f.inputs.find("component");
+      if (f.commandId != doc::kCmdInsert || c == f.inputs.end() || qs(std::get<std::string>(c->second)) != comp) continue;
+      const int id = f.id;
+      QAction* up = m.addAction(tr("Update from File"), this, [this, id] {
+        if (auto err = updateInsertFromFile(id); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+        else statusBar()->showMessage(tr("Updated from its file."), 3000);
+      });
+      up->setObjectName(QStringLiteral("browserUpdateInsert"));
+      up->setEnabled(!active_ && !editor_);
+    }
   }
   if (it->data(0, kViewsFolderRole).toBool() && !active_) {
     QAction* a = m.addAction(icon(QStringLiteral("look-at")), tr("New Named View"));

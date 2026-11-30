@@ -1953,6 +1953,34 @@ QString MainWindow::insertDesign(const QString& path) {
   return qs(session_.run(doc::kCmdInsert, in));
 }
 
+// An inserted file read again: the Insert feature's geometry replaced by the
+// file's as it is now (a design: its bodies), so the design follows the file.
+QString MainWindow::updateInsertFromFile(int featureId) {
+  const auto f = session_.document().feature(featureId);
+  if (!f || f->commandId != doc::kCmdInsert) return tr("That is not an inserted file");
+  const auto src = f->inputs.find("source");
+  const QString path = src == f->inputs.end() ? QString() : qs(std::get<std::string>(src->second));
+  if (path.isEmpty() || !QFileInfo::exists(path)) return tr("The file %1 is not there any more").arg(path);
+  TopoDS_Shape shape;
+  try {
+    if (path.endsWith(QLatin1String(".tsr"), Qt::CaseInsensitive)) {
+      const auto other = doc::Document::load(path.toStdString());
+      BRep_Builder bb;
+      TopoDS_Compound all;
+      bb.MakeCompound(all);
+      for (const auto& b : other->bodies()) bb.Add(all, b.shape);
+      shape = all;
+    } else {
+      shape = kernel::importShape(path.toStdString());
+    }
+  } catch (const std::exception& e) {
+    return qs(e.what());
+  }
+  tsr::Inputs changes;
+  changes["brep"] = kernel::toBrep(shape);
+  return qs(session_.editFeature(featureId, changes));
+}
+
 void MainWindow::insertFile() {
   if (editor_ || active_) return;
   const QString path = QFileDialog::getOpenFileName(

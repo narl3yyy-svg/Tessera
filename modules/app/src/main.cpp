@@ -404,6 +404,17 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (!w.insertDesign(part).isEmpty()) return fail("insert design");
     const auto comp = s.document().component("bracket_part");
     if (s.document().bodies().size() != 2 || !comp || comp->bodies.size() != 1) return fail("inserted component");
+    // The part file changes (a box twice as long): Update from File brings it in.
+    tsr::doc::Session other;
+    other.open(part.toStdString());
+    if (!other.editFeature(other.document().features().front().id, {{"length", 4.0}}).empty()) return fail("edit part file");
+    other.save(part.toStdString());
+    int insertId = 0;
+    for (const auto& f : s.document().features())
+      if (f.commandId == tsr::doc::kCmdInsert) insertId = f.id;
+    if (!w.updateInsertFromFile(insertId).isEmpty()) return fail("update insert");
+    if (std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 4.0) > 1e-9)
+      return fail("insert did not follow its file");
   }
 
   // Incremental Move: a dragged value lands on whole steps.

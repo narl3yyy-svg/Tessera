@@ -168,6 +168,8 @@ public:
   // Insert into this design: another .tsr design's bodies as a component;
   // empty on success, else why not.
   QString insertDesign(const QString& path);
+  // An Insert feature read again from its file; empty on success, else why not.
+  QString updateInsertFromFile(int featureId);
   // A decal (image) on a flat face; empty on success, else why not.
   QString addDecal(const TopoDS_Face& face, const QByteArray& image);
   // A decal's frame on its face as the body is now (nothing if the face is gone).
