@@ -932,6 +932,20 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (std::abs(std::hypot(ax.x - ctr.x, ax.y - ctr.y) - 3.0) > 1e-6) return fail("ellipse major radius");
     ed->undo();   // the rectangle alone, for the extrude below
     if (ed->sketch().entities.size() != 4) return fail("ellipse undo");
+    // 2-Point Circle: its diameter typed.
+    ed->setTool(Tool::TwoPointCircle);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    ed->clickAt(10, 10);
+    ed->hoverAt(11, 10);
+    auto* dia = w.viewport()->findChild<QLineEdit*>(QStringLiteral("hudDiameter"));
+    if (!dia) return fail("2-point circle size box");
+    dia->setText(QStringLiteral("25"));
+    emit dia->textEdited(dia->text());
+    key(dia, Qt::Key_Return);
+    if (ed->sketch().entities.size() != 5 || std::abs(ed->sketch().entities.back().radius - 1.25) > 1e-9)
+      return fail("2-point circle from its size box");
+    ed->undo();
     ed->setTool(Tool::Select);
   }
   if (!w.finishSketch()) return fail("finish rectangle sketch");

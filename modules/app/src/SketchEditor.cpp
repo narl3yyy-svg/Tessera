@@ -3318,6 +3318,7 @@ bool SketchEditor::hudTool() const {
     case Tool::EdgePolygon:
     case Tool::Slot:
     case Tool::Ellipse:
+    case Tool::TwoPointCircle:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3370,6 +3371,7 @@ void SketchEditor::ensureHud() {
     case Tool::EdgePolygon: fields = {{HudField::Length, tr("Length")}, {HudField::Count, tr("Sides")}}; break;
     case Tool::Slot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
     case Tool::Ellipse: fields = {{HudField::Length, tr("Major radius")}, {HudField::Length, tr("Minor radius")}}; break;
+    case Tool::TwoPointCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
@@ -3532,7 +3534,8 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double len = hudLocked(0) ? hudValue(0) : dist;
       return {a.x + ux * len, a.y + uy * len};
     }
-    case Tool::Slot: {
+    case Tool::Slot:
+    case Tool::TwoPointCircle: {
       const double len = hudLocked(0) ? hudValue(0) : dist;
       return {a.x + ux * len, a.y + uy * len};
     }
@@ -3565,6 +3568,9 @@ void SketchEditor::updateHud(double x, double y) {
       break;
     case Tool::Circle:
       live = {{2 * dist, {a.x + dist * 0.7071 + off, a.y + dist * 0.7071 + off}}};
+      break;
+    case Tool::TwoPointCircle:
+      live = {{dist, {(a.x + x) / 2 + off, (a.y + y) / 2 + off}}};
       break;
     case Tool::Ellipse: {
       const Pick& c = steps_.front();
