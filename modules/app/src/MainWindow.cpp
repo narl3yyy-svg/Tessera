@@ -1527,7 +1527,10 @@ void MainWindow::refresh() {
       if (v.image.isNull()) continue;
       if (c.flip) v.image = v.image.flipped(Qt::Horizontal);
       try {
-        const gp_Ax3 plane = d.planeFrame(c.plane);
+        gp_Ax3 plane = d.planeFrame(c.plane);
+        // A decal sits on its face as the body is now.
+        if (!c.face.empty())
+          if (const auto f = decalFrame(c.face)) plane = *f;
         const gp_Pnt centre = sketch::toWorld(plane, c.x, c.y);
         gp_Dir right = plane.XDirection().Rotated(gp_Ax1(centre, plane.Direction()), c.angle);
         v.frame = gp_Ax3(centre, plane.Direction(), right);

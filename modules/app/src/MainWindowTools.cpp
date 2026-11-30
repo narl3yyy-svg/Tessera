@@ -673,16 +673,38 @@ void MainWindow::insertDecal() {
   editCanvas(qs(session_.document().canvases().back().name));
 }
 
-QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
+// A flat face's decal frame: its middle a hundredth of a millimetre in front
+// of it (so the image shows over it), its normal, the surface's X.
+static std::optional<gp_Ax3> faceDecalFrame(const TopoDS_Face& face) {
   BRepAdaptor_Surface surf(face, true);
-  if (surf.GetType() != GeomAbs_Plane) return tr("Decal: the face must be flat");
+  if (surf.GetType() != GeomAbs_Plane) return std::nullopt;
   gp_Dir n = surf.Plane().Axis().Direction();
   if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
   GProp_GProps g;
   BRepGProp::SurfaceProperties(face, g);
-  // A hundredth of a millimetre in front of the face, so it shows over it.
-  const gp_Pnt c = g.CentreOfMass().Translated(gp_Vec(n) * 0.001);
-  const gp_Ax3 frame(c, n, surf.Plane().XAxis().Direction());
+  return gp_Ax3(g.CentreOfMass().Translated(gp_Vec(n) * 0.001), n, surf.Plane().XAxis().Direction());
+}
+
+std::optional<gp_Ax3> MainWindow::decalFrame(const std::string& faceRef) const {
+  const auto bar = faceRef.find('|');
+  if (bar == std::string::npos) return std::nullopt;
+  const auto body = session_.document().body(faceRef.substr(0, bar));
+  if (!body) return std::nullopt;
+  try {
+    const auto faces = kernel::resolveFaces(body->shape, faceRef.substr(bar + 1));
+    if (faces.empty()) return std::nullopt;
+    return faceDecalFrame(TopoDS::Face(faces.front()));
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
+  const auto decal = faceDecalFrame(face);
+  if (!decal) return tr("Decal: the face must be flat");
+  const gp_Ax3 frame = *decal;
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(face, g);
   doc::Canvas canvas;
   for (int i = 1;; ++i) {
     canvas.name = "Decal" + std::to_string(i);
@@ -690,6 +712,15 @@ QString MainWindow::addDecal(const TopoDS_Face& face, const QByteArray& image) {
     if (std::none_of(all.begin(), all.end(), [&](const doc::Canvas& o) { return o.name == canvas.name; })) break;
   }
   canvas.plane = sketch::customPlaneSpec(frame);
+  // The face it lies on, so it follows the body.
+  for (const auto& b : session_.document().bodies())
+    for (TopExp_Explorer x(b.shape, TopAbs_FACE); x.More(); x.Next())
+      if (x.Current().IsSame(face)) {
+        try {
+          canvas.face = b.name + "|" + kernel::completeFaceReferences(b.shape, kernel::faceReference(b.shape, face));
+        } catch (const std::exception&) {
+        }
+      }
   canvas.width = std::max(0.1, 0.5 * std::sqrt(std::abs(g.Mass())));   // half the face's size to start
   canvas.opacity = 1.0;
   canvas.image = image.toBase64().toStdString();

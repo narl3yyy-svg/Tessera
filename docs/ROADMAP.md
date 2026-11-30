@@ -48,7 +48,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Display**: ViewCube ✅ (faces, edges, corners, drag to orbit) · Named Views ✅ · Visual Style ✅ (all six, hidden-line wireframes) · Orthographic / Perspective ✅ · Environment ✅ (four presets) · Ground shadow · Layout grid ✅ (the ground grid)
 
-**Insert**: Insert Mesh / CAD (STEP, IGES, STL, BREP) ✅ · Insert SVG ✅ (paths, shapes, transforms) · Insert DXF ✅ (lines, arcs, circles, polylines with bulges, splines, ellipses) · Canvas ✅ (image on a plane; offset, width, rotation, opacity, mirror) · Decal ✅ (image on a selected flat face) · McMaster-style part libraries (no)
+**Insert**: Insert Mesh / CAD (STEP, IGES, STL, BREP) ✅ · Insert SVG ✅ (paths, shapes, transforms) · Insert DXF ✅ (lines, arcs, circles, polylines with bulges, splines, ellipses) · Canvas ✅ (image on a plane; offset, width, rotation, opacity, mirror) · Decal ✅ (image on a selected flat face; follows it) · McMaster-style part libraries (no)
 
 **Select**: Select ✅ · Selection filters (bodies, faces, edges, vertices) ✅ · Window ✅ · Freeform ✅ · Paint ✅ (SELECT menu or command search) · Select through
 

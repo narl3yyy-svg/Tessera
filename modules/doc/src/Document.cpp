@@ -217,6 +217,7 @@ std::vector<Canvas> Document::canvases() const {
     c.name = nameOf(it.Value());
     c.plane = stringOf(nd, "plane");
     c.image = stringOf(nd, "image");
+    c.face = stringOf(nd, "face");
     auto real = [&](const char* k, double fallback) {
       const TCollection_ExtendedString key(k);
       return nd->HasReal(key) ? nd->GetReal(key) : fallback;
@@ -243,6 +244,7 @@ void Document::setCanvases(const std::vector<Canvas>& canvases) {
     Handle(TDataStd_NamedData) nd = TDataStd_NamedData::Set(l);
     nd->SetString(ext("plane"), ext(c.plane));
     nd->SetString(ext("image"), ext(c.image));
+    if (!c.face.empty()) nd->SetString(ext("face"), ext(c.face));
     nd->SetReal(ext("x"), c.x);
     nd->SetReal(ext("y"), c.y);
     nd->SetReal(ext("width"), c.width);

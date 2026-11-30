@@ -167,6 +167,8 @@ public:
   void insertDecal();              // INSERT > Decal (a flat face selected first)
   // A decal (image) on a flat face; empty on success, else why not.
   QString addDecal(const TopoDS_Face& face, const QByteArray& image);
+  // A decal's frame on its face as the body is now (nothing if the face is gone).
+  std::optional<gp_Ax3> decalFrame(const std::string& faceRef) const;
   void editCanvas(const QString& name);
   // Canvas calibration (from Edit Canvas): scales the canvas about `a` so `a`
   // and `b` (its plane's coordinates, cm) are `realCm` apart; empty or why not.

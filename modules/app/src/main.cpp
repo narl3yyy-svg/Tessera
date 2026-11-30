@@ -321,6 +321,11 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     const auto cv = s.document().canvases();
     if (cv.size() != 1 || cv[0].name != "Decal1" || cv[0].opacity != 1.0) return fail("decal canvas");
     if (std::abs(s.document().planeFrame(cv[0].plane).Location().Z() - 2.001) > 1e-9) return fail("decal height");
+    // The box grows to 30 mm: the decal follows its face up.
+    if (cv[0].face.empty()) return fail("decal face");
+    if (!s.editFeature(s.document().features().front().id, {{"height", 3.0}}).empty()) return fail("decal box edit");
+    const auto moved = w.decalFrame(s.document().canvases()[0].face);
+    if (!moved || std::abs(moved->Location().Z() - 3.001) > 1e-9) return fail("decal did not follow its face");
   }
 
   // ASSEMBLE > Motion Study: the panel's table, scrubbing, and OK keeping it with the design.

@@ -176,6 +176,9 @@ struct Canvas {
   double opacity = 0.5;    // 0..1
   bool flip = false;       // mirrored left to right
   std::string image;       // the image file's bytes, base64
+  // A decal: the body face it lies on ("Body1|<face signature>"), followed
+  // when the body changes (its plane then comes from the face); empty: none.
+  std::string face;
 };
 
 struct ConfigColumn {

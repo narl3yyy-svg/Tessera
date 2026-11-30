@@ -463,9 +463,10 @@ std::string Session::updateCanvas(const std::string& name, const Canvas& c) {
   const auto it = std::find_if(all.begin(), all.end(), [&](const Canvas& o) { return o.name == name; });
   if (it == all.end()) return "there is no canvas named '" + name + "'";
   if (c.width <= 0) return "Canvas: the width must be more than zero";
-  const std::string image = it->image;   // kept when not given
+  const std::string image = it->image, face = it->face;   // kept when not given
   *it = c;
   if (it->image.empty()) it->image = image;
+  if (it->face.empty()) it->face = face;
   auto err = plainEdit(*doc_, "Edit Canvas", [&] { doc_->setCanvases(all); });
   if (err.empty()) notifyChanged();
   return err;
