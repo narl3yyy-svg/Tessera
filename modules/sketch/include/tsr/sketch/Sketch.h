@@ -60,6 +60,9 @@ struct Entity {
   // derivative there, 1 being the natural speed (length 1 = unchanged
   // fullness). Empty: no handles set.
   std::vector<Point> handles;
+  // A conic's rho as typed when it is an expression ("d1 / 20"), evaluated
+  // as the sketch replays; empty: the plain value in `radius`.
+  std::string expression;
   bool isEllipticalArc() const { return type == EntityType::Ellipse && fit.size() == 2; }
 };
 

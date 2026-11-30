@@ -2719,17 +2719,28 @@ void SketchEditor::mouseDoubleClick(QMouseEvent* e) {
     const Hit c = hitEntity(x, y);
     if (c.kind == Hit::Entity && sk_.entities[c.index].type == EntityType::Spline &&
         sk_.entities[c.index].kind == sketch::SplineKind::Conic) {
-      const auto v = askFields(tr("Conic Curve"), {{{tr("Rho (0 to 1)"), QStringLiteral("rho"),
-                                                    QString::number(sk_.entities[c.index].radius)}}});
+      const auto& ent = sk_.entities[c.index];
+      const auto v = askFields(tr("Conic Curve"), {{{tr("Rho (0 to 1, or an expression)"), QStringLiteral("rho"),
+                                                    ent.expression.empty() ? QString::number(ent.radius)
+                                                                           : QString::fromStdString(ent.expression)}}});
       if (v) {
-        bool ok = false;
-        const double rho = (*v)[0].toDouble(&ok);
-        if (!ok || !(rho > 0 && rho < 1)) {
+        const std::string text = (*v)[0].trimmed().toStdString();
+        double rho = 0;
+        try {
+          rho = session_.document().evaluate(text, Unit::None, localDimensions());
+        } catch (const std::exception& err) {
+          emit message(tr("Rho: %1").arg(QString::fromUtf8(err.what())));
+          return;
+        }
+        if (!(rho > 0 && rho < 1)) {
           emit message(tr("Rho must be between 0 and 1 (0.5 is a parabola)."));
           return;
         }
         checkpoint();
         sk_.entities[c.index].radius = rho;
+        bool plain = false;
+        (*v)[0].trimmed().toDouble(&plain);
+        sk_.entities[c.index].expression = plain ? std::string() : text;   // kept, and followed as it replays
         solveAndShow();
       }
       return;

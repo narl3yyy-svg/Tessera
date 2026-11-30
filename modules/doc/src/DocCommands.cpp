@@ -102,6 +102,18 @@ void evaluateDimensions(const Document& doc, sketch::Sketch& s) {
     if (left.size() == pending.size()) throw CommandError(lastError);   // unknown names or a cycle
     pending = std::move(left);
   }
+  // Conics whose rho is an expression.
+  for (auto& e : s.entities) {
+    if (e.type != sketch::EntityType::Spline || e.kind != sketch::SplineKind::Conic || e.expression.empty()) continue;
+    double rho = 0;
+    try {
+      rho = doc.evaluate(e.expression, Unit::None, own);
+    } catch (const DocumentError& err) {
+      throw CommandError("Conic rho '" + e.expression + "': " + err.what());
+    }
+    if (!(rho > 0 && rho < 1)) throw CommandError("Conic rho '" + e.expression + "' must be between 0 and 1");
+    e.radius = rho;
+  }
 }
 
 bool isIdentifier(const std::string& s) {

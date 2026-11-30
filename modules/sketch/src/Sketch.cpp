@@ -342,6 +342,7 @@ std::string Sketch::toJson() const {
       if (e.kind == SplineKind::Conic) {
         je["kind"] = "conic";
         je["rho"] = e.radius;
+        if (!e.expression.empty()) je["rhoexpr"] = e.expression;
       }
       if (e.construction) je["construction"] = true;
       ents.push_back(je);
@@ -429,6 +430,7 @@ Sketch Sketch::fromJson(const std::string& text) {
       }
       e.center = je.value("c", -1);
       e.radius = je.value("r", je.value("rho", 0.0));
+      e.expression = je.value("rhoexpr", std::string());
       e.construction = je.value("construction", false);
       e.projected = je.value("projected", false);
       e.source = je.value("source", std::string{});

@@ -74,7 +74,7 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Splines and conics
 
-- A conic's rho is set when drawn (0.5) and changed by double-clicking the curve; it cannot yet be a dimension or an expression.
+- A conic's rho is set when drawn (0.5) and changed by double-clicking the curve, as a number or an expression (parameters, d1 ...) that it follows; it is not a dimension on the canvas.
 - Control point splines are cubic (fewer frame points: lower degree) and cannot be closed.
 - Tangent handles set a fit point's direction and fullness (handle length); they cannot yet be dimensioned or tied to other curves (no tangent or curvature constraint on a handle).
 - Trimming or breaking a spline makes fit point splines through the original's points on each piece, with the original's directions at the cut; the shape between can shift slightly (a control point spline or conic piece is fitted through points sampled along it). Pieces are not tied to the curves that cut them (as with lines, P5-3).
