@@ -8,6 +8,7 @@
 #include <TDataStd_NamedData.hxx>
 #include <TDataStd_DataMapOfStringString.hxx>
 #include <TDataStd_DataMapIteratorOfDataMapOfStringString.hxx>
+#include <TColStd_DataMapIteratorOfDataMapOfStringInteger.hxx>
 #include <TNaming_Builder.hxx>
 #include <TNaming_NamedShape.hxx>
 #include <Standard_Failure.hxx>
@@ -46,6 +47,7 @@ constexpr int kComponentsTag = 8;
 constexpr int kBodyNamesTag = 9;
 constexpr int kNamedViewsTag = 10;
 constexpr int kFavoritesTag = 11;   // favourite parameters: "list" = "a,b,c"
+constexpr int kGroundedTag = 14;   // NamedData: "<component>" = 1 when grounded
 constexpr int kTimelineGroupsTag = 13;   // name: JSON [{"name", "features": [ids]}]
 constexpr int kBodyLooksTag = 12;   // "color:<body>" = #rrggbb, "material:<body>" = name
 
@@ -197,6 +199,22 @@ void Document::initLayout() {
   doc_->Main().FindChild(kNamedViewsTag, true);
   doc_->Main().FindChild(kFavoritesTag, true);
   doc_->Main().FindChild(kBodyLooksTag, true);
+}
+
+bool Document::isGrounded(const std::string& component) const {
+  Handle(TDataStd_NamedData) nd;
+  const TDF_Label l = doc_->Main().FindChild(kGroundedTag, false);
+  if (l.IsNull() || !l.FindAttribute(TDataStd_NamedData::GetID(), nd)) return false;
+  const TCollection_ExtendedString k = ext(component);
+  return nd->HasInteger(k) && nd->GetInteger(k) != 0;
+}
+
+void Document::setGrounded(const std::string& component, bool grounded) {
+  requireTransaction("setGrounded");
+  const TDF_Label l = doc_->Main().FindChild(kGroundedTag, true);
+  Handle(TDataStd_NamedData) nd;
+  if (!l.FindAttribute(TDataStd_NamedData::GetID(), nd)) nd = TDataStd_NamedData::Set(l);
+  nd->SetInteger(ext(component), grounded ? 1 : 0);
 }
 
 std::vector<TimelineGroup> Document::timelineGroups() const {
@@ -1598,6 +1616,16 @@ std::string Document::replayContext() const {
     for (TDataStd_DataMapIteratorOfDataMapOfStringString it(names->GetStringsContainer()); it.More(); it.Next())
       sorted[utf8(it.Key())] = utf8(it.Value());
     for (const auto& [k, v] : sorted) os << "n " << k << '=' << v << '\n';
+  }
+  {
+    Handle(TDataStd_NamedData) g;
+    const TDF_Label gl = doc_->Main().FindChild(kGroundedTag, false);
+    if (!gl.IsNull() && gl.FindAttribute(TDataStd_NamedData::GetID(), g)) {
+      std::map<std::string, int> sorted;
+      for (TColStd_DataMapIteratorOfDataMapOfStringInteger it(g->GetIntegersContainer()); it.More(); it.Next())
+        sorted[utf8(it.Key())] = it.Value();
+      for (const auto& [k, v] : sorted) os << "g " << k << '=' << v << '\n';
+    }
   }
   return os.str();
 }

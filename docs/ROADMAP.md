@@ -38,7 +38,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ · Bend · Unfold / Refold · Corner relief
 
-**Assemble**: New Component ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin · Rigid Group ✅ · Drive Joints ✅ · Motion Link · Motion Study · Contact Sets
+**Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin · Rigid Group ✅ · Drive Joints ✅ · Motion Link · Motion Study · Contact Sets
 
 **Construct**: Offset Plane ✅ · Plane at Angle ✅ · Midplane ✅ · Plane Along Path ✅ (edges or a sketch curve; proportional or physical) · axes and points picked in the canvas ✅ · Tangent Plane ✅ (cylinders) · Plane through three points ✅ · Plane through two edges ✅ · Plane tangent to face at point ✅ · Axis perpendicular at point ✅ · Axis ✅ (cylinder/cone/torus, edge, two points, two planes) · Point ✅ (vertex, two edges, three planes, centre, edge and plane)
 

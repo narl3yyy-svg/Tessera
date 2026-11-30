@@ -188,6 +188,11 @@ void bindTsr(py::module_& m) {
   m.def("rename_group", [](const std::string& name, const std::string& newName) {
     if (auto err = activeSession().renameGroup(name, newName); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), py::arg("new_name"));
+  m.def("set_grounded", [](const std::string& component, bool grounded) {
+    if (auto err = activeSession().setGrounded(component, grounded); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("component"), py::arg("grounded") = true, "Ground or unground a component (joints then move the other part).");
+  m.def("is_grounded", [](const std::string& component) { return activeSession().document().isGrounded(component); },
+        py::arg("component"));
   m.def("timeline_groups", [] {
     py::list out;
     for (const auto& g : activeSession().document().timelineGroups()) {

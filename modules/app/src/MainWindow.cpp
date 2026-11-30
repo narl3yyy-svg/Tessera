@@ -79,6 +79,7 @@ constexpr int kViewRole = Qt::UserRole + 11;          // a named view: its name 
 constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
 constexpr int kGroupRole = Qt::UserRole + 13;         // a timeline group's folder: its name
 constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed, its feature ids
+constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -600,6 +601,11 @@ void MainWindow::buildRibbon() {
     byId[e.id] = e;
     tabs["Solid"][u.panel].push_back(e);
   }
+  // Menu-only entries: listed last in their panel's menu, not given a button.
+  for (auto& [tab, panels] : tabs)
+    for (auto& [panel, entries] : panels)
+      std::stable_partition(entries.begin(), entries.end(),
+                            [](const Entry& e) { return e.id != QLatin1String(doc::kCmdComponentsFromBodies); });
   {
     // SURFACE: its own tools first, then the solid tools that work on surfaces too.
     auto& surf = tabs["Surface"];
@@ -1511,6 +1517,15 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       if (startSketch(planeSpec)) statusBar()->showMessage(tr("Sketching on %1.").arg(planeSpec), 3000);
     });
   }
+  if (const QString comp = it->data(0, kComponentRole).toString(); !comp.isEmpty()) {
+    const bool grounded = session_.document().isGrounded(comp.toStdString());
+    QAction* g = m.addAction(grounded ? tr("Unground") : tr("Ground"), this, [this, comp, grounded] {
+      if (auto err = session_.setGrounded(comp.toStdString(), !grounded); !err.empty())
+        statusBar()->showMessage(qs(err), 5000);
+    });
+    g->setObjectName(QStringLiteral("browserGround"));
+    g->setEnabled(!active_ && !editor_);
+  }
   if (it->data(0, kViewsFolderRole).toBool() && !active_) {
     QAction* a = m.addAction(icon(QStringLiteral("look-at")), tr("New Named View"));
     a->setObjectName(QStringLiteral("browserNewView"));
@@ -1685,8 +1700,11 @@ void MainWindow::refreshBrowser(const QString& docName) {
     auto* folder = new QTreeWidgetItem(root, {tr("Components (%1)").arg(comps.size())});
     folder->setIcon(0, icon(QStringLiteral("component")));
     for (const auto& c : comps) {
-      auto* it = new QTreeWidgetItem(folder, {qs(c.name)});
+      const bool grounded = d.isGrounded(c.name);
+      auto* it = new QTreeWidgetItem(folder, {grounded ? qs(c.name) + tr("  (grounded)") : qs(c.name)});
       it->setIcon(0, icon(QStringLiteral("component")));
+      it->setData(0, kComponentRole, qs(c.name));
+      if (grounded) it->setToolTip(0, tr("Grounded: joints move the other part"));
       for (const auto& b : c.bodies) {
         auto* bi = new QTreeWidgetItem(it, {qs(b)});
         bi->setIcon(0, icon(QStringLiteral("body")));

@@ -72,6 +72,8 @@ public:
   std::string groupFeatures(const std::vector<int>& ids, const std::string& name = {});
   std::string ungroup(const std::string& group);
   std::string renameGroup(const std::string& group, const std::string& newName);
+  // Ground / unground a component (one undo step; the joints replay).
+  std::string setGrounded(const std::string& component, bool grounded);
 
   bool undo();
   bool redo();

@@ -167,12 +167,12 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] Drag the timeline marker back to insert a feature earlier, then forward again (Day 7).
 - [x] Select a feature in the timeline and press Delete (Day 20); right-click > Edit Profile Sketch.
 - [x] Rigid Group: click a component in each; they move as one and cannot be jointed to each other; listed under Joints in the Browser.
-- [ ] Ground / Unground components (thumbtack in the Browser); drag components in the canvas; As-Built Joint (Shift+J); joint limits with drag flags; right-click a joint > Animate / Lock (Day 23).
+- [x] Ground / Unground components (Browser right-click; marked "grounded"); drag components in the canvas; As-Built Joint (Shift+J); joint limits with drag flags; right-click a joint > Animate / Lock (Day 23).
 - [x] V hides / shows the selected bodies, or the Browser item (Day 6).
 - [ ] Shift-click a range of bodies in the Browser (Day 7).
 - [x] Appearance (A): a swatch onto a body or onto selected faces (Days 2, 7, 9); click to paint rather than drag.
 - [ ] Insert > Canvas (reference image) with Calibrate (Day 2).
-- [ ] Capture Design History on an imported STEP file; Create Components from Bodies (Day 10).
+- [ ] Capture Design History on an imported STEP file (Create Components from Bodies: done) (Day 10).
 
 ### Interface
 - [x] Space repeats the last command; in a sketch, the last sketch tool after Esc (Day 11).

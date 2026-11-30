@@ -248,6 +248,16 @@ std::string Session::renameGroup(const std::string& group, const std::string& ne
   return err;
 }
 
+std::string Session::setGrounded(const std::string& component, bool grounded) {
+  if (!doc_->component(component)) return "there is no component named '" + component + "'";
+  auto err = plainEdit(*doc_, grounded ? "Ground" : "Unground", [&] {
+    doc_->setGrounded(component, grounded);
+    doc_->recompute(commands_);
+  });
+  if (err.empty()) notifyChanged();
+  return err;
+}
+
 std::string Session::addNamedView(const NamedView& v) {
   auto err = plainEdit(*doc_, "New Named View", [&] { doc_->addNamedView(v); });
   if (err.empty()) notifyChanged();

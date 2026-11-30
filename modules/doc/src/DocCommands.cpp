@@ -3933,6 +3933,59 @@ private:
 // together, so a joint moving one moves them all, and they cannot be jointed
 // to each other. Picks are bodies (each stands for its component) or
 // component names.
+// Create Components from Bodies: each body not yet in a component becomes
+// one (named after the body), as in the familiar right-click command.
+class ComponentsFromBodies final : public Command {
+public:
+  ComponentsFromBodies() {
+    commonDef(def_, kCmdComponentsFromBodies, "Create Components from Bodies",
+              "Makes a component of each body (all bodies not yet in a component, or the ones clicked).", "component",
+              "Assemble");
+    def_.inputs = {{.id = "bodies", .label = "Bodies", .tooltip = "Empty: every body not in a component.",
+                    .type = InputType::Bodies, .defaultValue = std::string{}, .optional = true}};
+  }
+  const CommandDef& def() const override { return def_; }
+  static std::vector<std::string> targets(const Document& doc, const Inputs& in) {
+    std::vector<std::string> names = splitNames(getString(in, "bodies"));
+    if (names.empty())
+      for (const auto& b : doc.bodies())
+        if (!doc.componentOfBody(b.name)) names.push_back(b.name);
+    return names;
+  }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    const Document& doc = docOf(ctx);
+    const auto names = targets(doc, in);
+    if (names.empty()) return "Bodies: every body is already in a component";
+    for (const auto& n : names)
+      if (!doc.body(n)) return "Bodies: '" + n + "' does not exist";
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override {
+    std::string joined;
+    for (const auto& n : targets(docOf(ctx), in)) joined += (joined.empty() ? "" : ";") + n;
+    in["bodies"] = joined;
+  }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    for (const auto& n : splitNames(getString(in, "bodies"))) {
+      if (!doc.body(n)) throw CommandError("Bodies: '" + n + "' does not exist");
+      for (auto c : doc.components()) {   // a body belongs to one component
+        if (c.rigid) continue;
+        const auto before = c.bodies.size();
+        std::erase(c.bodies, n);
+        if (c.bodies.size() != before) doc.setComponent(c);
+      }
+      // Named after the body (Body1 -> Body1_Component) unless that is taken.
+      std::string name = n + "_Component";
+      if (doc.component(name)) name = doc.nextComponentName();
+      doc.setComponent({name, {n}});
+    }
+  }
+
+private:
+  CommandDef def_;
+};
+
 class RigidGroup final : public Command {
 public:
   RigidGroup() {
@@ -4206,6 +4259,8 @@ public:
     if (!c1) return "Component 1: " + b1 + " is not in a component (use New Component first)";
     const auto c2 = doc.componentOfBody(b2);
     if (c2 == c1) return "Component 2: pick a different component";
+    if (doc.isGrounded(*c1) && (!c2 || doc.isGrounded(*c2)))
+      return "Component 1: " + *c1 + " is grounded and so is the other part; unground one of them";
     if (c2) {
       const auto locked = doc.lockedWith(*c1);
       if (std::find(locked.begin(), locked.end(), *c2) != locked.end())
@@ -4305,6 +4360,13 @@ private:
     gp_Trsf total = move;
     total.Multiply(rot);
     total.Multiply(place);
+    // Component 1 grounded: component 2 moves the opposite way instead.
+    if (doc.isGrounded(*c1)) {
+      const auto c2 = doc.componentOfBody(b.body);
+      if (!c2 || doc.isGrounded(*c2))
+        throw CommandError("Component 1: " + *c1 + " is grounded and so is the other part; unground one of them");
+      return {*c2, total.Inverted()};
+    }
     return {*c1, total};
   }
   CommandDef def_;
@@ -5294,6 +5356,7 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<RibWeb>(true));
   registry.add(std::make_unique<Joint>(true));
   registry.add(std::make_unique<RigidGroup>());
+  registry.add(std::make_unique<ComponentsFromBodies>());
   registry.add(std::make_unique<Emboss>());
   registry.add(std::make_unique<BoundaryFill>());
   registry.add(std::make_unique<ReplaceFace>());

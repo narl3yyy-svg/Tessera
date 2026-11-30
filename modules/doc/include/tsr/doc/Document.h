@@ -266,6 +266,10 @@ public:
   void setComponent(const Component& c);
   std::string nextComponentName() const;
   std::optional<std::string> componentOfBody(const std::string& body) const;
+  // Grounded components never move: a joint moves the other part instead.
+  // Kept by name outside the timeline, as appearances are.
+  bool isGrounded(const std::string& component) const;
+  void setGrounded(const std::string& component, bool grounded);
   // `component` and every component locked to it by Rigid Groups (directly
   // or through other groups), `component` first.
   std::vector<std::string> lockedWith(const std::string& component) const;
