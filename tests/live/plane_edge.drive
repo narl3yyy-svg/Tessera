@@ -1,0 +1,17 @@
+# Live: Plane at Angle about an edge clicked in the canvas (the box's top front
+# edge), turned 90 degrees: the plane goes through the edge.
+waitfor tsr.primitive.box
+wait 600
+waitfor commandSearch
+click commandSearch
+type Plane at Angle
+key Return
+waitfor panelOk
+wait 400
+choose axis 2
+wait 300
+wclick 10 0 10
+wait 500
+shot /tmp/live_plane_edge.png
+click panelOk
+wait 800

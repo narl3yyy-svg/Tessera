@@ -2930,7 +2930,14 @@ public:
       def_.inputs.push_back({.id = "distance", .label = "Distance", .tooltip = {}, .type = InputType::Real,
                              .defaultValue = 1.0, .unit = Unit::Millimeter});
     if (kind == Kind::Angle) {
-      def_.inputs.push_back(choice("axis", "Axis", {"Plane X axis", "Plane Y axis"}, "Axis of the plane to turn about."));
+      // About an edge the plane starts on a face beside it: no plane to pick
+      // (and the click goes to the edge).
+      def_.inputs.back().visibleWhen = "axis=Plane X axis|Plane Y axis";
+      def_.inputs.push_back(choice("axis", "Axis", {"Plane X axis", "Plane Y axis", "Edge or axis"},
+                                   "What to turn about: an axis of the plane, or a straight edge or axis clicked in "
+                                   "the canvas (the new plane goes through it)."));
+      def_.inputs.push_back({.id = "line", .label = "Edge", .tooltip = "A straight body edge, a construction axis or X / Y / Z.",
+                             .type = InputType::Axis, .defaultValue = std::string("X"), .visibleWhen = "axis=Edge or axis"});
       def_.inputs.push_back({.id = "angle", .label = "Angle", .tooltip = {}, .type = InputType::Real,
                              .defaultValue = 0.7853981633974483, .unit = Unit::Degree});
     }
@@ -2949,6 +2956,15 @@ public:
   void prepare(Inputs& in, CommandContext& ctx) const override {
     if (getString(in, "name").empty()) in["name"] = docOf(ctx).nextPlaneName();
     completeFacePlanes(in, docOf(ctx));
+    // A clicked edge: its signature, so the plane finds it again on replay.
+    if (in.count("line"))
+      if (const std::string spec = getString(in, "line"); spec.rfind("edge:", 0) == 0)
+        if (const auto bar = spec.find('|'); bar != std::string::npos)
+          if (const auto b = docOf(ctx).body(spec.substr(5, bar - 5))) try {
+              in["line"] = spec.substr(0, bar + 1) + kernel::completeEdgeReferences(b->shape, spec.substr(bar + 1));
+            } catch (const kernel::KernelError& e) {
+              throw CommandError(std::string("Edge: ") + e.what());
+            }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
@@ -2959,9 +2975,30 @@ public:
 
 private:
   gp_Ax3 frame(const Document& doc, const Inputs& in) const {
-    gp_Ax3 f = planeOf(doc, in);
+    const bool aboutLine = kind_ == Kind::Angle && getString(in, "axis") == "Edge or axis";
+    gp_Ax3 f = aboutLine ? startAtLine(doc, getString(in, "line")) : planeOf(doc, in);
     if (kind_ == Kind::Offset) {
       f.Translate(gp_Vec(f.Direction()) * getReal(in, "distance"));
+    } else if (kind_ == Kind::Angle && getString(in, "axis") == "Edge or axis") {
+      // Through the line: it starts square to the plane's normal as far as the
+      // line allows (on a face along one of its edges: the face itself), then
+      // turns about the line.
+      gp_Ax1 line;
+      try {
+        line = doc.axisFrame(getString(in, "line"));
+      } catch (const DocumentError& e) {
+        throw CommandError(std::string("Edge: ") + e.what());
+      }
+      const gp_Vec d(line.Direction());
+      gp_Vec n(f.Direction());
+      n -= d * n.Dot(d);
+      if (n.Magnitude() < 1e-6) {   // the line runs along the plane's normal: start from its X axis
+        n = gp_Vec(f.XDirection());
+        n -= d * n.Dot(d);
+        if (n.Magnitude() < 1e-6) n = gp_Vec(f.YDirection()) - d * gp_Vec(f.YDirection()).Dot(d);
+      }
+      f = gp_Ax3(line.Location(), gp_Dir(n), line.Direction());
+      f.Rotate(line, getReal(in, "angle"));
     } else if (kind_ == Kind::Angle) {
       const gp_Dir axis = getString(in, "axis") == "Plane Y axis" ? f.YDirection() : f.XDirection();
       f.Rotate(gp_Ax1(f.Location(), axis), getReal(in, "angle"));
@@ -2972,6 +3009,31 @@ private:
       f.Translate(gp_Vec(f.Direction()) * (d / 2));
     }
     return f;
+  }
+  // Where a plane about a line starts: a body edge's first flat face beside
+  // it (the plane then lies on that face at 0 degrees); otherwise the ground.
+  static gp_Ax3 startAtLine(const Document& doc, const std::string& spec) {
+    if (spec.rfind("edge:", 0) == 0)
+      if (const auto bar = spec.find('|'); bar != std::string::npos)
+        if (const auto b = doc.body(spec.substr(5, bar - 5))) try {
+            const auto edges = kernel::resolveEdges(b->shape, spec.substr(bar + 1));
+            if (!edges.empty())
+              for (TopExp_Explorer fx(b->shape, TopAbs_FACE); fx.More(); fx.Next()) {
+                bool has = false;
+                for (TopExp_Explorer ex(fx.Current(), TopAbs_EDGE); ex.More() && !has; ex.Next())
+                  has = ex.Current().IsSame(edges.front());
+                if (!has) continue;
+                const TopoDS_Face face = TopoDS::Face(fx.Current());
+                BRepAdaptor_Surface surf(face, true);
+                if (surf.GetType() != GeomAbs_Plane) continue;
+                gp_Ax3 frame = surf.Plane().Position();
+                if (face.Orientation() == TopAbs_REVERSED)
+                  frame = gp_Ax3(frame.Location(), frame.Direction().Reversed(), frame.XDirection());
+                return frame;
+              }
+          } catch (const kernel::KernelError&) {
+          }
+    return gp_Ax3();
   }
   Kind kind_;
   CommandDef def_;
