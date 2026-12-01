@@ -71,6 +71,8 @@
 
 namespace tsr::app {
 
+unsigned long glxWindowForCurrentContext();  // GlxSurface.cpp
+
 namespace {
 
 // QOpenGLWidget renders into its own FBO; OCCT must draw into that one
@@ -428,10 +430,10 @@ void Viewport::setPanTool(bool on) {
 }
 
 Aspect_Drawable Viewport::nativeDrawable() {
-  // The widget's own X window. OCCT may warn that its visual has no depth
-  // buffer; that is harmless because it renders into Qt's FBO (wrapped in
-  // paintGL), not into the window.
-  return static_cast<Aspect_Drawable>(winId());
+  // A hidden window made from the current context's own config (see
+  // GlxSurface.cpp). Not this widget's winId(): its visual need not match the
+  // context, which Mesa tolerates and the NVIDIA driver crashes on.
+  return static_cast<Aspect_Drawable>(glxWindowForCurrentContext());
 }
 
 Graphic3d_Vec2i Viewport::toPixels(const QPointF& p) const {
@@ -445,6 +447,10 @@ void Viewport::initializeGL() {
   Handle(OpenGl_Context) gl = new OpenGl_Context();
   if (!gl->Init(core)) {
     reason_ = tr("3D view unavailable: OCCT could not use the OpenGL context.");
+    return;
+  }
+  if (nativeDrawable() == 0) {
+    reason_ = tr("3D view unavailable: no X window matches the OpenGL context.");
     return;
   }
   Handle(Aspect_NeutralWindow) win = Handle(Aspect_NeutralWindow)::DownCast(view_->Window());

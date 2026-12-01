@@ -29,10 +29,13 @@ add_executable(tessera
   src/Theme.h
   src/Icons.h
   src/Viewport.cpp
+  src/GlxSurface.cpp
   src/Viewport.h
   src/DrawingWindow.cpp
   src/DrawingWindow.h)
-target_link_libraries(tessera PRIVATE tsr::api Qt6::Widgets Qt6::OpenGLWidgets TKV3d TKOpenGl TKService TKMesh TKHLR TKTopAlgo TKG3d TKGeomBase)
+find_package(OpenGL REQUIRED COMPONENTS GLX)
+find_package(X11 REQUIRED)
+target_link_libraries(tessera PRIVATE tsr::api Qt6::Widgets Qt6::OpenGLWidgets OpenGL::GLX X11::X11 TKV3d TKOpenGl TKService TKMesh TKHLR TKTopAlgo TKG3d TKGeomBase)
 
 include(GNUInstallDirs)
 install(TARGETS tessera tessera-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
