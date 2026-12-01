@@ -4,6 +4,7 @@
 #include "CommandDialog.h"
 #include "Icons.h"
 #include "MainWindow.h"
+#include "TimelineBar.h"
 
 #include <QDateTime>
 #include <QCursor>

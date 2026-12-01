@@ -25,6 +25,7 @@
 #include "Icons.h"
 #include "Theme.h"
 #include "SketchEditor.h"
+#include "TimelineBar.h"
 #include "Viewport.h"
 
 #include "tsr/doc/DocCommands.h"
@@ -88,11 +89,8 @@ constexpr int kParametersRole = Qt::UserRole + 6;
 constexpr int kPlaneRole = Qt::UserRole + 7;
 constexpr int kOriginRole = Qt::UserRole + 8;   // an origin plane: its spec ("XY")
 constexpr int kSketchLockedRole = Qt::UserRole + 9;   // a fully defined sketch
-constexpr int kMarkerRole = Qt::UserRole + 10;        // the timeline's history marker
 constexpr int kViewRole = Qt::UserRole + 11;          // a named view: its name ("TOP" ... or the design's)
 constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
-constexpr int kGroupRole = Qt::UserRole + 13;         // a timeline group's folder: its name
-constexpr int kGroupMembersRole = Qt::UserRole + 14;  // ... and, when collapsed, its feature ids
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
 constexpr int kSelectionSetRole = Qt::UserRole + 17;  // a selection set in the Browser: its name
@@ -246,69 +244,90 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   browserDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
   addDockWidget(Qt::LeftDockWidgetArea, browserDock);
 
-  // Timeline.
-  timeline_ = new QListWidget;
-  timeline_->setObjectName(QStringLiteral("timeline"));
-  // Left to right, icons only; features and the history marker can be
-  // dragged to reorder or roll back, as in the familiar timeline.
-  timeline_->setViewMode(QListView::ListMode);
-  timeline_->setFlow(QListView::LeftToRight);
-  timeline_->setWrapping(false);
-  timeline_->setIconSize(QSize(28, 28));
-  timeline_->setSpacing(3);
-  // Dragging is done here (see timelineDrag): a blue bar shows where the
-  // feature or the marker goes, and the drop is applied as one undo step.
-  timeline_->setDragDropMode(QAbstractItemView::NoDragDrop);
-  timeline_->setSelectionMode(QAbstractItemView::ExtendedSelection);   // Ctrl / Shift: several, to group
-  timeline_->viewport()->installEventFilter(this);
-  timelineDropBar_ = new QFrame(timeline_->viewport());
-  timelineDropBar_->setStyleSheet(QStringLiteral("background:#2f8fe8;"));
-  timelineDropBar_->hide();
-  timeline_->setFixedHeight(52);
-  timeline_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  timeline_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  timeline_->setContextMenuPolicy(Qt::CustomContextMenu);
-  timeline_->setAccessibleName(tr("Timeline"));
-  connect(timeline_, &QListWidget::itemDoubleClicked, this,
-          [this](QListWidgetItem* it) {
-            if (const QString g = it->data(kGroupRole).toString(); !g.isEmpty()) {   // a group opens or closes
-              if (!expandedGroups_.remove(g)) expandedGroups_.insert(g);
-              refreshTimeline();
-              return;
-            }
-            if (!it->data(kMarkerRole).toBool()) editFeature(it->data(kFeatureIdRole).toInt());
-          });
-  connect(timeline_, &QListWidget::customContextMenuRequested, this, &MainWindow::showTimelineMenu);
+  // Timeline: drawn as the familiar one (TimelineBar.cpp). Features and the
+  // history marker are dragged there; the marker rolls the design live.
+  timeline_ = new TimelineBar;
+  timeline_->setFixedHeight(54);
+  connect(timeline_, &TimelineBar::entryDoubleClicked, this, [this](int i) {
+    const TimelineBar::Entry& e = timeline_->entry(i);
+    if (e.kind == TimelineBar::Entry::Group) {   // a group opens or closes
+      if (!expandedGroups_.remove(e.name)) expandedGroups_.insert(e.name);
+      refreshTimeline();
+    } else if (e.kind == TimelineBar::Entry::Feature && !active_ && !editor_) {
+      editFeature(e.featureId);
+    }
+  });
+  connect(timeline_, &TimelineBar::menuRequested, this, &MainWindow::showTimelineMenu);
+  connect(timeline_, &TimelineBar::moveRequested, this, &MainWindow::applyTimelineMove);
+  connect(timeline_, &TimelineBar::hoveredFeature, this, &MainWindow::timelineHover);
   // While a pattern wants features, a click on the timeline picks one.
-  connect(timeline_, &QListWidget::itemClicked, this, [this](QListWidgetItem* it) {
+  connect(timeline_, &TimelineBar::entryClicked, this, [this](int i) {
     if (!active_ || !active_->wantsFeatures()) return;
-    if (const auto f = session_.document().feature(it->data(kFeatureIdRole).toInt())) {
+    if (const auto f = session_.document().feature(timeline_->entry(i).featureId)) {
       active_->toggleFeature(qs(f->name));
       updateDragArrow();
     }
   });
-  // Playback, as the familiar timeline: to the start, a step back, a step
-  // forward, to the end (they move the history marker).
+  connect(timeline_, &TimelineBar::markerDragStarted, this, [this] {
+    setTimelinePlaying(false);
+    if (active_ || editor_) return;
+    if (auto err = session_.beginHistoryScrub(); !err.empty()) statusBar()->showMessage(qs(err), 4000);
+  });
+  connect(timeline_, &TimelineBar::markerDragMoved, this, [this](int marker) {
+    if (!session_.historyScrubbing()) return;
+    if (auto err = session_.scrubHistory(marker); !err.empty()) statusBar()->showMessage(qs(err), 4000);
+  });
+  connect(timeline_, &TimelineBar::markerDragEnded, this, [this](bool keep) {
+    if (session_.historyScrubbing()) session_.endHistoryScrub(keep);
+  });
+  // Playback, as the familiar timeline: to the start, a step back, play, a
+  // step forward, to the end (they move the history marker).
+  playTimer_ = new QTimer(this);
+  playTimer_->setInterval(450);
+  connect(playTimer_, &QTimer::timeout, this, [this] {
+    const int total = static_cast<int>(session_.document().features().size());
+    const int now = session_.document().historyMarker();
+    if (now >= total || !session_.historyScrubbing()) {
+      setTimelinePlaying(false);
+      return;
+    }
+    if (auto err = session_.scrubHistory(now + 1); !err.empty()) {
+      statusBar()->showMessage(qs(err), 4000);
+      setTimelinePlaying(false);
+    }
+  });
   auto* timelineBox = new QWidget;
   auto* timelineRow = new QHBoxLayout(timelineBox);
   timelineRow->setContentsMargins(0, 0, 0, 0);
   timelineRow->setSpacing(1);
-  const std::pair<const char*, const char*> steps[] = {{"timeline.start", "\u23EE"}, {"timeline.back", "\u23F4"},
-                                                       {"timeline.forward", "\u23F5"}, {"timeline.end", "\u23ED"}};
-  const char* tips[] = {QT_TR_NOOP("Go to the start"), QT_TR_NOOP("Step back"), QT_TR_NOOP("Step forward"),
-                        QT_TR_NOOP("Go to the end")};
-  for (int i = 0; i < 4; ++i) {
+  const std::pair<const char*, const char*> steps[] = {{"timeline.start", "\u23EE"},
+                                                       {"timeline.back", "\u23F4"},
+                                                       {"timeline.play", "\u25B6"},
+                                                       {"timeline.forward", "\u23F5"},
+                                                       {"timeline.end", "\u23ED"}};
+  const char* tips[] = {QT_TR_NOOP("Go to the start"), QT_TR_NOOP("Step back"), QT_TR_NOOP("Play"),
+                        QT_TR_NOOP("Step forward"), QT_TR_NOOP("Go to the end")};
+  for (int i = 0; i < 5; ++i) {
     auto* b = new QToolButton;
     b->setObjectName(QString::fromLatin1(steps[i].first));
     b->setText(QString::fromUtf8(steps[i].second));
     b->setToolTip(tr(tips[i]));
     b->setAutoRaise(true);
     b->setFixedSize(24, 40);
-    connect(b, &QToolButton::clicked, this, [this, i] {
+    if (i == 2) {
+      playButton_ = b;
+      b->setCheckable(true);
+      connect(b, &QToolButton::toggled, this, [this](bool on) { setTimelinePlaying(on); });
+      timelineRow->addWidget(b);
+      continue;
+    }
+    const int step = i < 2 ? i : i - 1;   // 0 start, 1 back, 2 forward, 3 end
+    connect(b, &QToolButton::clicked, this, [this, step] {
+      setTimelinePlaying(false);
       if (editor_ || active_) return;
       const int total = static_cast<int>(session_.document().features().size());
       const int now = session_.document().historyMarker();
-      const int to = i == 0 ? 0 : i == 1 ? std::max(0, now - 1) : i == 2 ? std::min(total, now + 1) : total;
+      const int to = step == 0 ? 0 : step == 1 ? std::max(0, now - 1) : step == 2 ? std::min(total, now + 1) : total;
       if (to == now) return;
       if (auto err = session_.rollHistory(to); !err.empty()) statusBar()->showMessage(qs(err), 5000);
     });
@@ -1135,11 +1154,13 @@ void MainWindow::buildShortcuts() {
   add(QKeySequence(Qt::Key_Delete), [this] {
     if (editor_) {
       editor_->deleteSelection();
-    } else if (!active_ && timeline_->hasFocus() && timeline_->currentItem() &&
-               timeline_->currentItem()->data(kGroupRole).toString().isEmpty()) {
-      // A feature selected in the timeline (undo brings it back).
-      const int id = timeline_->currentItem()->data(kFeatureIdRole).toInt();
-      if (auto err = session_.deleteFeature(id); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    } else if (!active_ && timeline_->hasFocus() && !timeline_->selectedFeatureIds().isEmpty()) {
+      // The features selected in the timeline (undo brings them back).
+      for (int id : timeline_->selectedFeatureIds())
+        if (auto err = session_.deleteFeature(id); !err.empty()) {
+          statusBar()->showMessage(qs(err), 5000);
+          break;
+        }
     }
   });
   // Sketch tool keys, active only in sketch mode.
@@ -1293,7 +1314,6 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     auto* me = static_cast<QMouseEvent*>(e);
     if (me->button() == Qt::LeftButton && calibrationClick(me->position())) return true;
   }
-  if (timeline_ && watched == timeline_->viewport() && timelineDrag(e)) return true;
   if (watched == viewport_ && (e->type() == QEvent::Resize || e->type() == QEvent::Show) && navBar_) {
     navBar_->adjustSize();
     navBar_->move((viewport_->width() - navBar_->width()) / 2, viewport_->height() - navBar_->height() - 10);
@@ -1606,22 +1626,23 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
   return m;
 }
 
-void MainWindow::showTimelineMenu(const QPoint& pos) {
-  QListWidgetItem* it = timeline_->itemAt(pos);
-  if (!it) return;
+void MainWindow::showTimelineMenu(int index, const QPoint& globalPos) {
+  if (index < 0) return;
+  const TimelineBar::Entry& entry = timeline_->entry(index);
   const int markerPos = session_.document().historyMarker();
   const int total = static_cast<int>(session_.document().features().size());
-  if (it->data(kMarkerRole).toBool()) {
+  if (entry.kind == TimelineBar::Entry::Marker) {
     QMenu m(this);
     m.addAction(tr("Roll to End"), this, [this, total] {
       if (auto err = session_.rollHistory(total); !err.empty()) statusBar()->showMessage(qs(err), 5000);
     })->setEnabled(!active_ && markerPos < total);
-    m.exec(timeline_->viewport()->mapToGlobal(pos));
+    m.exec(globalPos);
     return;
   }
-  if (const QString g = it->data(kGroupRole).toString(); !g.isEmpty()) {
+  if (entry.kind == TimelineBar::Entry::Group) {
+    const QString g = entry.name;
     QMenu m(this);
-    const bool open = expandedGroups_.contains(g);
+    const bool open = !entry.collapsed;
     m.addAction(open ? tr("Collapse Group") : tr("Expand Group"), this, [this, g, open] {
       if (open) expandedGroups_.remove(g);
       else expandedGroups_.insert(g);
@@ -1640,18 +1661,16 @@ void MainWindow::showTimelineMenu(const QPoint& pos) {
       if (auto err = session_.ungroup(g.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
     });
     for (QAction* a : m.actions()) a->setEnabled(!active_ || a == m.actions().front());
-    m.exec(timeline_->viewport()->mapToGlobal(pos));
+    m.exec(globalPos);
     return;
   }
-  const int id = it->data(kFeatureIdRole).toInt();
+  const int id = entry.featureId;
   const auto f = session_.document().feature(id);
   if (!f) return;
   QMenu m(this);
   // Several features selected: Create Group, as the familiar timeline.
   std::vector<int> picked;
-  for (QListWidgetItem* s : timeline_->selectedItems())
-    if (!s->data(kMarkerRole).toBool() && s->data(kGroupRole).toString().isEmpty())
-      picked.push_back(s->data(kFeatureIdRole).toInt());
+  for (int sid : timeline_->selectedFeatureIds()) picked.push_back(sid);
   if (picked.size() >= 2 && std::find(picked.begin(), picked.end(), id) != picked.end()) {
     m.addAction(tr("Create Group"), this, [this, picked] {
       if (auto err = session_.groupFeatures(picked); !err.empty()) statusBar()->showMessage(qs(err), 5000);
@@ -1703,8 +1722,17 @@ void MainWindow::showTimelineMenu(const QPoint& pos) {
   m.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), tr("Delete"), this, [this, id] {
     if (auto err = session_.deleteFeature(id); !err.empty()) statusBar()->showMessage(qs(err), 5000);
   });
+  if (picked.size() >= 2 && std::find(picked.begin(), picked.end(), id) != picked.end()) {
+    m.addAction(tr("Delete %1 Features").arg(picked.size()), this, [this, picked] {
+      for (int pid : picked)
+        if (auto err = session_.deleteFeature(pid); !err.empty()) {
+          statusBar()->showMessage(qs(err), 5000);
+          break;
+        }
+    });
+  }
   for (QAction* a : m.actions()) a->setEnabled(!active_);
-  m.exec(timeline_->viewport()->mapToGlobal(pos));
+  m.exec(globalPos);
 }
 
 // ---------------------------------------------------------------------------
@@ -2443,82 +2471,25 @@ void MainWindow::refreshBrowser(const QString& docName) {
   params->setExpanded(true);
 }
 
-// Where a drop at x goes: the number of items whose centre is left of x.
-int MainWindow::timelineSlot(int x) const {
-  int slot = 0;
-  for (int i = 0; i < timeline_->count(); ++i)
-    if (timeline_->visualItemRect(timeline_->item(i)).center().x() < x) slot = i + 1;
-  return slot;
-}
-
-// Press, drag past the start distance, release: the item moves to the slot
-// under the pointer. Returns true when the event was used.
-bool MainWindow::timelineDrag(QEvent* e) {
-  // Only mouse events are cast (every other event passes through here too).
-  if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseMove &&
-      e->type() != QEvent::MouseButtonRelease)
-    return false;
-  auto* me = static_cast<QMouseEvent*>(e);
-  switch (e->type()) {
-    case QEvent::MouseButtonPress:
-      timelineDragRow_ = -1;
-      timelineDragging_ = false;
-      if (me->button() == Qt::LeftButton)
-        if (QListWidgetItem* it = timeline_->itemAt(me->position().toPoint())) {
-          timelineDragRow_ = timeline_->row(it);
-          timelineDragStart_ = me->position().toPoint();
-        }
-      return false;
-    case QEvent::MouseMove: {
-      if (timelineDragRow_ < 0 || !(me->buttons() & Qt::LeftButton)) return false;
-      const QPoint p = me->position().toPoint();
-      if (!timelineDragging_ && (p - timelineDragStart_).manhattanLength() < QApplication::startDragDistance())
-        return false;
-      timelineDragging_ = true;
-      const int slot = timelineSlot(p.x());
-      int x = 0;
-      if (slot < timeline_->count()) x = timeline_->visualItemRect(timeline_->item(slot)).left() - 2;
-      else if (timeline_->count() > 0) x = timeline_->visualItemRect(timeline_->item(timeline_->count() - 1)).right() + 1;
-      timelineDropBar_->setGeometry(x, 2, 3, timeline_->viewport()->height() - 4);
-      timelineDropBar_->show();
-      timelineDropBar_->raise();
-      timeline_->viewport()->setCursor(Qt::ClosedHandCursor);
-      return true;
-    }
-    case QEvent::MouseButtonRelease: {
-      const bool dragged = timelineDragging_ && me->button() == Qt::LeftButton;
-      const int from = timelineDragRow_;
-      timelineDragRow_ = -1;
-      timelineDragging_ = false;
-      timelineDropBar_->hide();
-      timeline_->viewport()->unsetCursor();
-      if (!dragged || from < 0) return false;
-      int to = timelineSlot(me->position().toPoint().x());
-      if (to > from) --to;   // after taking the item out
-      if (to != from) QTimer::singleShot(0, this, [this, from, to] { applyTimelineFromList(from, to); });
-      return true;
-    }
-    default:
-      return false;
-  }
-}
-
-// The timeline after moving row `from` to row `to`: feature order and where
-// the marker is; refused (and the list restored) if a feature would break.
-void MainWindow::applyTimelineFromList(int from, int to) {
-  std::vector<QListWidgetItem*> items;
-  for (int i = 0; i < timeline_->count(); ++i) items.push_back(timeline_->item(i));
-  if (from < 0 || from >= static_cast<int>(items.size())) return;
-  QListWidgetItem* moved = items[from];
-  items.erase(items.begin() + from);
-  items.insert(items.begin() + std::clamp(to, 0, static_cast<int>(items.size())), moved);
+// The timeline after moving the entries `indices` to before entry `slot`:
+// feature order and where the marker is; refused (and the bar restored) if a
+// feature would break.
+void MainWindow::applyTimelineMove(const QList<int>& indices, int slot) {
+  std::vector<int> rest, moved;
+  for (int i = 0; i < timeline_->count(); ++i) (indices.contains(i) ? moved : rest).push_back(i);
+  int at = 0;   // where the moved block goes among the rest
+  for (int i : rest)
+    if (i < slot) ++at;
+  std::vector<int> rows = rest;
+  rows.insert(rows.begin() + at, moved.begin(), moved.end());
   std::vector<int> order;
   int marker = -1;
-  for (QListWidgetItem* it : items) {
-    if (it->data(kMarkerRole).toBool()) marker = static_cast<int>(order.size());
-    else if (!it->data(kGroupRole).toString().isEmpty())   // a collapsed group moves all its features
-      for (const QVariant& v : it->data(kGroupMembersRole).toList()) order.push_back(v.toInt());
-    else order.push_back(it->data(kFeatureIdRole).toInt());
+  for (int i : rows) {
+    const TimelineBar::Entry& e = timeline_->entry(i);
+    if (e.kind == TimelineBar::Entry::Marker) marker = static_cast<int>(order.size());
+    else if (e.kind == TimelineBar::Entry::Feature) order.push_back(e.featureId);
+    else if (e.collapsed)   // a collapsed group moves all its features
+      for (int id : e.members) order.push_back(id);
   }
   if (marker < 0) marker = static_cast<int>(order.size());
   std::vector<int> current;
@@ -2531,23 +2502,88 @@ void MainWindow::applyTimelineFromList(int from, int to) {
   }
   if (const auto err = session_.setTimeline(order, marker); !err.empty()) {
     statusBar()->showMessage(qs(err), 6000);
-    refresh();   // the list goes back to the timeline as it is
+    refresh();   // the bar goes back to the timeline as it is
   }
 }
 
+// Hovering a feature in the timeline shows what it made or changed in the canvas.
+void MainWindow::timelineHover(int featureId) {
+  TopoDS_Shape shape;
+  const auto f = featureId ? session_.document().feature(featureId) : std::nullopt;
+  if (f && !f->rolledBack && !f->suppressed && !session_.document().hasOpenTransaction()) {
+    const doc::Document::FeatureEffect* e = nullptr;
+    try {
+      e = session_.document().featureEffect(featureId);
+    } catch (...) {
+    }
+    if (e) {
+      BRep_Builder b;
+      TopoDS_Compound c;
+      b.MakeCompound(c);
+      int n = 0;
+      // The solids it added or cut (an extrude's tool), else the bodies as it left them.
+      for (const auto& t : e->tools)
+        if (!t.shape.IsNull()) {
+          b.Add(c, t.shape);
+          ++n;
+        }
+      if (n == 0)
+        for (const auto& [body, change] : e->bodies)
+          if (!change.second.IsNull()) {
+            b.Add(c, change.second);
+            ++n;
+          }
+      if (n) shape = c;
+    }
+  }
+  viewport_->showFeatureHighlight(shape);
+}
+
+void MainWindow::setTimelinePlaying(bool on) {
+  if (on == playTimer_->isActive()) {
+    if (playButton_->isChecked() != on) {
+      QSignalBlocker block(playButton_);
+      playButton_->setChecked(on);
+    }
+    return;
+  }
+  if (on) {
+    if (active_ || editor_ || session_.document().features().empty()) {
+      QSignalBlocker block(playButton_);
+      playButton_->setChecked(false);
+      return;
+    }
+    if (auto err = session_.beginHistoryScrub(); !err.empty()) {
+      statusBar()->showMessage(qs(err), 4000);
+      QSignalBlocker block(playButton_);
+      playButton_->setChecked(false);
+      return;
+    }
+    // From the start (or from where the marker is, if it is not at the end).
+    if (session_.document().historyMarker() >= static_cast<int>(session_.document().features().size()))
+      (void)session_.scrubHistory(0);
+    playTimer_->start();
+  } else {
+    playTimer_->stop();
+    if (session_.historyScrubbing()) session_.endHistoryScrub(true);
+  }
+  QSignalBlocker block(playButton_);
+  playButton_->setChecked(on);
+  playButton_->setText(on ? QStringLiteral("⏸") : QStringLiteral("▶"));
+  playButton_->setToolTip(on ? tr("Pause") : tr("Play"));
+}
+
 void MainWindow::refreshTimeline() {
-  // (Not blocking the model's signals: the view must see the new rows.
-  // Clearing and adding never emit rowsMoved.)
-  timeline_->clear();
   const auto features = session_.document().features();
   const int marker = session_.document().historyMarker();
-  auto addMarker = [this] {
-    auto* m = new QListWidgetItem(icon(QStringLiteral("history-marker")), QString());
-    m->setData(kMarkerRole, true);
-    m->setData(Qt::AccessibleTextRole, tr("History Marker"));
-    m->setToolTip(tr("<b>History marker</b><br>Drag it back to roll the design back; features made then go in here."));
-    m->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
-    timeline_->addItem(m);
+  std::vector<TimelineBar::Entry> entries;
+  auto addMarker = [&] {
+    TimelineBar::Entry m;
+    m.kind = TimelineBar::Entry::Marker;
+    m.name = tr("History Marker");
+    m.tooltip = tr("<b>History marker</b><br>Drag it to roll the design back and forward; "
+                   "features made then go in here.");
+    entries.push_back(m);
   };
   // Groups: a folder before their first feature; collapsed, it stands for
   // them all (unless the history marker is inside the group).
@@ -2567,54 +2603,54 @@ void MainWindow::refreshTimeline() {
       const QString name = qs(g.name);
       const int first = position[g.features.front()], last = position[g.features.back()];
       const bool markerInside = marker > first && marker <= last;
-      const bool collapsed = !expandedGroups_.contains(name) && !markerInside;
-      auto* gItem = new QListWidgetItem(icon(QStringLiteral("group")), QString());
-      gItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
-      gItem->setData(kGroupRole, name);
-      gItem->setData(Qt::AccessibleTextRole, name);
+      TimelineBar::Entry ge;
+      ge.kind = TimelineBar::Entry::Group;
+      ge.name = name;
+      ge.icon = icon(QStringLiteral("group"));
+      ge.collapsed = !expandedGroups_.contains(name) && !markerInside;
       QStringList names;
-      QVariantList ids;
+      bool anyError = false;
       for (int id : g.features) {
-        ids << id;
-        if (const auto m = session_.document().feature(id)) names << qs(m->name);
+        ge.members << id;
+        if (const auto m = session_.document().feature(id)) {
+          names << qs(m->name).toHtmlEscaped();
+          anyError = anyError || (!m->error.empty() && !m->rolledBack);
+        }
       }
-      if (collapsed) gItem->setData(kGroupMembersRole, ids);
-      gItem->setToolTip(tr("<b>%1</b> (group of %2)<br>%3<br><i>Double-click to %4</i>")
-                            .arg(name)
-                            .arg(g.features.size())
-                            .arg(names.join(QStringLiteral(", ")))
-                            .arg(collapsed ? tr("expand") : tr("collapse")));
-      if (!collapsed) gItem->setBackground([] { QColor c = themeColors().highlight; c.setAlpha(90); return c; }());
-      timeline_->addItem(gItem);
-      if (collapsed)
+      ge.error = ge.collapsed && anyError;
+      ge.rolledBack = position[g.features.front()] >= marker;
+      ge.tooltip = tr("<b>%1</b> (group of %2)<br>%3<br><i>Double-click to %4; drag to move them all</i>")
+                       .arg(name.toHtmlEscaped())
+                       .arg(g.features.size())
+                       .arg(names.join(QStringLiteral(", ")))
+                       .arg(ge.collapsed ? tr("expand") : tr("collapse"));
+      entries.push_back(ge);
+      if (ge.collapsed)
         for (int id : g.features) hidden.insert(id);
     }
     if (hidden.count(f.id)) continue;
-    auto* it = new QListWidgetItem(icon(commandIcon(session_, f.commandId)), QString());
-    if (gi != groupOf.end()) it->setBackground([] { QColor c = themeColors().highlight; c.setAlpha(45); return c; }());
-    it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
-    it->setData(kFeatureIdRole, f.id);
-    it->setData(Qt::AccessibleTextRole, qs(f.name));
-    QString tip = QStringLiteral("<b>%1</b>").arg(qs(f.name));
-    if (f.rolledBack) {   // after the marker: shown faded, not replayed
-      tip += tr("<br>Rolled back (after the history marker)");
-      it->setIcon(QIcon(it->icon().pixmap(28, 28, QIcon::Disabled)));
-    }
-    if (f.suppressed) {
-      tip += tr("<br>Suppressed");
-      it->setForeground(Qt::gray);
-      it->setIcon(QIcon(it->icon().pixmap(28, 28, QIcon::Disabled)));
-    }
-    if (!f.error.empty() && !f.rolledBack) {
-      tip += QStringLiteral("<br><span style='color:#c0392b'>%1</span>").arg(qs(f.error).toHtmlEscaped());
-      it->setBackground(themeColors().errorBackground);
-    }
+    TimelineBar::Entry e;
+    e.featureId = f.id;
+    e.name = qs(f.name);
+    e.icon = icon(commandIcon(session_, f.commandId));
+    if (gi != groupOf.end()) e.group = qs(groups[gi->second].name);
+    e.rolledBack = f.rolledBack;
+    e.suppressed = f.suppressed;
+    e.error = !f.error.empty() && !f.rolledBack;
+    QString tip = QStringLiteral("<b>%1</b>").arg(e.name.toHtmlEscaped());
+    if (f.rolledBack) tip += tr("<br>Rolled back (after the history marker)");
+    if (f.suppressed) tip += tr("<br>Suppressed");
+    if (e.error) tip += QStringLiteral("<br><span style='color:#c0392b'>%1</span>").arg(qs(f.error).toHtmlEscaped());
     tip += tr("<br><i>Double-click to edit; drag to move</i>");
-    it->setToolTip(tip);
-    timeline_->addItem(it);
+    e.tooltip = tip;
+    entries.push_back(e);
   }
   if (marker >= static_cast<int>(features.size())) addMarker();
-  timeline_->scrollToBottom();
+  // While the marker is dragged the design is mid-transaction: what each
+  // feature uses is not needed then (no feature can be dragged meanwhile).
+  std::map<int, std::set<int>> uses;
+  if (!session_.document().hasOpenTransaction()) uses = session_.featureUses();
+  timeline_->setEntries(std::move(entries), std::move(uses));
 }
 
 // ---------------------------------------------------------------------------
@@ -2790,12 +2826,7 @@ int MainWindow::findInTimeline(const QString& body) {
     if (e && e->bodies.count(body.toStdString())) found = it->id;
   }
   if (!found) return 0;
-  for (int i = 0; i < timeline_->count(); ++i)
-    if (timeline_->item(i)->data(kFeatureIdRole).toInt() == found) {
-      timeline_->setCurrentRow(i);
-      timeline_->scrollToItem(timeline_->item(i));
-      break;
-    }
+  timeline_->selectFeature(found);
   return found;
 }
 

@@ -181,6 +181,9 @@ public:
   QImage capture();   // the canvas as an image
   // Bodies drawn see-through (while a sketch is being edited).
   void setBodiesGhosted(bool on);
+  // Hovering a feature in the timeline: what it made or changed, highlighted
+  // over everything (a null shape takes it away).
+  void showFeatureHighlight(const TopoDS_Shape& s);
   // Display > Ground Shadow: a soft shadow on the ground under the bodies.
   void setGroundShadow(bool on);
   // Y up: standard views, the ViewCube and the ground grid as if Y were up.
@@ -612,6 +615,7 @@ private:
   QTimer* holdTimer_ = nullptr;
   void refreshSelectionOverlay();
   Handle(AIS_InteractiveObject) idleHover_;
+  Handle(AIS_InteractiveObject) featureHover_;
   TopoDS_Shape idleHoverShape_;
   std::vector<Handle(AIS_InteractiveObject)> selectionOverlay_;
   void updateHoverHighlight(const QPointF& pos);

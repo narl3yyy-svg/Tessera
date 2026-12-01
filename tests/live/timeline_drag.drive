@@ -1,0 +1,10 @@
+# Live: drag features along the timeline. The extrude can't go before the
+# sketch it uses (refused, nothing changes); the box, which uses nothing, can
+# go first.
+waitfor tsr.primitive.box
+wait 600
+tdrag Extrude1 Sketch1
+wait 600
+tdrag Box1 Sketch1
+wait 800
+shot /tmp/live_timeline_drag.png

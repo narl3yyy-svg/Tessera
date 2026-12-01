@@ -1,5 +1,6 @@
 #include "CommandDialog.h"
 #include "MainWindow.h"
+#include "TimelineBar.h"
 #include "DrawingWindow.h"
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -1399,12 +1400,10 @@ void writeLiveGeometry(tsr::app::MainWindow& w, const QString& file) {
   {
     // Timeline items by feature name (centre, global coordinates).
     QJsonObject items;
-    QListWidget* tl = w.timeline();
+    tsr::app::TimelineBar* tl = w.timeline();
     for (int i = 0; i < tl->count(); ++i) {
-      QListWidgetItem* it = tl->item(i);
-      const QRect r = tl->visualItemRect(it);
-      const QPoint g = tl->viewport()->mapToGlobal(r.center());
-      items[it->data(Qt::AccessibleTextRole).toString()] = QJsonArray{g.x(), g.y()};
+      const QPoint g = tl->viewport()->mapToGlobal(tl->entryRect(i).center());
+      items[tl->entry(i).name] = QJsonArray{g.x(), g.y()};
     }
     o[QStringLiteral("timeline")] = items;
     // Browser items by text (first visible one wins), centre in global coordinates.

@@ -398,6 +398,25 @@ void Viewport::showIdleHover(const TopoDS_Shape& s) {
   QTimer::singleShot(0, this, [this] { redrawAll(); });
 }
 
+void Viewport::showFeatureHighlight(const TopoDS_Shape& s) {
+  if (context_.IsNull()) return;
+  if (!featureHover_.IsNull()) {
+    context_->Remove(featureHover_, false);
+    featureHover_.Nullify();
+  }
+  if (!s.IsNull()) {
+    Handle(AIS_Shape) a = new AIS_Shape(s);
+    faceStyle(a, rgb(110, 170, 235), 0.45);
+    lineStyle(a, rgb(110, 170, 235), 2.0, Aspect_TOL_SOLID);
+    a->Attributes()->SetFaceBoundaryDraw(true);
+    a->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(rgb(70, 140, 225), Aspect_TOL_SOLID, 2.0));
+    context_->Display(a, AIS_Shaded, -1, false);   // -1: not pickable
+    context_->SetZLayer(a, Graphic3d_ZLayerId_Topmost);
+    featureHover_ = a;
+  }
+  QTimer::singleShot(0, this, [this] { redrawAll(); });
+}
+
 bool Viewport::selectEdgeLoop(const QPointF& pos) {
   if (context_.IsNull() || !glReady_ || planePicking_) return false;
   const bool picking = std::find(pickTypes_.begin(), pickTypes_.end(), TopAbs_EDGE) != pickTypes_.end();

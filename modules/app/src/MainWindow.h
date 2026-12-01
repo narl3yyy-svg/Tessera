@@ -35,6 +35,7 @@ class QScrollArea;
 class QTreeWidgetItem;
 class QFrame;
 class QListWidget;
+class QToolButton;
 class QAction;
 class QLineEdit;
 class QWidget;
@@ -45,6 +46,7 @@ class QLabel;
 
 class QFileSystemWatcher;
 namespace tsr::app {
+class TimelineBar;
 
 // Move/Copy's inputs in triad order: the X / Y / Z distances and angles.
 extern const char* const kMoveInputs[6];
@@ -102,7 +104,7 @@ public:
 
   QTabWidget* ribbon() const { return ribbon_; }
   QTreeWidget* browser() const { return browser_; }
-  QListWidget* timeline() const { return timeline_; }
+  TimelineBar* timeline() const { return timeline_; }
   // V: shows or hides the selected bodies, else the Browser's current item.
   void toggleSelectedVisibility();
   Viewport* viewport() const { return viewport_; }
@@ -155,7 +157,7 @@ private:
   void newNamedView();
   void refreshTimeline();
   void showContextMenu(const QPoint& globalPos);
-  void showTimelineMenu(const QPoint& pos);
+  void showTimelineMenu(int index, const QPoint& globalPos);
   void focusSearch();
   void styleNavBar();
   // Tools (MainWindowTools.cpp)
@@ -267,9 +269,12 @@ private:
   void updateDragArrow();
   void attachArrowCompleters();
   void showBrowserMenu(const QPoint& pos);
-  void applyTimelineFromList(int from, int to);
-  bool timelineDrag(QEvent* e);
-  int timelineSlot(int x) const;
+  // Timeline drops and the history marker dragged (live) or played.
+  void applyTimelineMove(const QList<int>& indices, int slot);
+  void timelineHover(int featureId);
+  void setTimelinePlaying(bool on);
+  QTimer* playTimer_ = nullptr;
+  QToolButton* playButton_ = nullptr;
   std::optional<gp_Pnt> patternCentre();
   std::map<QString, gp_Pnt> patternCentres_;   // per feature name, while a pattern is open
   void onDragArrow(double value);
@@ -311,17 +316,13 @@ private:
   int listener_ = 0;
   QTabWidget* ribbon_ = nullptr;
   QTreeWidget* browser_ = nullptr;
-  QListWidget* timeline_ = nullptr;
+  TimelineBar* timeline_ = nullptr;
   QSet<QString> expandedGroups_;
   QSet<QString> hiddenCanvases_;
   QTimer* autosave_ = nullptr;
   QString recoveryFile_;
   void removeRecovery();
   void offerRecovery();   // canvases hidden in the Browser (view state)   // timeline groups shown open (view state only)
-  QFrame* timelineDropBar_ = nullptr;   // where a dragged timeline item goes
-  int timelineDragRow_ = -1;
-  QPoint timelineDragStart_;
-  bool timelineDragging_ = false;
   Viewport* viewport_ = nullptr;
   QWidget* navBar_ = nullptr;
   QLineEdit* search_ = nullptr;

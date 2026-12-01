@@ -611,6 +611,23 @@ void bindTsr(py::module_& m) {
   m.def("roll_history", [](int marker) {
     if (auto err = activeSession().rollHistory(marker); !err.empty()) throw std::runtime_error(err);
   }, py::arg("position"), "Move the timeline's history marker: replay only the first `position` features.");
+  m.def("begin_history_scrub", [] {
+    if (auto err = activeSession().beginHistoryScrub(); !err.empty()) throw std::runtime_error(err);
+  }, "Start dragging the history marker: the design follows scrub_history() live, in one transaction.");
+  m.def("scrub_history", [](int marker) {
+    if (auto err = activeSession().scrubHistory(marker); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("position"), "While scrubbing: move the history marker (the design follows).");
+  m.def("end_history_scrub", [](bool keep) { activeSession().endHistoryScrub(keep); }, py::arg("keep") = true,
+        "Finish scrubbing: keep where the marker is (one undo step) or put everything back.");
+  m.def("feature_uses", [] {
+    std::map<std::string, std::vector<std::string>> out;
+    auto& s = activeSession();
+    std::map<int, std::string> names;
+    for (const auto& f : s.document().features()) names[f.id] = f.name;
+    for (const auto& [id, used] : s.featureUses())
+      for (int u : used) out[names[id]].push_back(names[u]);
+    return out;
+  }, "What each feature uses (name -> names of the features it needs before it).");
   m.def("history_marker", [] { return activeSession().document().historyMarker(); },
         "How many features the history marker replays.");
   m.def("move_feature", [](const std::string& name, int position) {

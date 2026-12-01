@@ -1,4 +1,6 @@
 #include "tsr/doc/Session.h"
+
+#include <cctype>
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 #include "tsr/kernel/Io.h"
@@ -782,6 +784,80 @@ std::string Session::rollHistory(int marker) {
   std::vector<int> order;
   for (const auto& f : doc_->features()) order.push_back(f.id);
   return setTimeline(order, marker);
+}
+
+std::string Session::beginHistoryScrub() {
+  if (doc_->hasOpenTransaction()) return "finish the current command first";
+  scrubStart_ = doc_->historyMarker();
+  doc_->openTransaction("Roll history");
+  return {};
+}
+
+std::string Session::scrubHistory(int marker) {
+  if (scrubStart_ < 0) return "no history drag in progress";
+  if (marker == doc_->historyMarker()) return {};
+  std::vector<int> order;
+  for (const auto& f : doc_->features()) order.push_back(f.id);
+  try {
+    doc_->setTimeline(order, marker);
+    doc_->recompute(commands_);
+  } catch (const std::exception& e) {
+    return e.what();
+  } catch (...) {
+    return "the geometry kernel failed";
+  }
+  notifyChanged();
+  return {};
+}
+
+void Session::endHistoryScrub(bool keep) {
+  if (scrubStart_ < 0) return;
+  const bool moved = doc_->historyMarker() != scrubStart_;
+  scrubStart_ = -1;
+  if (keep && moved) doc_->commitTransaction();
+  else doc_->abortTransaction();
+  notifyChanged();
+}
+
+namespace {
+// `name` in `text` as a whole word ("Body1" is not in "Body12").
+bool mentions(const std::string& text, const std::string& name) {
+  if (name.empty()) return false;
+  auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+  for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+    const size_t end = at + name.size();
+    if ((at == 0 || !word(text[at - 1])) && (end >= text.size() || !word(text[end]))) return true;
+  }
+  return false;
+}
+}  // namespace
+
+std::map<int, std::set<int>> Session::featureUses() {
+  const auto features = doc_->features();
+  // Who made each body: the first feature whose effect brings it into being.
+  std::map<std::string, int> maker;
+  for (const auto& f : features) {
+    const Document::FeatureEffect* e = nullptr;
+    try {
+      e = doc_->featureEffect(f.id);
+    } catch (...) {
+    }
+    if (!e) continue;
+    for (const auto& [body, change] : e->bodies)
+      if (change.first.IsNull() && !change.second.IsNull() && !maker.count(body)) maker[body] = f.id;
+  }
+  std::map<int, std::set<int>> uses;
+  for (const auto& f : features) {
+    std::string text;
+    for (const auto& [key, v] : f.inputs)
+      if (const auto* s = std::get_if<std::string>(&v)) text += *s + '\n';
+    if (text.empty()) continue;
+    for (const auto& g : features)
+      if (g.id != f.id && mentions(text, g.name)) uses[f.id].insert(g.id);
+    for (const auto& [body, id] : maker)
+      if (id != f.id && mentions(text, body)) uses[f.id].insert(id);
+  }
+  return uses;
 }
 
 std::string Session::deleteFeature(int featureId) {

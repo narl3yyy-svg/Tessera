@@ -29,8 +29,10 @@ Script lines (blank lines and # comments ignored):
   adrag DX DY                drag the in-canvas arrow by DX, DY pixels
   a2drag DX DY               drag the second arrow (Two Sides extrude)
   tclick NAME                click a feature in the timeline
+  tup                        let the left button go where the pointer is
   vdrag FX1 FY1 FX2 FY2       drag in the canvas (fractions of its size): a selection box
-  tdrag ITEM TARGET          drag a timeline item onto another (History_Marker for the marker)
+  tdrag ITEM TARGET [hold]   drag a timeline item onto another (History_Marker for the marker);
+                             hold: keep the button down (tup lets go)
   bclick / brclick / bdclick TEXT   click / right-click / double-click a Browser item
   key KEY                    press a key: Tab, Return, Escape, a, ctrl+z, shift+Tab ...
   hold KEY / release KEY     keep a key down (ctrl, shift, alt or a key name) / let it go
@@ -348,7 +350,8 @@ def main():
                 move(x1 + (x2 - x1) * i / 30, y1 + (y2 - y1) * i / 30)
                 time.sleep(0.02)
             time.sleep(0.2)
-            button(False)
+            if len(a) < 3 or a[2] != "hold":
+                button(False)
             time.sleep(0.5)
         elif cmd == "tclick":
             end = time.time() + 5
@@ -398,6 +401,9 @@ def main():
         elif cmd == "spress":
             move(*sketch_point(float(a[0]), float(a[1])))
             button(True)
+        elif cmd == "tup":
+            button(False)
+            time.sleep(0.3)
         elif cmd == "srelease":
             move(*sketch_point(float(a[0]), float(a[1])))
             button(False)

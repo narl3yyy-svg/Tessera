@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 
@@ -47,6 +48,17 @@ public:
   // are replayed). Refused if a feature would break. rollHistory keeps the order.
   std::string setTimeline(const std::vector<int>& order, int marker);
   std::string rollHistory(int marker);
+  // Dragging the history marker: the design follows it live, all in one
+  // transaction. endHistoryScrub(true) keeps where it ended as one undo step
+  // (nothing if it ended where it began); false puts everything back.
+  std::string beginHistoryScrub();
+  std::string scrubHistory(int marker);
+  void endHistoryScrub(bool keep);
+  bool historyScrubbing() const { return scrubStart_ >= 0; }
+  // What each feature uses (feature id -> ids of the features it needs before
+  // it): a feature whose name its inputs mention, or that made a body they
+  // mention. The timeline does not let a feature be dragged past these.
+  std::map<int, std::set<int>> featureUses();
   // Compute All: replays every feature from the start (nothing reused).
   std::string computeAll();
   // Renames (one undo step each); empty on success, else why not.
@@ -142,6 +154,7 @@ private:
   std::optional<std::filesystem::path> path_;
   std::map<int, Listener> listeners_;
   int nextListener_ = 1;
+  int scrubStart_ = -1;   // the marker when a scrub began (-1: none)
 };
 
 } // namespace tsr::doc
