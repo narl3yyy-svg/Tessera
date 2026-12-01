@@ -186,6 +186,12 @@ TopoDS_Shape extrudeEx(const std::vector<TopoDS_Shape>& faces, Vec3 dir, double 
 // the path swept (0 - 1).
 TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
                    double twist = 0, double taper = 0, double distance = 1);
+// Path + Guide Rail: the profiles swept along the path, turned so they keep
+// facing the rail (connected edges too, running beside the path); `scale`:
+// they also grow or shrink to keep touching it (the profile must touch the
+// rail where they start).
+TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
+                         const std::vector<TopoDS_Shape>& railEdges, bool scale);
 // Lofts through closed sections (faces or wires), in order.
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled);
 // Loft with a centre line: the profiles (faces' outer wires, in order along

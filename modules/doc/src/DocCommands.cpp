@@ -3600,19 +3600,33 @@ public:
          .type = InputType::Edges, .defaultValue = std::string{}, .optional = true, .visibleWhen = "pathType=Edges"},
         {.id = "pathBody", .label = "Path body", .tooltip = {}, .type = InputType::String,
          .defaultValue = std::string{}, .optional = true, .visibleWhen = "pathBody=-"},
+        choice("sweepType", "Type", {"Single Path", "Path + Guide Rail"},
+               "Path + Guide Rail: the profile keeps facing a second curve beside the path (and may scale to "
+               "keep touching it)."),
+        {.id = "rail", .label = "Guide rail", .tooltip = "Sketch whose curves form the guide rail.",
+         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true,
+         .visibleWhen = "sweepType=Path + Guide Rail"},
+        choice("profileScaling", "Profile Scaling", {"Scale", "None"},
+               "Scale: the profile grows or shrinks to keep touching the rail. None: it only turns to face it."),
         {.id = "distance", .label = "Distance", .tooltip = "How much of the path to sweep along (0 - 1).",
-         .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = 1.0, .minExclusive = true},
+         .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::None, .min = 0.0, .max = 1.0, .minExclusive = true,
+         .visibleWhen = "sweepType=Single Path"},
         {.id = "taper", .label = "Taper Angle", .tooltip = "The profile grows (positive) or shrinks along the path.",
-         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "sweepType=Single Path"},
         {.id = "twist", .label = "Twist Angle", .tooltip = "How far the profile turns about the path by its end.",
-         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree},
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "sweepType=Single Path"},
     };
+    for (auto& d : def_.inputs)
+      if (d.id == "profileScaling") d.visibleWhen = "sweepType=Path + Guide Rail";
     addOperationInputs(def_);
     addParticipants(def_);
   }
   const CommandDef& def() const override { return def_; }
 
   static bool edgePath(const Inputs& in) { return in.count("pathType") && getString(in, "pathType") == "Edges"; }
+  static bool guided(const Inputs& in) {
+    return in.count("sweepType") && getString(in, "sweepType") == "Path + Guide Rail";
+  }
   // Defaults: path = latest sketch, profile = the one before it (along
   // edges: the profile is the latest sketch).
   static std::pair<std::string, std::string> names(const Document& doc, const Inputs& in) {
@@ -3638,6 +3652,11 @@ public:
       if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch";
       if (!in.count("pathEdges") || getString(in, "pathEdges").empty()) return "Path edges: click the edges to follow";
       return validateOperation(in, doc);
+    }
+    if (guided(in)) {
+      const std::string rail = getString(in, "rail");
+      if (rail.empty() || !doc.sketch(rail)) return "Guide rail: pick the sketch with the rail";
+      if (rail == profile || rail == path) return "Guide rail: must be a sketch of its own";
     }
     if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch (Sweep needs two sketches)";
     if (!doc.sketch(path)) return "Path sketch: there is no path sketch";
@@ -3685,6 +3704,17 @@ public:
         for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
       }
       auto real = [&](const char* id, double d) { return in.count(id) ? getReal(in, id) : d; };
+      if (guided(in)) {
+        const auto rail = doc.sketch(getString(in, "rail"));
+        if (!rail) throw CommandError("Guide rail: that sketch no longer exists");
+        const TopoDS_Shape rc = sketch::curves(sketch::Sketch::fromJson(rail->data),
+                                               doc.planeFrame(rail->plane, rail->offset), false);
+        std::vector<TopoDS_Shape> railEdges;
+        for (TopExp_Explorer it(rc, TopAbs_EDGE); it.More(); it.Next()) railEdges.push_back(it.Current());
+        const bool scale = !in.count("profileScaling") || getString(in, "profileScaling") == "Scale";
+        applyOperation(doc, in, kernel::sweepGuided(faces, edges, railEdges, scale), "Sweep");
+        return;
+      }
       applyOperation(doc, in, kernel::sweep(faces, edges, real("twist", 0), real("taper", 0), real("distance", 1)),
                      "Sweep");
     } catch (const kernel::KernelError& e) {

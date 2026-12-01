@@ -153,6 +153,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_primitive_plane.py)
   add_test(NAME api_plane_angle_edge
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_plane_angle_edge.py)
+  add_test(NAME api_sweep_rail
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sweep_rail.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types

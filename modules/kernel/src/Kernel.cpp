@@ -1633,6 +1633,67 @@ TopoDS_Shape sweepSections(const TopoDS_Wire& path, const TopoDS_Wire& profile, 
 
 } // namespace
 
+namespace {
+// Connected edges as one wire, started at the end nearest `near`.
+TopoDS_Wire chainFrom(const std::vector<TopoDS_Shape>& edgesIn, const gp_Pnt& near, const char* what) {
+  Handle(TopTools_HSequenceOfShape) edges = new TopTools_HSequenceOfShape;
+  for (const auto& e : edgesIn) edges->Append(e);
+  Handle(TopTools_HSequenceOfShape) wires;
+  ShapeAnalysis_FreeBounds::ConnectEdgesToWires(edges, 1e-6, false, wires);
+  if (wires.IsNull() || wires->Length() != 1)
+    throw KernelError(std::string("Sweep: the ") + what + " must be one connected chain of curves");
+  TopoDS_Wire w = TopoDS::Wire(wires->Value(1));
+  TopoDS_Vertex v1, v2;
+  TopExp::Vertices(w, v1, v2);
+  if (!v1.IsNull() && !v2.IsNull() && near.Distance(BRep_Tool::Pnt(v2)) < near.Distance(BRep_Tool::Pnt(v1)))
+    w = TopoDS::Wire(w.Reversed());
+  return w;
+}
+}  // namespace
+
+TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
+                         const std::vector<TopoDS_Shape>& railEdges, bool scale) {
+  if (faces.empty()) throw KernelError("Sweep: no profile selected");
+  if (pathEdges.empty()) throw KernelError("Sweep: the path has no curves");
+  if (railEdges.empty()) throw KernelError("Sweep: the guide rail has no curves");
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(faces.front(), g);
+  const TopoDS_Wire path = chainFrom(pathEdges, g.CentreOfMass(), "path");
+  TopoDS_Vertex p1, p2;
+  TopExp::Vertices(path, p1, p2);
+  const TopoDS_Wire rail = chainFrom(railEdges, p1.IsNull() ? g.CentreOfMass() : BRep_Tool::Pnt(p1), "guide rail");
+  auto along = [&](const TopoDS_Wire& w) -> TopoDS_Shape {
+    BRepOffsetAPI_MakePipeShell pipe(path);
+    pipe.SetMode(rail, true, scale ? BRepFill_ContactOnBorder : BRepFill_NoContact);
+    pipe.Add(w, false, false);
+    pipe.Build();
+    if (!pipe.IsDone() || !pipe.MakeSolid()) return {};
+    return pipe.Shape();
+  };
+  TopoDS_Shape result;
+  for (const auto& fs : faces) {
+    const TopoDS_Face& f = TopoDS::Face(fs);
+    TopoDS_Shape s = guarded("Sweep", [&]() -> TopoDS_Shape {
+      const TopoDS_Wire outer = BRepTools::OuterWire(f);
+      TopoDS_Shape solid = along(outer);
+      if (solid.IsNull())
+        throw KernelError(scale ? "Sweep: the profile cannot follow that rail (it must touch the rail where it starts)"
+                                : "Sweep: the profile cannot follow that rail");
+      for (TopExp_Explorer x(f, TopAbs_WIRE); x.More(); x.Next()) {
+        const TopoDS_Wire inner = TopoDS::Wire(x.Current());
+        if (inner.IsSame(outer)) continue;
+        const TopoDS_Shape hole = along(inner);
+        if (hole.IsNull()) throw KernelError("Sweep: a hole in the profile cannot follow the guide rail");
+        solid = boolean(BooleanOp::Cut, solid, hole);
+      }
+      return solid;
+    });
+    if (!isValid(s)) throw KernelError("Sweep: the result is not a valid solid");
+    result = result.IsNull() ? s : boolean(BooleanOp::Join, result, s);
+  }
+  return result;
+}
+
 TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges, double twist,
                    double taper, double distance) {
   if (faces.empty()) throw KernelError("Sweep: no profile selected");
