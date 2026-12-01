@@ -3321,6 +3321,7 @@ bool SketchEditor::hudTool() const {
     case Tool::TwoPointCircle:
     case Tool::ThreePointRectangle:
     case Tool::OverallSlot:
+    case Tool::MidpointLine:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3361,7 +3362,8 @@ void SketchEditor::ensureHud() {
   if (!hud_.empty()) return;
   std::vector<std::pair<HudField::Kind, QString>> fields;
   switch (tool_) {
-    case Tool::Line: fields = {{HudField::Length, tr("Length")}, {HudField::Angle, tr("Angle")}}; break;
+    case Tool::Line:
+    case Tool::MidpointLine: fields = {{HudField::Length, tr("Length")}, {HudField::Angle, tr("Angle")}}; break;
     case Tool::Rectangle:
     case Tool::CenterRectangle: fields = {{HudField::Length, tr("Width")}, {HudField::Length, tr("Height")}}; break;
     case Tool::Circle: fields = {{HudField::Length, tr("Diameter")}}; break;
@@ -3543,6 +3545,13 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double len = hudLocked(0) ? hudValue(0) : dist;
       return {a.x + ux * len, a.y + uy * len};
     }
+    case Tool::MidpointLine: {
+      // The whole length (half of it each way from the middle) and the angle.
+      const double half = hudLocked(0) ? hudValue(0) / 2 : dist;
+      double ang = std::atan2(uy, ux);
+      if (hudLocked(1)) ang = hudValue(1);
+      return {a.x + half * std::cos(ang), a.y + half * std::sin(ang)};
+    }
     case Tool::OverallSlot: {
       // The overall length, then the width (the click half of it across).
       if (steps_.size() == 1) {
@@ -3607,6 +3616,11 @@ void SketchEditor::updateHud(double x, double y) {
       break;
     case Tool::TwoPointCircle:
       live = {{dist, {(a.x + x) / 2 + off, (a.y + y) / 2 + off}}};
+      break;
+    case Tool::MidpointLine:
+      // The length on the far half (the cursor's end must stay clear for the
+      // click), the angle by the middle point, as Line has it by its start.
+      live = {{2 * dist, {(3 * a.x - x) / 2, (3 * a.y - y) / 2 + off}}, {std::atan2(dy, dx), {a.x + off * 2, a.y - off}}};
       break;
     case Tool::OverallSlot: {
       const Pick& e1 = steps_.front();
