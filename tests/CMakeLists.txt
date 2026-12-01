@@ -149,6 +149,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_model_parameters.py)
   add_test(NAME api_timeline
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline.py)
+  add_test(NAME api_primitive_plane
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_primitive_plane.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types

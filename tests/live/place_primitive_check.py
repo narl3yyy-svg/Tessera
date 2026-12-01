@@ -1,13 +1,17 @@
 import tsr
 f = tsr.features()[-2]
 assert f["command"] == "tsr.primitive.cylinder" and f["error"] == "", tsr.features()
-assert abs(f["inputs"]["x"] - 1.0) < 0.05 and abs(f["inputs"]["z"] - 2.0) < 1e-6, f["inputs"]
-assert f["inputs"]["operation"] == "Join", f["inputs"]
+assert f["inputs"]["plane"].startswith("face:Body1|") and f["inputs"]["operation"] == "Join", f["inputs"]
+assert abs(f["inputs"]["diameter"] - 1.0) < 0.05, f["inputs"]
 lo, hi = tsr.bounding_box("Body1")
 assert hi[2] > 2.5, (lo, hi)
-# The box on the ground: where the click met it, a body of its own.
+# The box on the ground: from corner to corner, a body of its own.
 g = tsr.features()[-1]
 assert g["command"] == "tsr.primitive.box" and g["error"] == "", tsr.features()
-assert abs(g["inputs"]["x"] - 1.0) < 0.1 and abs(g["inputs"]["y"] + 0.4) < 0.1 and abs(g["inputs"]["z"]) < 1e-6, g["inputs"]
-assert g["inputs"]["operation"] == "New Body", g["inputs"]
+i = g["inputs"]
+assert i["plane"] == "XY" and i["operation"] == "New Body", i
+assert abs(i["x"] + 1.5) < 0.1 and abs(i["y"] + 0.4) < 0.1, i
+assert abs(i["length"] - 1.0) < 0.1 and abs(i["width"] - 0.6) < 0.1, i
+lo, hi = tsr.bounding_box("Body2")
+assert abs(lo[2]) < 1e-6 and hi[2] > 0, (lo, hi)
 print("live place primitive: OK")

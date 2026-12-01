@@ -361,6 +361,8 @@ void applyOperation(Document& doc, const Inputs& in, const TopoDS_Shape& tool, c
   }
 }
 
+void completeFacePlanes(Inputs& in, const Document& doc);   // below
+
 class Primitive : public Command {
 public:
   using Builder = std::function<TopoDS_Shape(const Inputs&)>;
@@ -377,27 +379,74 @@ public:
     def_.icon = icon;
     def_.feature = true;
     def_.inputs = std::move(sizes);
+    for (auto& d : def_.inputs)
+      if (d.id == "height") {   // either way from the base (below it: negative)
+        d.min = std::nullopt;
+        d.minExclusive = false;
+        d.tooltip = "Negative: the other way from the base.";
+      }
     def_.inputs.push_back(offset("x", "X"));
     def_.inputs.push_back(offset("y", "Y"));
     def_.inputs.push_back(offset("z", "Z"));
-    if (hasAxis)
+    if (hasAxis) {
       def_.inputs.push_back(choice("axis", "Direction", {"Z", "Y", "X"}, "Axis the primitive is built along."));
+      def_.inputs.back().visibleWhen = "plane=";   // drawn on a plane: along its normal
+    }
+    // Drawn on a plane or flat face (clicked in the canvas): X/Y are then in
+    // that plane and Z is along its normal; empty: the world axes.
+    def_.inputs.push_back(InputDef{.id = "plane", .label = "Plane", .tooltip = "Where it is drawn.",
+                                   .type = InputType::String, .defaultValue = std::string{}, .optional = true,
+                                   .visibleWhen = "_never=1"});
     addOperationInputs(def_);
   }
   const CommandDef& def() const override { return def_; }
 
+  void prepare(Inputs& in, CommandContext& ctx) const override { completeFacePlanes(in, docOf(ctx)); }
+
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    if (in.count("height") && std::abs(getReal(in, "height")) < 1e-12) return "Height: must not be 0";
     return validateOperation(in, docOf(ctx));
   }
 
   void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const std::string plane = in.count("plane") ? getString(in, "plane") : std::string();
+    Inputs local = in;
+    // Built up from the base, then turned over about it for a negative height.
+    const bool flip = in.count("height") && getReal(in, "height") < 0;
+    if (flip) local["height"] = -getReal(in, "height");
+    if (!plane.empty()) local["axis"] = std::string("Z");
     TopoDS_Shape tool;
     try {
-      tool = build_(in);
+      tool = build_(local);
     } catch (const kernel::KernelError& e) {
       throw CommandError(def_.name + ": " + e.what());
     }
-    applyOperation(docOf(ctx), in, tool, def_.name);
+    const kernel::Axis axis = plane.empty() && local.count("axis") ? axisOf(local) : kernel::Axis::Z;
+    const gp_Dir up = axis == kernel::Axis::X ? gp::DX() : axis == kernel::Axis::Y ? gp::DY() : gp::DZ();
+    gp_Trsf t;
+    if (flip) {
+      // About a line through the base's middle, square to the build axis.
+      gp_Pnt mid(getReal(in, "x"), getReal(in, "y"), getReal(in, "z"));
+      if (def_.id == kCmdBox)
+        mid = gp_Pnt(getReal(in, "x") + getReal(in, "length") / 2, getReal(in, "y") + getReal(in, "width") / 2,
+                     getReal(in, "z"));
+      const gp_Dir across = up.IsParallel(gp::DX(), 1e-9) ? gp::DY() : gp::DX();
+      t.SetRotation(gp_Ax1(mid, across), M_PI);
+    }
+    if (!plane.empty()) {
+      gp_Ax3 frame;
+      try {
+        frame = doc.planeFrame(plane);
+      } catch (const DocumentError& e) {
+        throw CommandError(def_.name + ": " + e.what());
+      }
+      gp_Trsf place;
+      place.SetDisplacement(gp_Ax3(), frame);
+      t = place * t;
+    }
+    if (t.Form() != gp_Identity) tool = BRepBuilderAPI_Transform(tool, t, true).Shape();
+    applyOperation(doc, in, tool, def_.name);
   }
 
 private:

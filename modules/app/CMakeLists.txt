@@ -31,6 +31,7 @@ add_executable(tessera
   src/Viewport.cpp
   src/GlxSurface.cpp
   src/TimelineBar.cpp
+  src/MainWindowPrimitive.cpp
   src/TimelineBar.h
   src/Viewport.h
   src/DrawingWindow.cpp

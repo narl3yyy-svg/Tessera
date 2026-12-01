@@ -26,6 +26,7 @@
 #include <functional>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -47,6 +48,7 @@ class QLabel;
 class QFileSystemWatcher;
 namespace tsr::app {
 class TimelineBar;
+class PrimitiveDrawer;
 
 // Move/Copy's inputs in triad order: the X / Y / Z distances and angles.
 extern const char* const kMoveInputs[6];
@@ -182,6 +184,7 @@ public:
   // Copy / paste bodies (Ctrl+C / Ctrl+V); empty on success, else why not.
   // A primitive being made: placed on a body's face at `at` (and joined to it).
   void placePrimitive(const QString& body, const gp_Pnt& at);
+  bool drawingPrimitive() const;   // a primitive's base is being drawn in the canvas
   QString copyBodies(QStringList names);
   QString pasteBodies();
   // A body's physical properties in a window of their own (Browser: right-click, Properties).
@@ -273,6 +276,10 @@ private:
   void applyTimelineMove(const QList<int>& indices, int slot);
   void timelineHover(int featureId);
   void setTimelinePlaying(bool on);
+  // Primitives drawn in the canvas (MainWindowPrimitive.cpp).
+  void startPrimitiveDraw(const gp_Ax3& frame, double u0, double v0);
+  void endPrimitiveDraw();
+  std::shared_ptr<PrimitiveDrawer> drawer_;
   QTimer* playTimer_ = nullptr;
   QToolButton* playButton_ = nullptr;
   std::optional<gp_Pnt> patternCentre();

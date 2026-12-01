@@ -265,7 +265,28 @@ void MainWindow::updateDragArrow() {
   std::optional<ArrowPlacement> place;
   QString input;
 
-  if (id == QLatin1String(doc::kCmdExtrude)) {
+  if ((id == QLatin1String(doc::kCmdBox) || id == QLatin1String(doc::kCmdCylinder) ||
+       id == QLatin1String(doc::kCmdCone)) && !active_->textInput(QStringLiteral("plane")).isEmpty()) {
+    // Drawn on a plane: once the base is set, the height from its middle.
+    if (drawingPrimitive()) return off();
+    try {
+      const gp_Ax3 frame = doc.planeFrame(active_->textInput(QStringLiteral("plane")).toStdString());
+      double u = active_->realInput(QStringLiteral("x")).value_or(0);
+      double v = active_->realInput(QStringLiteral("y")).value_or(0);
+      if (id == QLatin1String(doc::kCmdBox)) {
+        u += active_->realInput(QStringLiteral("length")).value_or(0) / 2;
+        v += active_->realInput(QStringLiteral("width")).value_or(0) / 2;
+      }
+      const gp_Pnt base = frame.Location()
+                              .Translated(gp_Vec(frame.XDirection()) * u)
+                              .Translated(gp_Vec(frame.YDirection()) * v)
+                              .Translated(gp_Vec(frame.Direction()) * active_->realInput(QStringLiteral("z")).value_or(0));
+      place = ArrowPlacement{base, frame.Direction()};
+      input = QStringLiteral("height");
+    } catch (const std::exception&) {
+      return off();
+    }
+  } else if (id == QLatin1String(doc::kCmdExtrude)) {
     if (active_->textInput(QStringLiteral("extent")) != QLatin1String("Distance")) return off();
     input = QStringLiteral("distance");
     const QString faces = active_->currentFaces();

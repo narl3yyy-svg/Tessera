@@ -1,6 +1,9 @@
 #include "CommandDialog.h"
 #include "MainWindow.h"
 #include "TimelineBar.h"
+
+#include <BRepAlgoAPI_Section.hxx>
+#include <gp_Pln.hxx>
 #include "DrawingWindow.h"
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -478,14 +481,21 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (!s.run("tsr.primitive.box", {{"length", 2.0}, {"width", 2.0}, {"height", 2.0}}).empty()) return fail("place box");
   if (auto* cy = w.startCommand(QString::fromLatin1(tsr::doc::kCmdCylinder))) {
     w.placePrimitive(QStringLiteral("Body1"), gp_Pnt(1, 1, 2));
-    const bool placed = cy->realInput(QStringLiteral("x")).value_or(0) == 1.0 &&
-                        cy->realInput(QStringLiteral("z")).value_or(0) == 2.0 &&
-                        cy->textInput(QStringLiteral("operation")) == QLatin1String("Join");
+    // Drawn on that face (its plane), centred where it was clicked.
+    const bool placed = cy->textInput(QStringLiteral("plane")).startsWith(QLatin1String("face:Body1|")) &&
+                        cy->realInput(QStringLiteral("z")).value_or(1) == 0.0 &&
+                        cy->textInput(QStringLiteral("operation")) == QLatin1String("Join") && w.drawingPrimitive();
+    cy->setRealInput(QStringLiteral("diameter"), 0.5);
     cy->accept();
     QApplication::processEvents();
-    if (!placed || s.document().bodies().size() != 1) return fail("primitive placed on a face");
+    if (!placed || w.drawingPrimitive() || s.document().bodies().size() != 1) return fail("primitive placed on a face");
     const auto bb = tsr::kernel::boundingBox(s.document().bodies().front().shape);
     if (bb.max.z <= 2.0 + 1e-9) return fail("placed cylinder stands on the face");
+    // The cylinder's top, above the face, is centred on the click.
+    BRepAlgoAPI_Section top(s.document().bodies().front().shape, gp_Pln(gp_Pnt(0, 0, 2.5), gp::DZ()));
+    const auto tb = tsr::kernel::boundingBox(top.Shape());
+    if (std::abs((tb.min.x + tb.max.x) / 2 - 1) > 1e-6 || std::abs((tb.min.y + tb.max.y) / 2 - 1) > 1e-6)
+      return fail("placed cylinder where clicked");
   } else {
     return fail("cylinder dialog");
   }

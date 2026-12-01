@@ -1,20 +1,24 @@
-# Live: a cylinder placed by clicking the cube's top face: it stands there,
-# joined to the cube.
+# Live: primitives drawn in the canvas. A cylinder: click the cube's top face
+# (its centre), click again 5 mm away (the radius); it stands there, joined.
 waitfor tsr.primitive.cylinder
 wait 800
 click tsr.primitive.cylinder
 waitfor panelOk
 wait 400
 wclick 10 10 20
+wait 300
+wclick 15 10 20
 wait 600
 shot /tmp/live_place_primitive.png
 click panelOk
 wait 800
-# Then a box on empty ground just in front of the cube.
+# Then a box on empty ground beside the cube: two corners, then OK.
 click tsr.primitive.box
 waitfor panelOk
 wait 400
-wclick 10 -4 0
+wclick -5 -4 0
+wait 300
+wclick -15 2 0
 wait 600
 click panelOk
 wait 800
