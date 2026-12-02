@@ -1257,6 +1257,31 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
   if (s.document().sectionAnalysis().empty()) return fail("section not kept with the design");
   if (!s.undo() || w.sectionActive()) return fail("undo section");
   if (!s.redo() || !w.sectionActive() || std::abs(w.sectionOffset() - 0.5) > 1e-9) return fail("redo section");
+  // A narrow window folds ribbon panels into one icon each (from the right,
+  // CREATE last); a wide one shows them all open again.
+  {
+    const QSize was = w.size();
+    auto foldedShown = [&w] {
+      int n = 0;
+      for (QToolButton* b : w.findChildren<QToolButton*>())
+        if (b->objectName().startsWith(QLatin1String("folded.")) && b->isVisibleTo(&w)) ++n;
+      return n;
+    };
+    w.resize(1000, was.height());
+    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+    const int narrow = foldedShown();
+    auto* create = w.findChild<QToolButton*>(QStringLiteral("folded.Create"));
+    const bool createOpen = create && !create->isVisibleTo(&w);
+    w.resize(2400, was.height());
+    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+    const int wide = foldedShown();
+    w.resize(was);
+    for (int i = 0; i < 5; ++i) QApplication::processEvents();
+    if (narrow == 0 || wide != 0 || !createOpen) {
+      std::fprintf(stderr, "ribbon folding: %d folded narrow, %d wide, create open %d\n", narrow, wide, int(createOpen));
+      return fail("ribbon folding");
+    }
+  }
   // Timeline playback: to the start rolls everything back, to the end replays.
   if (!s.document().features().empty()) {
     auto* start = w.findChild<QToolButton*>(QStringLiteral("timeline.start"));
@@ -1551,6 +1576,9 @@ int main(int argc, char** argv) {
   QCommandLineOption quitOpt(QStringLiteral("quit-after"), QStringLiteral("Quit after this many milliseconds."),
                              QStringLiteral("ms"));
   parser.addOption(quitOpt);
+  QCommandLineOption sizeOpt(QStringLiteral("window-size"), QStringLiteral("Start with the window this size (e.g. 1000x760)."),
+                             QStringLiteral("WxH"));
+  parser.addOption(sizeOpt);
   QCommandLineOption glCheckOpt(QStringLiteral("gl-check"),
                                 QStringLiteral("Open the window, check the 3D view draws, print the graphics it runs on, and exit "
                                                "(0: it works)."));
@@ -1601,6 +1629,10 @@ int main(int argc, char** argv) {
     }
     p.end();
     return sheet.save(parser.value(iconSheetOpt)) ? 0 : 1;
+  }
+  if (parser.isSet(sizeOpt)) {
+    const QStringList wh = parser.value(sizeOpt).split(QLatin1Char('x'));
+    if (wh.size() == 2 && wh[0].toInt() > 0 && wh[1].toInt() > 0) window.resize(wh[0].toInt(), wh[1].toInt());
   }
   if (parser.isSet(smokeOpt)) {
     window.show();

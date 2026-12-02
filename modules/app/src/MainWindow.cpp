@@ -864,7 +864,28 @@ void MainWindow::buildRibbon() {
         btn->setToolTip(tr("Planned: see docs/ROADMAP.md."));
         buttons->addWidget(btn);
       }
-      col->addLayout(buttons);
+      // The buttons, and the one icon that stands for them when the ribbon
+      // is too narrow (fitRibbon folds the panel, as the familiar ribbon does).
+      auto* buttonBox = new QWidget;
+      buttonBox->setObjectName(QStringLiteral("panelButtons"));
+      buttonBox->setLayout(buttons);
+      buttons->setContentsMargins(0, 0, 0, 0);
+      col->addWidget(buttonBox);
+      auto* folded = new QToolButton;
+      folded->setObjectName(qs((tab == "Solid" ? "" : tab + ".") + "folded." + panel));
+      for (const Entry& e : it->second)
+        if (e.enabled) {
+          setIcon(folded, e.icon);
+          break;
+        }
+      folded->setIconSize(QSize(30, 30));
+      folded->setAutoRaise(true);
+      folded->setMenu(menu);
+      folded->setPopupMode(QToolButton::InstantPopup);
+      folded->setToolTip(tr("%1: every tool in the panel").arg(qs(panel)));
+      folded->hide();
+      col->addWidget(folded, 0, Qt::AlignHCenter);
+      box->setProperty("ribbonPanel", true);
       auto* title = new QToolButton;
       title->setText(qs(panel).toUpper() + QStringLiteral(" \u25BE"));
       title->setPopupMode(QToolButton::InstantPopup);
@@ -932,16 +953,35 @@ QWidget* MainWindow::ribbonPage(QWidget* page) {
 }
 
 // A ribbon page wider than the window: its panel buttons get smaller icons
-// (30, 24, then 20 px) until the panels fit; any that still do not scroll.
+// (30, 24, then 20 px), then panels fold from the right into one icon each;
+// what still does not fit scrolls.
 void MainWindow::fitRibbon(QScrollArea* scroll) {
   QWidget* page = scroll ? scroll->widget() : nullptr;
   if (!page) return;
+  // All open first, then smaller icons, then panels folded from the right
+  // (each into one icon that opens its menu) until the rest fit.
+  std::vector<QWidget*> panels;
+  for (QWidget* w : page->findChildren<QWidget*>(Qt::FindDirectChildrenOnly))
+    if (w->property("ribbonPanel").toBool()) panels.push_back(w);
+  auto fold = [](QWidget* panel, bool on) {
+    if (QWidget* b = panel->findChild<QWidget*>(QStringLiteral("panelButtons"))) b->setVisible(!on);
+    for (QToolButton* t : panel->findChildren<QToolButton*>())
+      if (t->objectName().contains(QLatin1String("folded."))) t->setVisible(on);
+  };
+  for (QWidget* p : panels) fold(p, false);
+  auto fits = [&] {
+    page->layout()->activate();
+    return page->minimumSizeHint().width() <= scroll->width();
+  };
   const auto buttons = page->findChildren<QToolButton*>();
   for (int size : {30, 24, 20}) {
     for (QToolButton* b : buttons)
       if (b->property("ribbonButton").toBool()) b->setIconSize(QSize(size, size));
-    page->layout()->activate();
-    if (page->minimumSizeHint().width() <= scroll->width()) break;
+    if (fits()) return;
+  }
+  for (auto it = panels.rbegin(); it != panels.rend(); ++it) {
+    fold(*it, true);
+    if (fits()) return;
   }
 }
 
