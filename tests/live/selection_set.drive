@@ -6,7 +6,7 @@ wait 600
 wclick 20 15 20
 wait 300
 key s
-wait 300
+waitfor toolboxSearch
 type Create Selection Set
 wait 700
 key Return

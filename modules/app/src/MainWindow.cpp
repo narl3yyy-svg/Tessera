@@ -691,7 +691,7 @@ void MainWindow::buildAppBar() {
   // Command search (S): type part of a command name, press Enter.
   search_ = new QLineEdit;
   search_->setObjectName(QStringLiteral("commandSearch"));
-  search_->setPlaceholderText(tr("Search commands  (S)"));
+  search_->setPlaceholderText(tr("Search commands  (Ctrl+F; S: toolbox)"));
   search_->setClearButtonEnabled(true);
   search_->setFixedWidth(260);
   QStringList names;
@@ -1129,7 +1129,8 @@ void MainWindow::buildShortcuts() {
     connect(s, &QShortcut::activated, this, fn);
     globalShortcuts_.push_back(s);
   };
-  add(QKeySequence(Qt::Key_S), [this] { focusSearch(); });
+  add(QKeySequence(Qt::Key_S), [this] { showToolbox(); });   // the toolbox at the cursor
+  add(QKeySequence(QStringLiteral("Ctrl+F")), [this] { focusSearch(); });
   add(QKeySequence(Qt::Key_F6), [this] { viewport_->fitAll(); });
   add(QKeySequence(Qt::Key_Home), [this] { viewport_->home(); });
   add(QKeySequence(Qt::Key_Escape), [this] {
@@ -1377,6 +1378,7 @@ CommandDialog* MainWindow::startCommand(const QString& commandId) {
   auto cmd = session_.begin(commandId.toStdString());
   if (!cmd) return nullptr;
   lastCommand_ = commandId;
+  if (const Command* c = session_.commands().find(commandId.toStdString())) noteToolUsed(qs(c->def().name));
   editingFeature_ = -1;
   skipAutoProfile_ = !preSubs.empty() || !preProfiles.isEmpty();
   auto* dlg = showDialog(std::move(cmd));

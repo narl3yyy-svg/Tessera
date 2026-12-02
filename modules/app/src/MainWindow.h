@@ -190,6 +190,16 @@ public:
   void placePrimitiveOn(const QString& planeSpec, const QPointF& canvasPos);
   static bool isPrimitiveCommand(const QString& commandId);
   bool isPreviewBody(const std::string& name) const;   // made by the open command's preview
+  // The S toolbox (MainWindowToolbox.cpp): search, pinned and recent commands.
+  QWidget* showToolbox();
+  struct Tool {
+    QString name, icon, shortcut;
+    std::function<void()> run;
+  };
+  std::vector<Tool> allTools();
+  QStringList toolboxPinned() const;
+  void setToolboxPinned(const QStringList& names);
+  void noteToolUsed(const QString& name);
   QString copyBodies(QStringList names);
   QString pasteBodies();
   // A body's physical properties in a window of their own (Browser: right-click, Properties).
@@ -287,6 +297,8 @@ private:
   void endPrimitiveDraw();
   std::shared_ptr<PrimitiveDrawer> drawer_;
   QTimer* playTimer_ = nullptr;
+  QPointer<QWidget> toolbox_;
+  QStringList recentTools_;   // the toolbox's recent commands, latest first
   QToolButton* playButton_ = nullptr;
   std::optional<gp_Pnt> patternCentre();
   std::map<QString, gp_Pnt> patternCentres_;   // per feature name, while a pattern is open

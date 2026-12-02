@@ -1,0 +1,18 @@
+# Live: S opens the toolbox at the cursor; typing "fil" and Enter starts
+# Fillet, as in the familiar tool.
+waitfor tsr.primitive.box
+wait 500
+vclick 0.5 0.5
+key s
+waitfor toolboxSearch
+waitfor toolbox
+expect toolboxSearch
+type fil
+wait 300
+shot /tmp/live_toolbox.png
+key Return
+waitfor panelOk
+wait 300
+expectnot toolbox
+key Escape
+wait 300
