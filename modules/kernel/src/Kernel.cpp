@@ -2573,6 +2573,18 @@ TopoDS_Shape loftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
     for (int i = 1; i < n; ++i)
       if (p0[i].Distance(a) < p0[bi].Distance(a)) bi = i;
     touch.push_back(bi);
+    // It must run from the first profile to the second (its ends on them).
+    Bnd_Box bb;
+    BRepBndLib::Add(w0, bb);
+    BRepBndLib::Add(w1, bb);
+    const double tol = std::max(1e-4, 0.01 * std::sqrt(bb.SquareExtent()));
+    const gp_Pnt b = curves.back().Value(curves.back().LastParameter());
+    auto off = [](const gp_Pnt& p, const TopoDS_Wire& w) {
+      BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), w);
+      return d.IsDone() ? d.Value() : 1e300;
+    };
+    if (off(a, w0) > tol || off(b, w1) > tol)
+      throw KernelError("Loft: each rail must run from the first profile to the second (its ends on them)");
   }
   auto railAt = [&](size_t k, double t) {
     BRepAdaptor_CompCurve& c = curves[k];
@@ -2689,9 +2701,11 @@ TopoDS_Shape surfaceLoftRails(const TopoDS_Shape& firstIn, const TopoDS_Shape& l
     BRepBndLib::Add(w1, bb);
     const double tol = std::max(1e-4, 0.01 * std::sqrt(bb.SquareExtent()));
     const gp_Pnt b = curves.back().Value(curves.back().LastParameter());
-    double toLast = 1e300;
-    for (const auto& q : p1) toLast = std::min(toLast, q.Distance(b));
-    if (p0[bi].Distance(a) > tol || toLast > tol)
+    auto off = [](const gp_Pnt& p, const TopoDS_Wire& w) {
+      BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(p).Vertex(), w);
+      return d.IsDone() ? d.Value() : 1e300;
+    };
+    if (off(a, w0) > tol || off(b, w1) > tol)
       throw KernelError("Loft: each rail must run from the first curve to the second (its ends on them)");
   }
   if (touch.size() == 2 && touch[0] == touch[1]) throw KernelError("Loft: the two rails start at the same point of the profile");

@@ -43,4 +43,13 @@ try:
     raise SystemExit("a loft with no rail was accepted")
 except RuntimeError as e:
     assert "Rail" in str(e), e
+# A rail that stops short of the second profile is refused, not followed.
+short = {"points": [[0, 0], [1, 0], [2, 1], [1.5, 2.5]],
+         "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]}]}
+cmd("tsr.sketch.create", plane="XZ", data=json.dumps(short))                      # Sketch5
+try:
+    cmd("tsr.feature.loft", sections="Sketch1;Sketch2", guide="Rails", rail="Sketch5", operation="New Body")
+    raise SystemExit("a stray rail was accepted")
+except RuntimeError as e:
+    assert "rail must run" in str(e), e
 print("loft rails: OK")
