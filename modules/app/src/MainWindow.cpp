@@ -1136,10 +1136,11 @@ void MainWindow::buildShortcuts() {
   add(QKeySequence(Qt::Key_Escape), [this] {
     if (measure_) measure_->close();
     else if (editor_) editor_->escape();
+    else if (active_) active_->reject();   // an open panel first (a primitive's plane picking with it)
     else if (viewport_->planePicking()) {
       viewport_->setPlanePicking(false);
       statusBar()->showMessage(tr("Create Sketch cancelled."), 3000);
-    } else if (active_) active_->reject();
+    }
     else clearPreSelection();
   });
   // Space: the last command again (in a sketch, the last sketch tool). In a
@@ -1523,7 +1524,8 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   viewport_->setFacePlaneRefs(dlg->commandId().startsWith(QLatin1String("tsr.construct.")) || isPrimitiveCommand(dlg->commandId()));
   // A primitive starts on a plane: an origin or construction plane, a flat
   // face, or the ground, clicked (the click is its first corner).
-  if (isPrimitiveCommand(dlg->commandId()) && !viewport_->yUp()) viewport_->setPlanePicking(true);
+  if (isPrimitiveCommand(dlg->commandId()) && !viewport_->yUp() && !dlg->isEditingFeature())
+    viewport_->setPlanePicking(true);
   // Editing an existing feature: show its edges (one entry per reference,
   // null when the reference does not resolve on the current body).
   syncPickedShapes();
@@ -1606,6 +1608,24 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
     QPointer<CommandDialog> dlg = active_;
     ring = {ui(tr("OK"), "finish", [dlg] { if (dlg) dlg->accept(); }), {}, {}, {}, ui(tr("Cancel"), "undo", [dlg] { if (dlg) dlg->reject(); })};
   } else {
+    // What the menu is for: what is selected, or else what is under the
+    // cursor (it is selected first, as in the familiar tool).
+    viewport_->selectUnder(viewport_->mapFromGlobal(globalPos));
+    const auto subs = viewport_->selectedSubShapes();
+    const QStringList bodies = viewport_->selectedBodies();
+    enum class Ctx { None, Face, Edge, Body } ctx = Ctx::None;
+    if (!subs.empty()) ctx = subs.front().second.ShapeType() == TopAbs_FACE ? Ctx::Face
+                             : subs.front().second.ShapeType() == TopAbs_EDGE ? Ctx::Edge : Ctx::None;
+    else if (!bodies.isEmpty()) ctx = Ctx::Body;
+    // The feature that made the picked face or edge (its lasting name says).
+    int maker = 0;
+    if (ctx == Ctx::Face || ctx == Ctx::Edge) {
+      const auto& [bodyName, shape] = subs.front();
+      std::string n;
+      if (ctx == Ctx::Face) n = kernel::faceName(shape);
+      else if (const auto b = session_.document().body(bodyName.toStdString())) n = kernel::edgeName(b->shape, shape);
+      if (n.size() > 1 && n[0] == 'f') maker = std::atoi(n.c_str() + 1);
+    }
     Item repeat;
     if (!lastCommand_.isEmpty())
       if (const Command* c = session_.commands().find(lastCommand_.toStdString())) {
@@ -1636,6 +1656,42 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
             ui(tr("Create Selection Set"), "select", [this] {
               if (auto err = createSelectionSet(); !err.isEmpty()) statusBar()->showMessage(err, 4000);
             }, !viewport_->selectedBodies().isEmpty() || !viewport_->selectedSubShapes().empty())};
+    // The ring and the top of the list follow the selection.
+    std::vector<Item> top;
+    if (maker > 0)
+      if (const auto f = session_.document().feature(maker)) {
+        const int id = f->id;
+        const bool sketch = f->commandId == doc::kCmdSketch;
+        top.push_back(ui(tr("Edit Feature: %1").arg(qs(f->name)), "history-marker", [this, id, sketch] {
+          if (sketch) editSketch(id);
+          else editFeature(id);
+        }));
+      }
+    if (ctx == Ctx::Face) {
+      ring[6] = cmd(doc::kCmdOffsetFace);
+      top.push_back(cmd(doc::kCmdReplaceFace));
+      top.push_back(cmd(doc::kCmdDraft));
+      top.push_back(cmd(doc::kCmdDeleteFaces));
+      top.push_back(ui(tr("Appearance"), "appearance", [this] { editAppearance(); }));
+    } else if (ctx == Ctx::Edge) {
+      ring[3] = cmd(doc::kCmdChamfer);
+    } else if (ctx == Ctx::Body) {
+      const QString body = bodies.front();
+      ring[2] = cmd(doc::kCmdShell);
+      ring[3] = cmd(doc::kCmdCombine);
+      ring[5] = ui(tr("Appearance"), "appearance", [this] { editAppearance(); });
+      top.push_back(ui(tr("Hide"), "visible", [this] { toggleSelectedVisibility(); }));
+      top.push_back(isolated_.isEmpty() ? ui(tr("Isolate"), "visible", [this, body] { isolateBody(body); })
+                                        : ui(tr("Unisolate"), "visible", [this] { isolateBody({}); }));
+      top.push_back(ui(tr("Physical Material"), "material", [this] { editMaterial(); }));
+      top.push_back(ui(tr("Properties"), "measure", [this, body] { showBodyProperties(body); }));
+      top.push_back(ui(tr("Find in Timeline"), "history-marker", [this, body] {
+        if (findInTimeline(body) == 0) statusBar()->showMessage(tr("No feature in the timeline changed that body."), 4000);
+      }));
+    } else if (isolated_.size() > 0) {
+      top.push_back(ui(tr("Unisolate"), "visible", [this] { isolateBody({}); }));
+    }
+    list.insert(list.begin(), top.begin(), top.end());
   }
   auto* m = new MarkingMenu(std::move(ring), std::move(list), this);
   m->popupAt(globalPos);

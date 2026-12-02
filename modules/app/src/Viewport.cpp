@@ -866,6 +866,13 @@ void Viewport::paintAt(const QPointF& pos) {
   updateView();
 }
 
+void Viewport::selectUnder(const QPointF& pos) {
+  if (!glReady_ || context_.IsNull() || interactor_ || !pickTypes_.empty() || planePicking_) return;
+  if (!selectedBodies().isEmpty() || !selectedSubShapes().empty()) return;
+  clickSelect(pos, Qt::NoModifier);
+  refreshSelectionOverlay();
+}
+
 void Viewport::clickSelect(const QPointF& pos, Qt::KeyboardModifiers mods) {
   const Graphic3d_Vec2i p = toPixels(pos);
   context_->MoveTo(p.x(), p.y(), view_, false);

@@ -1,0 +1,20 @@
+# Live: the right-click menu follows what is under the cursor, as in the
+# familiar tool. On an edge: Chamfer in the ring. On the top face: Offset
+# Face in the ring and Edit Feature for the box that made it, which opens it.
+waitfor tsr.primitive.box
+wait 600
+vclick 0.05 0.95
+wrclick 10 0 10
+waitfor ring_Chamfer
+key Escape
+wait 300
+vclick 0.05 0.95
+wrclick 10 10 10
+waitfor ring_OffsetFace
+expect list_EditFeature:Box1
+shot /tmp/live_context_menu.png
+click list_EditFeature:Box1
+waitfor panelOk
+wait 300
+key Escape
+wait 300

@@ -74,6 +74,7 @@ never needs the network.
 | Orbit / pan / zoom | **Shift + middle drag** / **middle drag** / **wheel** (other schemes in *File → Preferences*, which also has Incremental Move: drag arrows and the move triad in round steps, and Y up as the default modeling orientation) |
 | Draw off the sketch plane | Sketch Palette > *3D Sketch*: clicks snap to body corners anywhere in space; double-click a point (Select) to type its height, or click it and drag the move triad that comes up on it |
 | Sketch tools not on the ribbon | Click a panel title (*CREATE ▾*, *MODIFY ▾*, *CONSTRAINTS ▾*): its menu lists every tool in it, e.g. Ellipse, Conic Curve, the sketch patterns, Chamfer, Extend, Break, Move/Copy |
+| Right-click | The marking menu: a ring of commands and a list, suited to the face, edge or body under the cursor (which it selects), with *Edit Feature* for the feature that made that face or edge |
 | Any command | **S**: the toolbox at the cursor (type part of a name, Enter; right-click a command to pin it there); **Ctrl+F**: the search field in the top bar |
 | Standard views | Click the ViewCube (faces, edges, corners; drag it to orbit), or *Views* on the navigation bar; **F6** fits, **Home** resets |
 | Named views | Browser > *Named Views*: double-click TOP, FRONT, RIGHT, HOME or your own; right-click the folder > *New Named View* saves the current camera in the design |

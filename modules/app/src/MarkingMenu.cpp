@@ -28,7 +28,9 @@ MarkingMenu::MarkingMenu(std::vector<Item> ring, std::vector<Item> list, QWidget
   setAttribute(Qt::WA_TranslucentBackground);
   setAttribute(Qt::WA_DeleteOnClose);
   setMouseTracking(true);
-  const int w = 2 * kRadius + kButtonW + 20;
+  // Wide enough for the buttons straight left and right, which stand out
+  // from the ring by their width (less the 20 px they overlap it).
+  const int w = 2 * (kRadius + kButtonW - 20) + 20;
   const int listH = static_cast<int>(list_.size()) * kListRowH + (list_.empty() ? 0 : 12);
   const int h = 2 * kRadius + kButtonH + 20 + listH;
   resize(w, h);
