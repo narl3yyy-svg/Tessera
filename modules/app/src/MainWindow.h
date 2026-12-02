@@ -189,6 +189,7 @@ public:
   // point while a primitive is open: drawn there.
   void placePrimitiveOn(const QString& planeSpec, const QPointF& canvasPos);
   static bool isPrimitiveCommand(const QString& commandId);
+  bool isPreviewBody(const std::string& name) const;   // made by the open command's preview
   QString copyBodies(QStringList names);
   QString pasteBodies();
   // A body's physical properties in a window of their own (Browser: right-click, Properties).

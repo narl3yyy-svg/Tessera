@@ -14,6 +14,7 @@
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <IntCurvesFace_ShapeIntersector.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
@@ -126,6 +127,32 @@ bool MainWindow::isPrimitiveCommand(const QString& commandId) { return isPrimiti
 
 void MainWindow::placePrimitiveOn(const QString& planeSpec, const QPointF& canvasPos) {
   if (!active_ || !isPrimitive(active_->commandId()) || drawer_) return;
+  // A body under the cursor wins over an origin or construction plane drawn
+  // in front of it: what is aimed at is the face.
+  if (!planeSpec.startsWith(QLatin1String("face:")))
+    if (const auto ray = viewport_->rayAt(canvasPos)) {
+      // The nearest real body along the line of sight (not the preview).
+      double best = 1e300;
+      std::string bestBody;
+      gp_Pnt bestPoint;
+      for (const auto& b : session_.document().bodies()) {
+        if (isPreviewBody(b.name)) continue;
+        IntCurvesFace_ShapeIntersector hit;
+        hit.Load(b.shape, 1e-6);
+        hit.Perform(*ray, -1e100, 1e100);
+        for (int i = 1; i <= hit.NbPnt(); ++i)
+          if (hit.WParameter(i) < best) {
+            best = hit.WParameter(i);
+            bestBody = b.name;
+            bestPoint = hit.Pnt(i);
+          }
+      }
+      if (!bestBody.empty())
+        if (const auto b = session_.document().body(bestBody); b && !faceSpecAt(*b, bestPoint).isEmpty()) {
+          placePrimitive(QString::fromStdString(bestBody), bestPoint);
+          return;
+        }
+    }
   gp_Ax3 frame;
   try {
     frame = session_.document().planeFrame(planeSpec.toStdString());
@@ -138,8 +165,13 @@ void MainWindow::placePrimitiveOn(const QString& planeSpec, const QPointF& canva
   placeOnPlane(planeSpec, frame, at);
 }
 
+bool MainWindow::isPreviewBody(const std::string& name) const {
+  return std::find(bodiesBeforeCommand_.begin(), bodiesBeforeCommand_.end(), name) == bodiesBeforeCommand_.end();
+}
+
 void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
   if (!active_ || !isPrimitive(active_->commandId())) return;
+  if (!body.isEmpty() && isPreviewBody(body.toStdString())) return;   // its own preview: not a place
   endPrimitiveDraw();
   QString spec;
   if (body.isEmpty()) {
@@ -188,6 +220,13 @@ void MainWindow::placeOnPlane(const QString& spec, const gp_Ax3& frame, const gp
     active_->setRealInput(QStringLiteral("z"), active_->realInput(QStringLiteral("diameter")).value_or(1) / 2);
   else if (cid == QLatin1String(doc::kCmdTorus))
     active_->setRealInput(QStringLiteral("z"), active_->realInput(QStringLiteral("section")).value_or(0.5) / 2);
+  // With a component active, a face of another component's body is only
+  // where it is drawn: the new body is the active component's own.
+  if (!body.isEmpty()) {
+    const auto& d = session_.document();
+    if (const auto ac = d.component(d.activeComponent()))
+      if (std::find(ac->bodies.begin(), ac->bodies.end(), body.toStdString()) == ac->bodies.end()) body.clear();
+  }
   if (!body.isEmpty()) {   // on a body's face: joined to it
     if (active_->textInput(QStringLiteral("operation")) == QLatin1String("New Body"))
       active_->setInputForTest(QStringLiteral("operation"), QStringLiteral("Join"));

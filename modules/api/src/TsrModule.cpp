@@ -139,6 +139,7 @@ void bindTsr(py::module_& m) {
       d["error"] = f.error;
       d["suppressed"] = f.suppressed;
       d["rolled_back"] = f.rolledBack;
+      d["component"] = f.component;
       out.append(d);
     }
     return out;
@@ -628,6 +629,11 @@ void bindTsr(py::module_& m) {
       for (int u : used) out[names[id]].push_back(names[u]);
     return out;
   }, "What each feature uses (name -> names of the features it needs before it).");
+  m.def("activate_component", [](const std::string& name) {
+    if (auto err = activeSession().activateComponent(name); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name") = std::string(), "Activate a component (new bodies go into it); no name: the design itself.");
+  m.def("active_component", [] { return activeSession().document().activeComponent(); },
+        "The active component's name (empty: the design itself).");
   m.def("history_marker", [] { return activeSession().document().historyMarker(); },
         "How many features the history marker replays.");
   m.def("move_feature", [](const std::string& name, int position) {

@@ -38,7 +38,7 @@ Tracked against the menus people know. Done = usable today.
 
 **Sheet Metal**: Flange ✅ (rules: thickness, bend radius, K-factor) · Edge Flange ✅ (height, angle, flip; on flanges too) · Flat Pattern ✅ (bend lines, holes and cuts) · Contour Flange ✅ (one side or symmetric) · Bend ✅ (along a sketched line) · Corner relief ✅ (round or square, where edge flanges meet) · Corner close / miter ✅ (the flanges carried on until they meet; a miter gap along the diagonal) · Unfold / Refold ✅ (cuts made flat go back with their walls, wrapped round bends; cuts across bends unrolled in the flat pattern)
 
-**Assemble**: New Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study ✅ (steps of joint values in time, played; kept with the design) · Contact Sets ✅ (Drive Joints stops where ticked components would overlap)
+**Assemble**: New Component ✅ · Activate Component ✅ · Create Components from Bodies ✅ · Ground / Unground ✅ · Joint ✅ (rigid, revolute, slider, cylindrical, pin-slot, planar, ball; motion limits) · As-Built Joint ✅ · Joint Origin ✅ (offsets, angle, flip; joints take it by name) · Rigid Group ✅ · Drive Joints ✅ · Motion Link ✅ · Motion Study ✅ (steps of joint values in time, played; kept with the design) · Contact Sets ✅ (Drive Joints stops where ticked components would overlap)
 
 **Configure**: Configurations ✅ (export all rows; parameters, feature values, sketch dimensions, suppression, materials and appearances per row; activate)
 

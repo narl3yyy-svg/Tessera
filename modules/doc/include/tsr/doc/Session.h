@@ -69,6 +69,8 @@ public:
   std::string setFaceColor(const std::string& body, const std::string& faces, const std::string& color);
   std::string renameSketch(const std::string& name, const std::string& newName);
   std::string renameFeature(int featureId, const std::string& newName);
+  // Activate Component (empty: the design itself); one undo step, no replay.
+  std::string activateComponent(const std::string& name);
   std::string setFeatureSuppressed(int featureId, bool suppressed);
 
   // User parameters (Change Parameters). Each call is one undo step that

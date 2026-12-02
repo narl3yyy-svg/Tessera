@@ -1,0 +1,17 @@
+# Live: double-click Arm in the Browser to activate it (the rest fades), then
+# draw a box on the plate's top: it goes into Arm, joined to nothing else.
+waitfor tsr.primitive.box
+wait 600
+bdclick Arm
+wait 500
+click tsr.primitive.box
+waitfor panelOk
+wait 400
+wclick 5 5 5
+wait 300
+wclick 10 10 5
+wait 500
+wait 300
+shot /tmp/live_activate_component.png
+click panelOk
+wait 800

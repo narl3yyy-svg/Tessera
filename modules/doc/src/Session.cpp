@@ -872,6 +872,21 @@ std::map<int, std::set<int>> Session::featureUses() {
   return uses;
 }
 
+std::string Session::activateComponent(const std::string& name) {
+  if (doc_->hasOpenTransaction()) return "finish the current command first";
+  if (doc_->activeComponent() == name) return {};
+  doc_->openTransaction("Activate Component");
+  try {
+    doc_->setActiveComponent(name);
+  } catch (const std::exception& e) {
+    doc_->abortTransaction();
+    return e.what();
+  }
+  doc_->commitTransaction();
+  notifyChanged();
+  return {};
+}
+
 std::string Session::deleteFeature(int featureId) {
   auto err = historyEdit(*doc_, commands_, "Delete feature", [&] { doc_->removeFeature(featureId); });
   if (err.empty()) notifyChanged();

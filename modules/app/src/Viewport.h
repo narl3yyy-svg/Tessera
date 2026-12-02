@@ -32,6 +32,7 @@
 #include <QStringList>
 
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <vector>
@@ -181,6 +182,8 @@ public:
   QImage capture();   // the canvas as an image
   // Bodies drawn see-through (while a sketch is being edited).
   void setBodiesGhosted(bool on);
+  // Bodies outside the active component, shown faded (Activate Component).
+  void setDimmedBodies(const std::set<std::string>& names);
   // Hovering a feature in the timeline: what it made or changed, highlighted
   // over everything (a null shape takes it away).
   void showFeatureHighlight(const TopoDS_Shape& s);
@@ -423,6 +426,7 @@ private:
   std::vector<doc::Body> bodies_;
   std::map<std::string, Texture> textures_;
   std::map<std::string, double> opacity_;
+  std::set<std::string> dimmed_;
   int wrappedDecals_ = 0;
   int texturedShown_ = 0;
   std::vector<CanvasView> canvases_;

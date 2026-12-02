@@ -1681,6 +1681,31 @@ Handle(TDataStd_NamedData) timelineData(const Handle(TDocStd_Document)& doc, boo
 }
 } // namespace
 
+std::string Document::activeComponent() const {
+  const Handle(TDataStd_NamedData) nd = timelineData(doc_, false);
+  if (nd.IsNull()) return {};
+  const std::string name = stringOf(nd, "activeComponent");
+  return component(name) ? name : std::string();   // a component since removed: the design
+}
+
+void Document::setActiveComponent(const std::string& name) {
+  requireTransaction("setActiveComponent");
+  if (!name.empty() && !component(name)) throw DocumentError("no component named '" + name + "'");
+  timelineData(doc_, true)->SetString("activeComponent", ext(name));
+}
+
+void Document::addNewBodiesTo(const std::string& name, const std::map<std::string, TopoDS_Shape>& before) {
+  auto c = component(name);
+  if (!c || c->rigid) return;
+  bool changed = false;
+  for (const auto& b : bodies())
+    if (!before.count(b.name) && std::find(c->bodies.begin(), c->bodies.end(), b.name) == c->bodies.end()) {
+      c->bodies.push_back(b.name);
+      changed = true;
+    }
+  if (changed) setComponent(*c);
+}
+
 int Document::historyMarker() const {
   const auto all = features();
   int n = static_cast<int>(all.size());
@@ -1711,6 +1736,7 @@ std::vector<Feature> Document::features() const {
     f.inputs = fromJson(stringOf(nd, "inputs"));
     f.error = stringOf(nd, "error");
     f.suppressed = nd->HasInteger("suppressed") && nd->GetInteger("suppressed") != 0;
+  f.component = stringOf(nd, "component");
     f.parameterNames = parseNames(stringOf(nd, "params"));
     out.push_back(std::move(f));
   }
@@ -1772,6 +1798,11 @@ void Document::recordFeature(const Command& cmd, const Inputs& inputs) {
   nd->SetString("inputs", ext(toJson(inputs).dump()));
   nd->SetString("error", ext(""));
   nd->SetInteger("suppressed", 0);
+  // Made with a component active: it belongs there, and so do its new bodies.
+  if (const std::string ac = activeComponent(); !ac.empty() && component(ac) && d.id != std::string("tsr.assemble.newComponent")) {
+    nd->SetString("component", ext(ac));
+    addNewBodiesTo(ac, txnBodies_);
+  }
   nameFeatureParameters(l.Tag(), cmd, inputs);
   effects_[l.Tag()] = effectOf(txnBodies_, bodyShapes());
   effects_[l.Tag()].tools = pendingTools_;
@@ -2015,6 +2046,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
           error = "geometry kernel failure";
         }
       }
+      if (error.empty() && !f.suppressed && !f.component.empty()) addNewBodiesTo(f.component, before);
       effects_[f.id] = error.empty() ? effectOf(before, bodyShapes()) : FeatureEffect{};
       if (error.empty()) effects_[f.id].tools = pendingTools_;
       if (stringOf(nd, "error") != error) nd->SetString("error", ext(error));

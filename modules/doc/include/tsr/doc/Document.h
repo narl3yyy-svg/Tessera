@@ -159,6 +159,7 @@ struct Feature {
   std::string error;       // why the last recompute failed, empty if it worked
   bool suppressed = false;
   bool rolledBack = false; // after the history marker: not replayed
+  std::string component;   // made while this component was active: the bodies it makes go into it
   // Model parameter names of its values (input id -> "d5"), given when made.
   std::map<std::string, std::string> parameterNames;
 };
@@ -340,6 +341,11 @@ public:
   std::vector<Component> components() const;
   std::optional<Component> component(const std::string& name) const;
   void setComponent(const Component& c);
+  // Activate Component: the component new features are made in (the bodies
+  // they make join it, on every replay); empty: the design itself. Kept with
+  // the design. Requires a transaction.
+  std::string activeComponent() const;
+  void setActiveComponent(const std::string& name);
   std::string nextComponentName() const;
   std::optional<std::string> componentOfBody(const std::string& body) const;
   // Grounded components never move: a joint moves the other part instead.
@@ -496,7 +502,9 @@ private:
   bool modified_ = false;
   std::map<int, FeatureEffect> effects_;           // in memory only
   std::map<std::string, TopoDS_Shape> txnBodies_;
-  std::string txnName_;  // bodies when the transaction opened
+  std::string txnName_;
+  // Bodies made since `before` join the component (Activate Component).
+  void addNewBodiesTo(const std::string& component, const std::map<std::string, TopoDS_Shape>& before);  // bodies when the transaction opened
   std::vector<FeatureEffect::Tool> pendingTools_;    // tools noted by the command applying now
   const CommandRegistry* registry_ = nullptr;
   bool replaying_ = false;

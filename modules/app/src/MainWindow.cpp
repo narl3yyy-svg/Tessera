@@ -197,6 +197,12 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       QTimer::singleShot(0, this, [this, item] { chooseUnits(QCursor::pos()); });
   });
   connect(browser_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
+    // A component: activated (the design's name: back to the design), as in the familiar Browser.
+    if (const QString comp = item->data(0, kComponentRole).toString(); !comp.isEmpty() || !item->parent()) {
+      if (!active_ && !editor_)
+        if (auto err = session_.activateComponent(comp.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+      return;
+    }
     if (item->data(0, kAnalysisRole).toBool()) {
       QTimer::singleShot(0, this, [this] { openSection(); });
       return;
@@ -1791,6 +1797,14 @@ void MainWindow::refresh() {
     viewport_->setBodies(d.bodies());
   }
   {
+    // A component active: the rest of the design faded.
+    std::set<std::string> dim;
+    if (const auto active = d.component(d.activeComponent()); active && !editor_)
+      for (const auto& b : d.bodies())
+        if (std::find(active->bodies.begin(), active->bodies.end(), b.name) == active->bodies.end()) dim.insert(b.name);
+    viewport_->setDimmedBodies(dim);
+  }
+  {
     // Canvases: centred at (x, y) on their plane, turned and maybe mirrored.
     std::vector<Viewport::CanvasView> views;
     for (const auto& c : d.canvases()) {
@@ -1957,7 +1971,24 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       }
     });
   }
+  // Activate Component (or the design itself again, from its root).
+  if (!it->parent() && !session_.document().activeComponent().empty()) {
+    QAction* a = m.addAction(tr("Activate"), this, [this] {
+      if (auto err = session_.activateComponent({}); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+    });
+    a->setObjectName(QStringLiteral("browserActivateRoot"));
+    a->setEnabled(!active_ && !editor_);
+  }
   if (const QString comp = it->data(0, kComponentRole).toString(); !comp.isEmpty()) {
+    const bool isActive = session_.document().activeComponent() == comp.toStdString();
+    QAction* act = m.addAction(isActive ? tr("Deactivate") : tr("Activate Component"), this, [this, comp, isActive] {
+      if (auto err = session_.activateComponent(isActive ? std::string() : comp.toStdString()); !err.empty())
+        statusBar()->showMessage(qs(err), 5000);
+      else if (!isActive)
+        statusBar()->showMessage(tr("%1 is active: new bodies go into it.").arg(comp), 4000);
+    });
+    act->setObjectName(QStringLiteral("browserActivate"));
+    act->setEnabled(!active_ && !editor_);
     const bool grounded = session_.document().isGrounded(comp.toStdString());
     QAction* g = m.addAction(grounded ? tr("Unground") : tr("Ground"), this, [this, comp, grounded] {
       if (auto err = session_.setGrounded(comp.toStdString(), !grounded); !err.empty())
@@ -2344,9 +2375,19 @@ void MainWindow::refreshBrowser(const QString& docName) {
     folder->setIcon(0, icon(QStringLiteral("component")));
     for (const auto& c : comps) {
       const bool grounded = d.isGrounded(c.name);
-      auto* it = new QTreeWidgetItem(folder, {grounded ? qs(c.name) + tr("  (grounded)") : qs(c.name)});
+      const bool isActive = d.activeComponent() == c.name;
+      QString label = qs(c.name);
+      if (grounded) label += tr("  (grounded)");
+      if (isActive) label = QStringLiteral("\u25C9 ") + label;   // the active one: a filled radio mark
+      auto* it = new QTreeWidgetItem(folder, {label});
       it->setIcon(0, icon(QStringLiteral("component")));
       it->setData(0, kComponentRole, qs(c.name));
+      if (isActive) {
+        QFont f = it->font(0);
+        f.setBold(true);
+        it->setFont(0, f);
+        it->setToolTip(0, tr("Active: new bodies go into it. Double-click the design's name to go back."));
+      }
       if (grounded) it->setToolTip(0, tr("Grounded: joints move the other part"));
       for (const auto& b : c.bodies) {
         auto* bi = new QTreeWidgetItem(it, {qs(b)});

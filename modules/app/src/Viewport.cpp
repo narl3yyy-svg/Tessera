@@ -1245,6 +1245,12 @@ double Viewport::bodyOpacity(const QString& name) const {
   return it == opacity_.end() ? 1.0 : it->second;
 }
 
+void Viewport::setDimmedBodies(const std::set<std::string>& names) {
+  if (names == dimmed_) return;
+  dimmed_ = names;
+  if (glReady_) rebuild();
+}
+
 void Viewport::setBodies(const std::vector<doc::Body>& bodies) {
   bodies_ = bodies;
   if (glReady_) rebuild();
@@ -1472,6 +1478,7 @@ void Viewport::rebuild() {
       if (appearanceMaterial(b.color, m)) s->SetMaterial(m);
     }
     if (ghosted_) s->SetTransparency(0.78);
+    else if (dimmed_.count(b.name)) s->SetTransparency(0.7);
     else if (auto o = opacity_.find(b.name); o != opacity_.end() && o->second < 1) s->SetTransparency(1 - o->second);
     if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
     applyStyle(s);
