@@ -432,13 +432,15 @@ SolveResult solve(Sketch& s, const std::vector<int>& lockedList) {
   res.entityFixed.assign(s.entities.size(), true);
   if (sys.L.n == 0) return res;
   Eigen::MatrixXd J = m ? sys.jacobian(q, m) : Eigen::MatrixXd::Zero(1, sys.L.n);
-  Eigen::JacobiSVD<Eigen::MatrixXd> svd(J, Eigen::ComputeFullV);
-  const auto& sv = svd.singularValues();
-  int rank = 0;
-  for (Eigen::Index i = 0; i < sv.size(); ++i)
-    if (sv[i] > kRankTol) ++rank;
+  // Rank and null space from a pivoted QR of J's transpose (J^T = Q R P^T:
+  // Q's columns past the rank span J's null space). Far faster than an SVD
+  // on large sketches, with the same answer.
+  Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(J.transpose());
+  qr.setThreshold(kRankTol / std::max(1.0, qr.maxPivot()));
+  const int rank = static_cast<int>(qr.rank());
   res.dof = sys.L.n - rank;
-  const Eigen::MatrixXd null = svd.matrixV().rightCols(res.dof);
+  const Eigen::MatrixXd Q = qr.householderQ();
+  const Eigen::MatrixXd null = Q.rightCols(res.dof);
   auto determined = [&](int param) { return param < 0 || null.row(param).norm() < 1e-6; };
   for (size_t i = 0; i < s.points.size(); ++i)
     res.pointFixed[i] = determined(sys.L.px[i]) && determined(sys.L.py[i]);
