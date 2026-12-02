@@ -14,6 +14,7 @@
 #include <vector>
 
 class QLabel;
+class QPushButton;
 class QDialogButtonBox;
 class QComboBox;
 class QFormLayout;
@@ -128,6 +129,17 @@ private:
   std::vector<QComboBox*> axisInputs_;
   int axisPicks_ = 0;
   QLabel* profilesLabel_ = nullptr;
+  // Every selection field: its label (shown as a chip), its clear button,
+  // its input and whether something must be picked there.
+  struct Chip {
+    QLabel* label;
+    QPushButton* clear;
+    std::string id;
+    bool required;
+  };
+  std::vector<Chip> chips_;
+  void updateSelectionLabels();
+  void styleChips();
   std::string profilesId_;
   QLabel* edgesLabel_ = nullptr;
   std::string edgesId_;   // the edge set clicks go to

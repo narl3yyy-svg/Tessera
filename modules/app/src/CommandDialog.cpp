@@ -265,6 +265,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
           clear->setObjectName(QStringLiteral("clearPoints"));
           row->addWidget(pointsLabel_, 1);
           row->addWidget(clear);
+          chips_.push_back({pointsLabel_, clear, id, !in.optional});
           pointsId_ = id;
           connect(clear, &QPushButton::clicked, this, [this, id] {
             onInputChanged(id, std::string());
@@ -377,6 +378,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         clear->setObjectName(QStringLiteral("clearFeatures"));
         row->addWidget(featuresLabel_, 1);
         row->addWidget(clear);
+        chips_.push_back({featuresLabel_, clear, id, !in.optional});
         featuresId_ = id;
         connect(clear, &QPushButton::clicked, this, [this, id] {
           onInputChanged(id, std::string());
@@ -394,6 +396,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         clear->setObjectName(QStringLiteral("clear_") + QString::fromStdString(id));
         row->addWidget(label, 1);
         row->addWidget(clear);
+        chips_.push_back({label, clear, id, !in.optional});
         jointIds_.emplace_back(id, label);
         connect(clear, &QPushButton::clicked, this, [this, id] {
           onInputChanged(id, std::string());
@@ -444,6 +447,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         auto* clear = new QPushButton(tr("Clear"));
         row->addWidget(label, 1);
         row->addWidget(clear);
+        chips_.push_back({label, clear, id, !in.optional});
         if (in.type == InputType::Edges) {
           // Several edge sets (Fillet's selection sets): a Select button
           // says which one clicks go to; the first starts active.
@@ -496,6 +500,7 @@ CommandDialog::CommandDialog(doc::Session& session, std::unique_ptr<CommandSessi
         clear->setObjectName(QStringLiteral("clearProfiles"));
         row->addWidget(profilesLabel_, 1);
         row->addWidget(clear);
+        chips_.push_back({profilesLabel_, clear, id, !in.optional});
         profilesId_ = id;
         connect(clear, &QPushButton::clicked, this, [this] { setProfiles(currentSketch(), QString()); });
         w = box;
@@ -946,6 +951,11 @@ void CommandDialog::setProfiles(const QString& sketch, const QString& profiles) 
 }
 
 void CommandDialog::updateProfilesLabel() {
+  updateSelectionLabels();
+  styleChips();
+}
+
+void CommandDialog::updateSelectionLabels() {
   auto count = [](const QString& s) { return s.isEmpty() ? 0 : static_cast<int>(s.count(QLatin1Char(';'))) + 1; };
   for (const auto& set : edgeSets_) {
     const int n = count(stringInput(set.id));
@@ -988,6 +998,32 @@ void CommandDialog::updateProfilesLabel() {
   profilesLabel_->setText(n > 0              ? tr("%n selected", nullptr, n)
                           : requireSelection_ ? tr("None (click profiles)")
                                               : tr("All (click profiles to choose)"));
+}
+
+// Selection fields as the familiar panel shows them: empty and required, an
+// outlined field with a red edge; filled, a blue chip with a × to clear it.
+void CommandDialog::styleChips() {
+  for (const auto& c : chips_) {
+    const QString value = c.id == profilesId_ ? currentProfiles() : stringInput(c.id);
+    const bool filled = !value.isEmpty();
+    const bool required = c.required && !(c.id == profilesId_ && !requireSelection_);
+    const char* state = filled ? "filled" : required ? "required" : "empty";
+    if (c.label->property("chip").toString() != QLatin1String(state)) {
+      c.label->setProperty("chip", QString::fromLatin1(state));
+      c.label->setStyleSheet(filled ? QStringLiteral("QLabel { background: rgba(47,143,232,0.85); color: white; border-radius: 3px; "
+                                                     "padding: 2px 6px; }")
+                             : required ? QStringLiteral("QLabel { border: 1px solid rgba(214,69,65,0.9); border-radius: 3px; "
+                                                         "padding: 1px 5px; }")
+                                        : QStringLiteral("QLabel { border: 1px solid rgba(128,128,128,0.6); border-radius: 3px; "
+                                                         "padding: 1px 5px; }"));
+    }
+    c.clear->setText(QString::fromUtf8("\u00D7"));
+    c.clear->setToolTip(tr("Clear the selection"));
+    c.clear->setStyleSheet(QStringLiteral("QPushButton { padding: 0px; min-width: 0px; font-size: 14px; }"));
+    c.clear->setFixedWidth(24);
+    c.clear->setFlat(true);
+    c.clear->setVisible(filled);
+  }
 }
 
 bool CommandDialog::pickBody(const QString& name) {
