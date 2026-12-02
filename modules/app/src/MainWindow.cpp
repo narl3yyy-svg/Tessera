@@ -1326,6 +1326,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     auto* me = static_cast<QMouseEvent*>(e);
     if (me->button() == Qt::LeftButton && calibrationClick(me->position())) return true;
   }
+  if (watched == viewport_ && holeDrag(e)) return true;
   if (watched == viewport_ && (e->type() == QEvent::Resize || e->type() == QEvent::Show) && navBar_) {
     navBar_->adjustSize();
     navBar_->move((viewport_->width() - navBar_->width()) / 2, viewport_->height() - navBar_->height() - 10);

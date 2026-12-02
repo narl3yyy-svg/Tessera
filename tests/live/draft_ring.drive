@@ -1,0 +1,16 @@
+# Live: Draft's angle ring, as in the familiar tool. Pick the plate's right
+# face, open Draft: a ring on the face, its box takes 10 and Enter; OK.
+waitfor tsr.primitive.box
+wait 600
+wclick 40 15 5                # the right face (x = 40 mm)
+wait 400
+click tsr.feature.draft
+waitfor panelOk
+waitfor arrowValue
+wait 500
+shot /tmp/live_draft_ring.png
+type 10
+key Return
+wait 600
+click panelOk
+wait 800

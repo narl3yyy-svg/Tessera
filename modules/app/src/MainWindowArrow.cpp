@@ -206,6 +206,8 @@ void MainWindow::updateDragArrow() {
       hint = tr("Drag the ring to set the total angle");
     else if (cid == QLatin1String(doc::kCmdRevolve))
       hint = tr("Drag the ring or type the angle");
+    else if (cid == QLatin1String(doc::kCmdDraft))
+      hint = active_->currentFaces().isEmpty() ? tr("Select faces to draft") : tr("Drag the ring or type the angle");
     else if (cid == QLatin1String(doc::kCmdShell))
       hint = active_->currentFaces().isEmpty() ? tr("Select faces to remove, or set the thickness") : tr("Specify thickness");
     else if (cid == QLatin1String(doc::kCmdOffsetFace))
@@ -485,6 +487,27 @@ void MainWindow::updateDragArrow() {
       viewport_->clearSecondArrow();
       viewport_->setDragRing(gp_Ax1(foot, axis.Direction()), ref, std::max(out.Magnitude() * 1.25, viewport_->modelPerPixel() * 60),
                              shown, active_->displayText(arrowInput_));
+      attachArrowCompleters();
+      return;
+    } catch (const std::exception&) {
+      return off();
+    }
+  } else if (id == QLatin1String(doc::kCmdDraft)) {
+    // A ring on the first face, round a line through it square to the pull:
+    // its ball tilts from the pull direction by the draft angle.
+    const auto angle = active_->realInput(QStringLiteral("angle"));
+    const auto face = facesPlacement(pickedFaces());
+    if (!angle || !face) return off();
+    try {
+      gp_Dir pull = doc.planeFrame(active_->textInput(QStringLiteral("plane")).toStdString()).Direction();
+      if (active_->textInput(QStringLiteral("flip")) == QLatin1String("Flipped")) pull.Reverse();
+      const gp_Vec across = gp_Vec(face->dir).Crossed(gp_Vec(pull));
+      if (across.Magnitude() < 1e-6) return off();   // a face square to the pull: no draft to show
+      arrowInput_ = QStringLiteral("angle");
+      arrowInput2_.clear();
+      viewport_->clearSecondArrow();
+      viewport_->setDragRing(gp_Ax1(face->base, gp_Dir(across)), pull, viewport_->modelPerPixel() * 70, *angle,
+                             active_->displayText(arrowInput_));
       attachArrowCompleters();
       return;
     } catch (const std::exception&) {

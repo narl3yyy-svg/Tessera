@@ -298,6 +298,10 @@ private:
   std::shared_ptr<PrimitiveDrawer> drawer_;
   QTimer* playTimer_ = nullptr;
   QPointer<QWidget> toolbox_;
+  // Hole, On Face: a placed hole dragged across its face (MainWindowPrimitive.cpp).
+  bool holeDrag(QEvent* e);
+  int holeDragIndex_ = -1;
+  gp_Ax3 holeDragPlane_;
   QStringList recentTools_;   // the toolbox's recent commands, latest first
   QToolButton* playButton_ = nullptr;
   std::optional<gp_Pnt> patternCentre();

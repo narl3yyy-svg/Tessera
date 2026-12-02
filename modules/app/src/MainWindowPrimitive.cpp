@@ -373,4 +373,64 @@ void MainWindow::endPrimitiveDraw() {
   updateDragArrow();
 }
 
+bool MainWindow::holeDrag(QEvent* e) {
+  if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseMove && e->type() != QEvent::MouseButtonRelease)
+    return false;
+  auto* me = static_cast<QMouseEvent*>(e);
+  const bool holeOpen = active_ && active_->commandId() == QLatin1String(doc::kCmdHole) &&
+                        active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face");
+  if (!holeOpen) {
+    holeDragIndex_ = -1;
+    return false;
+  }
+  QStringList pts = active_->textInput(QStringLiteral("points")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+  auto pointOf = [](const QString& s) -> std::optional<gp_Pnt> {
+    const QStringList xyz = s.split(QLatin1Char(','));
+    if (xyz.size() != 3) return std::nullopt;
+    return gp_Pnt(xyz[0].toDouble(), xyz[1].toDouble(), xyz[2].toDouble());
+  };
+  switch (e->type()) {
+    case QEvent::MouseButtonPress: {
+      if (me->button() != Qt::LeftButton) return false;
+      // On a placed hole's centre (within 10 px): drag it, in its face's plane.
+      for (int i = 0; i < pts.size(); ++i) {
+        const auto p = pointOf(pts[i]);
+        if (!p || (viewport_->toWidget(*p) - me->position()).manhattanLength() > 10) continue;
+        const TopoDS_Shape body = originalShape(active_->currentBody());
+        const auto at = body.IsNull() ? std::nullopt : kernel::pointOnBody(body, {p->X(), p->Y(), p->Z()});
+        if (!at) return false;
+        holeDragPlane_ = gp_Ax3(*p, gp_Dir(at->normal.x, at->normal.y, at->normal.z));
+        holeDragIndex_ = i;
+        viewport_->setCursor(Qt::SizeAllCursor);
+        return true;
+      }
+      return false;
+    }
+    case QEvent::MouseMove: {
+      if (holeDragIndex_ < 0) {
+        // Over a hole's centre: the cursor says it can be dragged.
+        bool over = false;
+        for (const QString& s : pts)
+          if (const auto p = pointOf(s); p && (viewport_->toWidget(*p) - me->position()).manhattanLength() <= 10) over = true;
+        if (over) viewport_->setCursor(Qt::SizeAllCursor);
+        else if (viewport_->cursor().shape() == Qt::SizeAllCursor) viewport_->unsetCursor();
+        return false;
+      }
+      gp_Pnt p;
+      if (holeDragIndex_ >= pts.size() || !viewport_->planePoint(me->position(), holeDragPlane_, p)) return true;
+      pts[holeDragIndex_] = QStringLiteral("%1,%2,%3").arg(p.X(), 0, 'g', 12).arg(p.Y(), 0, 'g', 12).arg(p.Z(), 0, 'g', 12);
+      active_->setInputForTest(QStringLiteral("points"), pts.join(QLatin1Char(';')));
+      return true;
+    }
+    case QEvent::MouseButtonRelease:
+      if (holeDragIndex_ < 0) return false;
+      holeDragIndex_ = -1;
+      viewport_->unsetCursor();
+      updateDragArrow();
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace tsr::app

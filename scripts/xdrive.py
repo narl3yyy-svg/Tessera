@@ -45,6 +45,7 @@ Script lines (blank lines and # comments ignored):
   menu BUTTON ITEM           open a split button's menu (its arrow) and pick ITEM
   whold X Y Z MS             press at a world point, keep still MS ms, release
   wdclick X Y Z              double-click a world point (mm)
+  wpdrag X1 Y1 Z1 X2 Y2 Z2   press at one world point (mm), drag to another, release
   wmove X Y Z                move the pointer to a world point (mm)
   expecttip TEXT             wait up to 4 s for the tooltip TEXT
 """
@@ -317,6 +318,19 @@ def main():
             time.sleep(float(a[3]) / 1000)
             button(False)
             time.sleep(0.3)
+        elif cmd == "wpdrag":
+            # Press at one world point, move to another as a hand would, let go.
+            x1, y1 = world_point(float(a[0]), float(a[1]), float(a[2]))
+            x2, y2 = world_point(float(a[3]), float(a[4]), float(a[5]))
+            move(x1, y1)
+            time.sleep(0.2)
+            button(True)
+            for i in range(1, 25):
+                move(x1 + (x2 - x1) * i / 24, y1 + (y2 - y1) * i / 24)
+                time.sleep(0.03)
+            time.sleep(0.2)
+            button(False)
+            time.sleep(0.4)
         elif cmd == "wdclick":
             click(*world_point(float(a[0]), float(a[1]), float(a[2])), times=2)
         elif cmd == "wclick":

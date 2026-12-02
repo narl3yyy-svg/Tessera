@@ -1,0 +1,15 @@
+# Live: H, click the plate's top at (10, 10), then drag that hole to (30, 20)
+# across the face, as in the familiar tool; OK. One hole, where it was dropped.
+waitfor tsr.primitive.box
+wait 500
+vclick 0.05 0.95
+key h
+waitfor panelOk
+wait 400
+wclick 10 10 10
+wait 600
+wpdrag 10 10 10 30 20 10
+wait 600
+shot /tmp/live_hole_drag.png
+click panelOk
+wait 600
