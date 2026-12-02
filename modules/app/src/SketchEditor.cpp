@@ -4861,15 +4861,16 @@ QString SketchEditor::labelText(const Constraint& c) const {
     return QStringLiteral("(%1)").arg(labelText(measured));
   }
   switch (c.type) {
-    case ConstraintType::Horizontal: return QStringLiteral("H");
-    case ConstraintType::Vertical: return QStringLiteral("V");
-    case ConstraintType::Parallel: return QStringLiteral("//");
+    // Symbols, as the familiar tool's badges show them.
+    case ConstraintType::Horizontal: return QString::fromUtf8("\u2501");   // a level bar
+    case ConstraintType::Vertical: return QString::fromUtf8("\u2503");     // an upright bar
+    case ConstraintType::Parallel: return QString::fromUtf8("\u2225");
     case ConstraintType::Perpendicular: return QString::fromUtf8("⊥");
     case ConstraintType::Equal: return QStringLiteral("=");
-    case ConstraintType::Tangent: return QStringLiteral("T");
+    case ConstraintType::Tangent: return QString::fromUtf8("\u25E1");   // an arc on a line
     case ConstraintType::Concentric: return QString::fromUtf8("◎");
     case ConstraintType::Fix: return QString::fromUtf8("⌖");
-    case ConstraintType::Midpoint: return QStringLiteral("M");
+    case ConstraintType::Midpoint: return QString::fromUtf8("\u25B3");  // a triangle
     case ConstraintType::Polygon: return QString::fromUtf8("\u2B21");   // a hexagon
     case ConstraintType::Curvature: return QStringLiteral("G2");
     case ConstraintType::Distance:
@@ -5068,6 +5069,11 @@ void SketchEditor::rebuild() {
     t->SetColor(labelColour);
     t->SetHJustification(Graphic3d_HTA_CENTER);
     t->SetVJustification(Graphic3d_VTA_CENTER);
+    if (!sketch::isDimension(c.type)) {   // a geometric constraint: a symbol on a small badge
+      t->SetText(ext(QStringLiteral(" ") + labelText(c) + QStringLiteral(" ")));
+      t->SetDisplayType(Aspect_TODT_SUBTITLE);
+      t->SetColorSubTitle(qc(themeColors().base));
+    }
     ctx->Display(t, 0, -1, false);
     ctx->SetZLayer(t, Graphic3d_ZLayerId_Topmost);
     objects_.push_back(t);
