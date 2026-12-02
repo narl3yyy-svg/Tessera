@@ -185,6 +185,10 @@ public:
   // A primitive being made: placed on a body's face at `at` (and joined to it).
   void placePrimitive(const QString& body, const gp_Pnt& at);
   bool drawingPrimitive() const;   // a primitive's base is being drawn in the canvas
+  // A plane (origin, construction, "face:" reference) clicked at a canvas
+  // point while a primitive is open: drawn there.
+  void placePrimitiveOn(const QString& planeSpec, const QPointF& canvasPos);
+  static bool isPrimitiveCommand(const QString& commandId);
   QString copyBodies(QStringList names);
   QString pasteBodies();
   // A body's physical properties in a window of their own (Browser: right-click, Properties).
@@ -278,6 +282,7 @@ private:
   void setTimelinePlaying(bool on);
   // Primitives drawn in the canvas (MainWindowPrimitive.cpp).
   void startPrimitiveDraw(const gp_Ax3& frame, double u0, double v0);
+  void placeOnPlane(const QString& spec, const gp_Ax3& frame, const gp_Pnt& at);
   void endPrimitiveDraw();
   std::shared_ptr<PrimitiveDrawer> drawer_;
   QTimer* playTimer_ = nullptr;

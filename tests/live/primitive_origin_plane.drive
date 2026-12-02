@@ -1,0 +1,17 @@
+# Live: a cylinder drawn on an origin plane, as in the familiar tool: with the
+# panel open, click the XZ plane (its first corner, here its centre), type
+# the diameter in the box beside the cursor and press Enter.
+waitfor tsr.primitive.cylinder
+wait 600
+click tsr.primitive.cylinder
+waitfor panelOk
+wait 400
+plane XZ
+wait 300
+expect primitiveDiameter
+type 12
+key Return
+wait 600
+shot /tmp/live_primitive_origin_plane.png
+click panelOk
+wait 800

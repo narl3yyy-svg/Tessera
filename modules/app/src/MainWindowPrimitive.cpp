@@ -122,6 +122,22 @@ QString faceSpecAt(const doc::Body& body, const gp_Pnt& at) {
 
 bool MainWindow::drawingPrimitive() const { return drawer_ != nullptr; }
 
+bool MainWindow::isPrimitiveCommand(const QString& commandId) { return isPrimitive(commandId); }
+
+void MainWindow::placePrimitiveOn(const QString& planeSpec, const QPointF& canvasPos) {
+  if (!active_ || !isPrimitive(active_->commandId()) || drawer_) return;
+  gp_Ax3 frame;
+  try {
+    frame = session_.document().planeFrame(planeSpec.toStdString());
+  } catch (const std::exception& e) {
+    statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
+    return;
+  }
+  gp_Pnt at;
+  if (!viewport_->planePoint(canvasPos, frame, at)) return;
+  placeOnPlane(planeSpec, frame, at);
+}
+
 void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
   if (!active_ || !isPrimitive(active_->commandId())) return;
   endPrimitiveDraw();
@@ -153,6 +169,14 @@ void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
     statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
     return;
   }
+  placeOnPlane(spec, frame, at);
+}
+
+void MainWindow::placeOnPlane(const QString& spec, const gp_Ax3& frame, const gp_Pnt& at) {
+  // On a body's face: joined to that body.
+  QString body;
+  if (spec.startsWith(QLatin1String("face:"))) body = spec.mid(5, spec.indexOf(QLatin1Char('|')) - 5);
+  viewport_->setPlanePicking(false);   // the plane is chosen; the clicks now draw
   active_->setInputForTest(QStringLiteral("plane"), spec);
   const gp_Vec d(frame.Location(), at);
   const double u = d.Dot(gp_Vec(frame.XDirection())), v = d.Dot(gp_Vec(frame.YDirection()));
@@ -172,7 +196,8 @@ void MainWindow::placePrimitive(const QString& body, const gp_Pnt& at) {
     active_->setInputForTest(QStringLiteral("operation"), QStringLiteral("New Body"));
   }
   startPrimitiveDraw(frame, u, v);
-  statusBar()->showMessage(body.isEmpty() ? tr("Placed on the ground.") : tr("Placed on %1.").arg(body), 3000);
+  statusBar()->showMessage(body.isEmpty() ? tr("Drawing on %1.").arg(spec == QLatin1String("XY") ? tr("the ground") : spec)
+                                          : tr("Placed on %1.").arg(body), 3000);
 }
 
 void MainWindow::startPrimitiveDraw(const gp_Ax3& frame, double u0, double v0) {

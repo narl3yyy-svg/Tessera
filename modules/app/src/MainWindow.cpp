@@ -455,6 +455,10 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       active_->pickPlane(spec, label);
       return;
     }
+    if (active_ && isPrimitiveCommand(active_->commandId())) {
+      placePrimitiveOn(spec, viewport_->lastPressPos());
+      return;
+    }
     viewport_->setPlanePicking(false);
     if (startSketch(spec)) statusBar()->showMessage(tr("Sketching on %1.").arg(label), 4000);
   });
@@ -1508,7 +1512,10 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   if (dlg->planeInputShown()) viewport_->setPlanePicking(true);   // click a plane or flat face
   viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput() || dlg->hasJointOriginInput());
   viewport_->setBodyPlanePicks(extrudeDialog || dlg->commandId() == QLatin1String(doc::kCmdReplaceFace));
-  viewport_->setFacePlaneRefs(dlg->commandId().startsWith(QLatin1String("tsr.construct.")));
+  viewport_->setFacePlaneRefs(dlg->commandId().startsWith(QLatin1String("tsr.construct.")) || isPrimitiveCommand(dlg->commandId()));
+  // A primitive starts on a plane: an origin or construction plane, a flat
+  // face, or the ground, clicked (the click is its first corner).
+  if (isPrimitiveCommand(dlg->commandId()) && !viewport_->yUp()) viewport_->setPlanePicking(true);
   // Editing an existing feature: show its edges (one entry per reference,
   // null when the reference does not resolve on the current body).
   syncPickedShapes();
