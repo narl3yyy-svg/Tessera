@@ -165,6 +165,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_versions.py)
   add_test(NAME api_loft_rails
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_loft_rails.py)
+  add_test(NAME api_sketch_3d_constraints
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sketch_3d_constraints.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types

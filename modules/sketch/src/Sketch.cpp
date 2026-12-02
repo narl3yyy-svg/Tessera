@@ -30,6 +30,9 @@ constexpr TypeName kTypeNames[] = {
     {ConstraintType::Symmetry, "symmetry"},
     {ConstraintType::Polygon, "polygon"},
     {ConstraintType::Curvature, "curvature"},
+    {ConstraintType::AlongX, "alongX"},
+    {ConstraintType::AlongY, "alongY"},
+    {ConstraintType::AlongZ, "alongZ"},
     {ConstraintType::Distance, "distance"},
     {ConstraintType::HorizontalDistance, "horizontalDistance"},
     {ConstraintType::VerticalDistance, "verticalDistance"},
@@ -49,6 +52,16 @@ const char* entityTypeName(EntityType t) {
   return "?";
 }
 } // namespace
+
+bool Sketch::isSpace() const {
+  if (palette.empty()) return false;
+  try {
+    const auto j = nlohmann::json::parse(palette);
+    return j.is_object() && j.value("sketch3d", false);
+  } catch (const std::exception&) {
+    return false;
+  }
+}
 
 bool isDimension(ConstraintType t) {
   switch (t) {

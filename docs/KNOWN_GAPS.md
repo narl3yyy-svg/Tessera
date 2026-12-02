@@ -83,8 +83,8 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## 3D Sketch
 
-- With 3D Sketch on, Line, Spline, Control Point Spline and Point clicks snap to body corners off the plane (within 10 px on screen); a selected point gets a move triad (its X / Y / Z arrows and plane squares move it in space, along the world axes; the rings do nothing, and constraints are still solved in the plane, so a constrained point keeps its place in the plane), and edges are not snapped along their length in space.
-- A point's height is set by double-clicking it; the solver works in the plane, so constraints and dimensions act on the points as seen along the sketch normal (heights stay as set). The rubber-band preview is drawn in the plane.
+- With 3D Sketch on, Line, Spline, Control Point Spline and Point clicks snap to body corners off the plane (within 10 px on screen); a selected point gets a move triad (its X / Y / Z arrows and plane squares move it in space, along the world axes; the rings do nothing), and edges are not snapped along their length in space.
+- A point's height is set by double-clicking it. Constraints are solved in space: heights are unknowns too (except on included body edges); coincident points meet in space, line lengths, point distances and Equal are measured in space, Parallel and Perpendicular are between directions in space, and Horizontal/Vertical holds a line along the sketch's X, Y or Z axis, whichever it mostly runs along. Angle, horizontal / vertical distance, tangency and the other constraints still act as seen along the sketch normal. The rubber-band preview is drawn in the plane.
 - Curves with a point off the plane bound no profile and are left out of sketch DXF export; they can serve as paths.
 
 ## Project to Surface

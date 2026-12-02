@@ -27,6 +27,7 @@ constexpr double kRankTol = 1e-7;
 
 struct Layout {
   std::vector<int> px, py;   // param index per point, -1 if not a parameter
+  std::vector<int> pz;       // 3D sketches: the point's height too (-1: kept)
   std::vector<int> rad;      // param index per entity radius, -1 if none
   int n = 0;
 };
@@ -35,11 +36,19 @@ Layout makeLayout(const Sketch& s, const std::set<int>& locked) {
   Layout L;
   L.px.assign(s.points.size(), -1);
   L.py.assign(s.points.size(), -1);
+  L.pz.assign(s.points.size(), -1);
   L.rad.assign(s.entities.size(), -1);
+  // In a 3D sketch heights are unknowns too, except on included body edges.
+  std::vector<bool> keepZ(s.points.size(), !s.isSpace());
+  for (const auto& e : s.entities)
+    if (e.included)
+      for (int p : s.entityPoints(static_cast<int>(&e - &s.entities[0])))
+        if (p >= 0 && p < static_cast<int>(keepZ.size())) keepZ[p] = true;
   for (size_t i = 1; i < s.points.size(); ++i)
     if (!locked.count(static_cast<int>(i))) {
       L.px[i] = L.n++;
       L.py[i] = L.n++;
+      if (!keepZ[i]) L.pz[i] = L.n++;
     }
   for (size_t i = 0; i < s.entities.size(); ++i)
     if (isRound(s.entities[i].type) || s.entities[i].type == EntityType::Ellipse) L.rad[i] = L.n++;
@@ -51,6 +60,7 @@ Eigen::VectorXd pack(const Sketch& s, const Layout& L) {
   for (size_t i = 0; i < s.points.size(); ++i) {
     if (L.px[i] >= 0) q[L.px[i]] = s.points[i].x;
     if (L.py[i] >= 0) q[L.py[i]] = s.points[i].y;
+    if (L.pz[i] >= 0) q[L.pz[i]] = s.points[i].z;
   }
   for (size_t i = 0; i < s.entities.size(); ++i)
     if (L.rad[i] >= 0) q[L.rad[i]] = s.entities[i].radius;
@@ -61,6 +71,7 @@ void unpack(Sketch& s, const Layout& L, const Eigen::VectorXd& q) {
   for (size_t i = 0; i < s.points.size(); ++i) {
     if (L.px[i] >= 0) s.points[i].x = q[L.px[i]];
     if (L.py[i] >= 0) s.points[i].y = q[L.py[i]];
+    if (L.pz[i] >= 0) s.points[i].z = q[L.pz[i]];
   }
   for (size_t i = 0; i < s.entities.size(); ++i)
     if (L.rad[i] >= 0) s.entities[i].radius = q[L.rad[i]];
@@ -74,7 +85,8 @@ double wrapAngle(double a) {
 // Evaluates every residual for the geometry in `s`.
 class Residuals {
 public:
-  explicit Residuals(const Sketch& s) : s_(s) {}
+  explicit Residuals(const Sketch& s) : s_(s), space_(s.isSpace()) {}
+  Residuals(const Sketch& s, bool space) : s_(s), space_(space) {}
 
   std::vector<double> operator()() const {
     std::vector<double> r;
@@ -103,16 +115,26 @@ public:
 private:
   const Point& P(int i) const { return s_.points.at(i); }
   const Entity& E(int i) const { return s_.entities.at(i); }
-  double dist(int a, int b) const { return std::hypot(P(a).x - P(b).x, P(a).y - P(b).y); }
+  // In a 3D sketch lengths and distances are in space.
+  double dist(int a, int b) const {
+    return space_ ? std::hypot(P(a).x - P(b).x, P(a).y - P(b).y, P(a).z - P(b).z)
+                  : std::hypot(P(a).x - P(b).x, P(a).y - P(b).y);
+  }
+  void dir3(int line, double& dx, double& dy, double& dz) const {
+    const Entity& e = E(line);
+    dx = P(e.b).x - P(e.a).x;
+    dy = P(e.b).y - P(e.a).y;
+    dz = space_ ? P(e.b).z - P(e.a).z : 0;
+  }
   void dir(int line, double& dx, double& dy) const {
     const Entity& e = E(line);
     dx = P(e.b).x - P(e.a).x;
     dy = P(e.b).y - P(e.a).y;
   }
   double len(int line) const {
-    double dx, dy;
-    dir(line, dx, dy);
-    return std::hypot(dx, dy);
+    double dx, dy, dz;
+    dir3(line, dx, dy, dz);
+    return std::hypot(dx, dy, dz);
   }
   double pointLineDistance(int p, int line) const {   // signed
     double dx, dy;
@@ -188,7 +210,22 @@ private:
         if (p.size() != 2) bad();
         r.push_back(P(p[0]).x - P(p[1]).x);
         r.push_back(P(p[0]).y - P(p[1]).y);
+        if (space_) r.push_back(P(p[0]).z - P(p[1]).z);
         return;
+      case ConstraintType::AlongX:
+      case ConstraintType::AlongY:
+      case ConstraintType::AlongZ: {
+        // The line's other two components vanish (in a flat sketch: Along X
+        // is Horizontal, Along Y Vertical).
+        if (e.size() != 1 || isRound(e[0])) bad();
+        if (!space_ && c.type == ConstraintType::AlongZ) bad();
+        double dx, dy, dz;
+        dir3(e[0], dx, dy, dz);
+        if (c.type != ConstraintType::AlongX) r.push_back(dx);
+        if (c.type != ConstraintType::AlongY) r.push_back(dy);
+        if (space_ && c.type != ConstraintType::AlongZ) r.push_back(dz);
+        return;
+      }
       case ConstraintType::Horizontal:
       case ConstraintType::Vertical: {
         int a, b;
@@ -199,6 +236,20 @@ private:
       case ConstraintType::Parallel:
       case ConstraintType::Perpendicular: {
         if (e.size() != 2) bad();
+        if (space_) {   // in space: the cross product vanishes (parallel), or the dot product (perpendicular)
+          double x1, y1, z1, x2, y2, z2;
+          dir3(e[0], x1, y1, z1);
+          dir3(e[1], x2, y2, z2);
+          const double n = std::max(std::hypot(x1, y1, z1) * std::hypot(x2, y2, z2), 1e-12);
+          if (c.type == ConstraintType::Parallel) {
+            r.push_back((y1 * z2 - z1 * y2) / n);
+            r.push_back((z1 * x2 - x1 * z2) / n);
+            r.push_back((x1 * y2 - y1 * x2) / n);
+          } else {
+            r.push_back((x1 * x2 + y1 * y2 + z1 * z2) / n);
+          }
+          return;
+        }
         double x1, y1, x2, y2;
         dir(e[0], x1, y1);
         dir(e[1], x2, y2);
@@ -350,15 +401,17 @@ private:
   }
 
   const Sketch& s_;
+  bool space_ = false;
 };
 
 struct System {
   Sketch& s;
   Layout L;
+  bool space = s.isSpace();   // read once per solve (the palette is JSON)
 
   Eigen::VectorXd residual(const Eigen::VectorXd& q) {
     unpack(s, L, q);
-    const auto r = Residuals(s)();
+    const auto r = Residuals(s, space)();
     return Eigen::Map<const Eigen::VectorXd>(r.data(), static_cast<Eigen::Index>(r.size()));
   }
 

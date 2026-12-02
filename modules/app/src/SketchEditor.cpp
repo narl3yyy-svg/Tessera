@@ -242,7 +242,10 @@ void SketchEditor::setTool(Tool t) {
       break;
     case Tool::Dimension: emit message(tr("Dimension: click a line, circle or arc; or two points/lines. Type the value, Enter.")); break;
     case Tool::Coincident: emit message(tr("Coincident: click two points, or a point and a curve.")); break;
-    case Tool::HorizontalVertical: emit message(tr("Horizontal/Vertical: click a line.")); break;
+    case Tool::HorizontalVertical:
+      emit message(sk_.isSpace() ? tr("Horizontal/Vertical (3D sketch): click a line; it is held along the axis it mostly runs, X, Y or Z.")
+                                 : tr("Horizontal/Vertical: click a line."));
+      break;
     case Tool::Parallel: emit message(tr("Parallel: click two lines.")); break;
     case Tool::Perpendicular: emit message(tr("Perpendicular: click two lines.")); break;
     case Tool::Equal: emit message(tr("Equal: click two lines, or two circles/arcs.")); break;
@@ -2989,6 +2992,15 @@ void SketchEditor::evaluateConstraintPicks() {
       if (!isLine(a)) return fail(tr("Horizontal/Vertical needs a line."));
       const auto& l = sk_.entities[a.index];
       const double dx = sk_.points[l.b].x - sk_.points[l.a].x, dy = sk_.points[l.b].y - sk_.points[l.a].y;
+      if (sk_.isSpace()) {
+        // A 3D sketch: along whichever axis the line mostly runs, X, Y or Z.
+        const double dz = sk_.points[l.b].z - sk_.points[l.a].z;
+        const double ax = std::abs(dx), ay = std::abs(dy), az = std::abs(dz);
+        const ConstraintType t = az >= ax && az >= ay ? ConstraintType::AlongZ
+                                 : ax >= ay           ? ConstraintType::AlongX
+                                                      : ConstraintType::AlongY;
+        return done({{t, {}, {a.index}}});
+      }
       return done({{std::abs(dx) >= std::abs(dy) ? ConstraintType::Horizontal : ConstraintType::Vertical, {}, {a.index}}});
     }
     case Tool::Fix: {
@@ -4945,6 +4957,9 @@ QString SketchEditor::labelText(const Constraint& c) const {
     case ConstraintType::Concentric: return QString::fromUtf8("◎");
     case ConstraintType::Fix: return QString::fromUtf8("⌖");
     case ConstraintType::Midpoint: return QString::fromUtf8("\u25B3");  // a triangle
+    case ConstraintType::AlongX: return QStringLiteral("X");
+    case ConstraintType::AlongY: return QStringLiteral("Y");
+    case ConstraintType::AlongZ: return QStringLiteral("Z");
     case ConstraintType::Polygon: return QString::fromUtf8("\u2B21");   // a hexagon
     case ConstraintType::Curvature: return QStringLiteral("G2");
     case ConstraintType::Distance:

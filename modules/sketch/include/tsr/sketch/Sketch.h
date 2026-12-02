@@ -32,7 +32,7 @@ public:
 
 struct Point {
   double x = 0, y = 0;
-  double z = 0;   // height above the sketch plane (included 3D geometry only; the solver ignores it)
+  double z = 0;   // height above the sketch plane (3D sketches and included 3D geometry)
 };
 
 enum class EntityType { Line, Circle, Arc, Spline, Ellipse };
@@ -84,6 +84,11 @@ enum class ConstraintType {
                       // (value +1: corners run anticlockwise, -1 clockwise)
   Curvature,          // entities[0] a fit point spline, entities[1] any curve, joined at points[0]
                       // (the spline's end) and points[1]: smooth there, tangent and equally curved (G2)
+  // 3D sketches: entities[0] (a line) parallel to the sketch's X, Y or Z axis
+  // (in a flat sketch Along X is Horizontal and Along Y Vertical).
+  AlongX,
+  AlongY,
+  AlongZ,
   // Dimensions (value in cm or radians):
   Distance,           // points[0]-points[1]; or a line's length; or points[0] to line entities[0]
   HorizontalDistance, // signed x distance points[0] -> points[1] (or along a line)
@@ -150,6 +155,9 @@ public:
   // The Sketch Palette's settings for this sketch (a JSON object; the
   // editor's business, kept with the sketch).
   std::string palette;
+  // A 3D sketch (its palette's 3D Sketch option): points' heights are solved
+  // too, and lengths, coincidence, parallel and perpendicular are in space.
+  bool isSpace() const;
   std::vector<Entity> entities;
   std::vector<Constraint> constraints;
 
