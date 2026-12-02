@@ -1547,8 +1547,9 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
     updateDragArrow();
     viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput() || dlg->hasJointOriginInput());
     // Inputs that appear with an option (Extrude: To Object) switch plane picking.
-    if (dlg->hasPlaneInput() && dlg->planeInputShown() != viewport_->planePicking())
-      viewport_->setPlanePicking(dlg->planeInputShown());
+    // Create Form, once a control point is picked: clicks pick points, not planes.
+    const bool wantPlanes = dlg->planeInputShown() && !(formOpen() && formSelected_ >= 0);
+    if (dlg->hasPlaneInput() && wantPlanes != viewport_->planePicking()) viewport_->setPlanePicking(wantPlanes);
   });
   // Embedded panels are not windows, so closing does not delete them: finish
   // here, synchronously, so the next command can start at once.

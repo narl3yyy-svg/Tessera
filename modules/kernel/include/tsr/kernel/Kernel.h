@@ -296,6 +296,10 @@ TopoDS_Shape thicken(const std::vector<TopoDS_Shape>& faces, double thickness, b
 // (rows x columns, row-major), cubic where there are enough points. `closedU`:
 // the rows wrap round (a tube), the surface periodic along them.
 TopoDS_Shape formSurface(const std::vector<Vec3>& points, int rows, int cols, bool closedU);
+// A closed form (a sphere or box form): rows wrap round and the first and
+// last rows are each pinched to one point, so the surface closes on itself;
+// the solid it bounds.
+TopoDS_Shape formSolid(const std::vector<Vec3>& points, int rows, int cols);
 
 // Faces as a feature (the familiar Pattern Type: Faces): the solid that the
 // picked faces of `body` enclose together with flat caps over the outlines

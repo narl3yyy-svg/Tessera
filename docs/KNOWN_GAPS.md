@@ -211,6 +211,6 @@ One line per item: id, what differs, why, and the phase that closes it.
 
 ## Create Form
 
-- Plane and cylinder forms only: a cubic B-spline surface over a grid of control points (rows x columns, a cylinder's rows closed round). There is no box, sphere or torus form, no creases, no inserting or deleting edges, no symmetry, and no T-spline local refinement: the grid is the same density everywhere.
+- Plane, cylinder, sphere and box forms: a cubic B-spline surface over a grid of control points (rows x columns, a cylinder's rows closed round). A sphere or box form is one closed surface whose top and bottom rows are each pinched to a pole, so it is a solid at once (no thickness); a box form is the rounded shape its box's control points give, not sharp-edged. There is no torus or quad-ball form, no creases, no inserting or deleting edges, no symmetry, and no T-spline local refinement: the grid is the same density everywhere.
 - Edit Form is the Create Form panel itself: its control grid is drawn in the canvas; click a point, drag the move triad (its arrows and plane squares; not its rings). The surface follows its control points without passing through them, as subdivision surfaces do. Changing the face counts starts the grid again from the sizes.
-- A thickness makes a solid (one side); without it the form is a surface body.
+- A thickness makes a solid (one side) of a plane or cylinder form; without it the form is a surface body. Dragging a pole of a sphere or box form moves its whole pinched row.

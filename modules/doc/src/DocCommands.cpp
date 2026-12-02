@@ -7362,7 +7362,8 @@ public:
     commonDef(def_, kCmdForm, "Create Form", "A smooth free-form shape: a plane or a cylinder whose control points you "
               "drag (Edit Form), on a plane; with a thickness a solid.", "form", "Create");
     def_.inputs = {
-        choice("shape", "Shape", {"Plane", "Cylinder"}, "Plane: a sheet. Cylinder: a tube round the plane's normal."),
+        choice("shape", "Shape", {"Plane", "Cylinder", "Sphere", "Box"},
+               "Plane: a sheet. Cylinder: a tube round the plane's normal. Sphere, Box: closed solids to sculpt."),
         planeChoice("The plane it stands on."),
         size("width", "Width", 4.0, "Plane: its size along the plane's X."),
         size("depth", "Depth", 4.0, "Plane: its size along the plane's Y."),
@@ -7379,15 +7380,21 @@ public:
     };
     for (auto& d : def_.inputs) {
       if (d.id == "width" || d.id == "depth") d.visibleWhen = "shape=Plane";
-      if (d.id == "diameter" || d.id == "height") d.visibleWhen = "shape=Cylinder";
+      if (d.id == "diameter") d.visibleWhen = "shape=Cylinder|Sphere";
+      if (d.id == "height") d.visibleWhen = "shape=Cylinder|Box";
+      if (d.id == "width" || d.id == "depth") d.visibleWhen = "shape=Plane|Box";
+      if (d.id == "thickness") d.visibleWhen = "shape=Plane|Cylinder";
     }
   }
   const CommandDef& def() const override { return def_; }
 
-  static bool tube(const Inputs& in) { return getString(in, "shape") == "Cylinder"; }
-  // Grid size: rows (along V) x cols (along U).
+  static bool closed(const Inputs& in) { return getString(in, "shape") == "Sphere" || getString(in, "shape") == "Box"; }
+  static bool tube(const Inputs& in) { return getString(in, "shape") == "Cylinder" || closed(in); }   // rows wrap round
+  // Grid size: rows (along V) x cols (along U). A closed form has a pinched
+  // row at each end besides.
   static std::pair<int, int> grid(const Inputs& in) {
     const int fu = static_cast<int>(getInt(in, "facesU")), fv = static_cast<int>(getInt(in, "facesV"));
+    if (closed(in)) return {std::max(2, fv) + 3, std::max(4, fu)};
     return tube(in) ? std::make_pair(fv + 1, std::max(4, fu)) : std::make_pair(fv + 1, fu + 1);
   }
   // The grid as made from the sizes (plane-local cm).
@@ -7396,7 +7403,25 @@ public:
     std::vector<kernel::Vec3> out;
     for (int r = 0; r < rows; ++r)
       for (int c = 0; c < cols; ++c) {
-        if (tube(in)) {
+        if (getString(in, "shape") == "Sphere") {
+          // Rings from pole to pole, the first and last rows pinched to the poles.
+          const double a = 2 * M_PI * c / cols, R = getReal(in, "diameter") / 2;
+          const double t = M_PI * r / (rows - 1);   // 0 at the bottom pole
+          out.push_back({R * std::sin(t) * std::cos(a), R * std::sin(t) * std::sin(a), R * (1 - std::cos(t))});
+        } else if (getString(in, "shape") == "Box") {
+          // Round a rectangle (its points spread along the outline), the ends pinched to the middles of its faces.
+          const double W = getReal(in, "width"), D = getReal(in, "depth"), H = getReal(in, "height");
+          const double perim = 2 * (W + D), s = perim * c / cols + W / 2;   // starting mid-way along the front
+          double x, y;
+          const double q = std::fmod(s, perim);
+          if (q < W) x = q - W / 2, y = -D / 2;
+          else if (q < W + D) x = W / 2, y = q - W - D / 2;
+          else if (q < 2 * W + D) x = W / 2 - (q - W - D), y = D / 2;
+          else x = -W / 2, y = D / 2 - (q - 2 * W - D);
+          const bool end = r == 0 || r == rows - 1;
+          const double z = r == 0 ? 0 : r == rows - 1 ? H : H * (r - 1) / double(rows - 3);
+          out.push_back({end ? 0 : x, end ? 0 : y, z});
+        } else if (tube(in)) {
           const double a = 2 * M_PI * c / cols, R = getReal(in, "diameter") / 2;
           out.push_back({R * std::cos(a), R * std::sin(a), getReal(in, "height") * r / (rows - 1)});
         } else {
@@ -7444,8 +7469,12 @@ public:
     }
     TopoDS_Shape shape;
     try {
-      shape = kernel::formSurface(world, rows, cols, tube(in));
-      if (getReal(in, "thickness") > 1e-9) shape = kernel::thicken({shape}, getReal(in, "thickness"), false);
+      if (closed(in)) {
+        shape = kernel::formSolid(world, rows, cols);
+      } else {
+        shape = kernel::formSurface(world, rows, cols, tube(in));
+        if (getReal(in, "thickness") > 1e-9) shape = kernel::thicken({shape}, getReal(in, "thickness"), false);
+      }
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     }
@@ -7459,6 +7488,7 @@ private:
 std::vector<kernel::Vec3> formControlPoints(const Inputs& in) { return CreateForm::net(in); }
 std::pair<int, int> formGrid(const Inputs& in) { return CreateForm::grid(in); }
 bool formClosed(const Inputs& in) { return CreateForm::tube(in); }
+bool formPinched(const Inputs& in) { return CreateForm::closed(in); }
 
 void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<CreateSketch>());

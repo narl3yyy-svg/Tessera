@@ -178,5 +178,6 @@ std::vector<JointOriginFrame> jointOriginFrames(const Document& doc);
 std::vector<kernel::Vec3> formControlPoints(const Inputs& in);
 std::pair<int, int> formGrid(const Inputs& in);
 bool formClosed(const Inputs& in);
+bool formPinched(const Inputs& in);   // a sphere or box form: its end rows are each one point
 
 } // namespace tsr::doc

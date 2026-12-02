@@ -319,7 +319,7 @@ private:
   std::vector<kernel::Vec3> formLocal_;
   gp_Ax3 formFrame_;
   int formRows_ = 0, formCols_ = 0, formSelected_ = -1;
-  bool formClosed_ = false;
+  bool formClosed_ = false, formPinched_ = false;
   gp_Pnt formTriadStart_;
   std::array<double, 6> formTriadValues_{};
   int holeDragIndex_ = -1;

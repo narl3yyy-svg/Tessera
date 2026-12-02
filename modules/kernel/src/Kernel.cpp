@@ -94,6 +94,7 @@
 #include <TColStd_Array2OfReal.hxx>
 #include <TColgp_Array2OfPnt.hxx>
 #include <Geom_BSplineSurface.hxx>
+#include <BRepBuilderAPI_MakeShell.hxx>
 #include <TColStd_Array1OfInteger.hxx>
 #include <TColStd_Array1OfReal.hxx>
 #include <Geom_BezierCurve.hxx>
@@ -2512,6 +2513,36 @@ TopoDS_Shape formSurface(const std::vector<Vec3>& points, int rows, int cols, bo
     Handle(Geom_BSplineSurface) surf = new Geom_BSplineSurface(poles, uk, vk, um, vm, du, dv, closedU, false);
     return BRepBuilderAPI_MakeFace(surf, 1e-7).Face();
   });
+}
+
+TopoDS_Shape formSolid(const std::vector<Vec3>& pointsIn, int rows, int cols) {
+  if (rows < 3 || cols < 4 || static_cast<int>(pointsIn.size()) != rows * cols)
+    throw KernelError("Form: a closed form needs at least 3 rows of 4 points");
+  // Pinch the end rows to their middles (a pole each), so it closes exactly.
+  std::vector<Vec3> points = pointsIn;
+  for (int r : {0, rows - 1}) {
+    Vec3 m{0, 0, 0};
+    for (int c = 0; c < cols; ++c) {
+      const Vec3& p = points[static_cast<size_t>(r * cols + c)];
+      m.x += p.x / cols, m.y += p.y / cols, m.z += p.z / cols;
+    }
+    for (int c = 0; c < cols; ++c) points[static_cast<size_t>(r * cols + c)] = m;
+  }
+  const TopoDS_Shape face = formSurface(points, rows, cols, true);
+  TopoDS_Shape r = guarded("Form", [&]() -> TopoDS_Shape {
+    Handle(Geom_Surface) surf = BRep_Tool::Surface(TopoDS::Face(face));
+    BRepBuilderAPI_MakeShell ms(surf, false);
+    if (!ms.IsDone()) return {};
+    BRepBuilderAPI_MakeSolid solid(ms.Shell());
+    if (!solid.IsDone()) return {};
+    TopoDS_Solid so = solid.Solid();
+    BRepLib::OrientClosedSolid(so);
+    ShapeFix_Solid fix(so);
+    fix.Perform();
+    return fix.Solid();
+  });
+  if (!isValid(r)) throw KernelError("Form: the closed form folds through itself (move its points apart)");
+  return r;
 }
 
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled) {

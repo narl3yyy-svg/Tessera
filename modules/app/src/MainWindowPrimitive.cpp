@@ -460,6 +460,7 @@ void MainWindow::refreshFormNet() {
   formRows_ = rows;
   formCols_ = cols;
   formClosed_ = doc::formClosed(in);
+  formPinched_ = doc::formPinched(in);
   formNet_.clear();
   for (const auto& p : formLocal_)
     formNet_.push_back(formFrame_.Location()
@@ -483,6 +484,8 @@ bool MainWindow::formPick(QEvent* e) {
     }
   if (best < 0) return false;
   formSelected_ = best;
+  viewport_->setPlanePicking(false);   // clicks now pick control points, so no plane hint
+  viewport_->setCursorHint(tr("Drag the triad, or click another control point"));
   formTriadStart_ = formNet_[static_cast<size_t>(best)];
   formTriadValues_ = {};
   QStringList texts;
@@ -500,8 +503,15 @@ void MainWindow::formTriadDrag(const QVector<double>& values) {
                   formTriadStart_.Z() + formTriadValues_[2]);
   // Back into the plane's axes, then the grid into the panel (the preview follows).
   const gp_Vec d(formFrame_.Location(), to);
-  formLocal_[static_cast<size_t>(formSelected_)] = {d.Dot(gp_Vec(formFrame_.XDirection())), d.Dot(gp_Vec(formFrame_.YDirection())),
-                                                    d.Dot(gp_Vec(formFrame_.Direction()))};
+  const kernel::Vec3 local{d.Dot(gp_Vec(formFrame_.XDirection())), d.Dot(gp_Vec(formFrame_.YDirection())),
+                           d.Dot(gp_Vec(formFrame_.Direction()))};
+  const int row = formCols_ > 0 ? formSelected_ / formCols_ : 0;
+  if (formPinched_ && (row == 0 || row == formRows_ - 1)) {
+    // A pole of a sphere or box form: its whole row is the one point.
+    for (int c = 0; c < formCols_; ++c) formLocal_[static_cast<size_t>(row * formCols_ + c)] = local;
+  } else {
+    formLocal_[static_cast<size_t>(formSelected_)] = local;
+  }
   nlohmann::json net = nlohmann::json::array();
   for (const auto& p : formLocal_) net.push_back({p.x, p.y, p.z});
   active_->setInputForTest(QStringLiteral("net"), QString::fromStdString(net.dump()));
