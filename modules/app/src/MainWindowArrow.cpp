@@ -214,7 +214,8 @@ void MainWindow::updateDragArrow() {
       hint = active_->currentFaces().isEmpty() ? tr("Select faces to offset") : tr("Specify distance");
   }
   viewport_->setCursorHint(hint);
-  if (!active_ || active_->commandId() != QLatin1String(doc::kCmdMove)) viewport_->clearTriad();
+  if ((!active_ || active_->commandId() != QLatin1String(doc::kCmdMove)) && !(formOpen() && formSelected_ >= 0))
+    viewport_->clearTriad();
   if (!active_) return off();
   if (active_->waitingForSelection()) return off();
   const QString id = active_->commandId();

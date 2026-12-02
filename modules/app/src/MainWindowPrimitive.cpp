@@ -20,6 +20,8 @@
 
 #include <QCursor>
 #include <QKeyEvent>
+#include <QLineF>
+#include <nlohmann/json.hpp>
 #include <QLineEdit>
 #include <QStyle>
 #include <QMouseEvent>
@@ -431,6 +433,81 @@ bool MainWindow::holeDrag(QEvent* e) {
     default:
       return false;
   }
+}
+
+// --- Edit Form: the open Create Form panel's control grid in the canvas ----
+
+bool MainWindow::formOpen() const { return active_ && active_->commandId() == QLatin1String(doc::kCmdForm); }
+
+void MainWindow::refreshFormNet() {
+  if (!formOpen()) {
+    if (!formNet_.empty() || formSelected_ >= 0) {
+      formNet_.clear();
+      formSelected_ = -1;
+      viewport_->setControlNet({}, 0, 0, false, -1);
+      viewport_->clearTriad();
+    }
+    return;
+  }
+  const tsr::Inputs& in = active_->commandInputs();
+  try {
+    formFrame_ = session_.document().planeFrame(active_->textInput(QStringLiteral("plane")).toStdString());
+  } catch (const std::exception&) {
+    return;
+  }
+  formLocal_ = doc::formControlPoints(in);
+  const auto [rows, cols] = doc::formGrid(in);
+  formRows_ = rows;
+  formCols_ = cols;
+  formClosed_ = doc::formClosed(in);
+  formNet_.clear();
+  for (const auto& p : formLocal_)
+    formNet_.push_back(formFrame_.Location()
+                           .Translated(gp_Vec(formFrame_.XDirection()) * p.x)
+                           .Translated(gp_Vec(formFrame_.YDirection()) * p.y)
+                           .Translated(gp_Vec(formFrame_.Direction()) * p.z));
+  if (formSelected_ >= static_cast<int>(formNet_.size())) formSelected_ = -1;
+  viewport_->setControlNet(formNet_, rows, cols, formClosed_, formSelected_);
+}
+
+bool MainWindow::formPick(QEvent* e) {
+  if (e->type() != QEvent::MouseButtonPress || !formOpen() || formNet_.empty()) return false;
+  auto* me = static_cast<QMouseEvent*>(e);
+  if (me->button() != Qt::LeftButton) return false;
+  int best = -1;
+  double bestD = 12;
+  for (size_t i = 0; i < formNet_.size(); ++i)
+    if (const double d = QLineF(viewport_->toWidget(formNet_[i]), me->position()).length(); d < bestD) {
+      bestD = d;
+      best = static_cast<int>(i);
+    }
+  if (best < 0) return false;
+  formSelected_ = best;
+  formTriadStart_ = formNet_[static_cast<size_t>(best)];
+  formTriadValues_ = {};
+  QStringList texts;
+  for (int i = 0; i < 6; ++i) texts << (i < 3 ? QStringLiteral("0 mm") : QStringLiteral("0 deg"));
+  viewport_->setTriad(formTriadStart_, formTriadValues_, texts);
+  viewport_->setControlNet(formNet_, formRows_, formCols_, formClosed_, formSelected_);
+  statusBar()->showMessage(tr("Control point %1: drag the triad to move it.").arg(best + 1), 4000);
+  return true;
+}
+
+void MainWindow::formTriadDrag(const QVector<double>& values) {
+  if (!formOpen() || formSelected_ < 0 || formSelected_ >= static_cast<int>(formLocal_.size())) return;
+  for (int i = 0; i < 3 && i < values.size(); ++i) formTriadValues_[i] = values[i];
+  const gp_Pnt to(formTriadStart_.X() + formTriadValues_[0], formTriadStart_.Y() + formTriadValues_[1],
+                  formTriadStart_.Z() + formTriadValues_[2]);
+  // Back into the plane's axes, then the grid into the panel (the preview follows).
+  const gp_Vec d(formFrame_.Location(), to);
+  formLocal_[static_cast<size_t>(formSelected_)] = {d.Dot(gp_Vec(formFrame_.XDirection())), d.Dot(gp_Vec(formFrame_.YDirection())),
+                                                    d.Dot(gp_Vec(formFrame_.Direction()))};
+  nlohmann::json net = nlohmann::json::array();
+  for (const auto& p : formLocal_) net.push_back({p.x, p.y, p.z});
+  active_->setInputForTest(QStringLiteral("net"), QString::fromStdString(net.dump()));
+  QStringList texts;
+  for (int i = 0; i < 6; ++i) texts << (i < 3 ? QStringLiteral("%1 mm").arg(formTriadValues_[i] * 10, 0, 'g', 6) : QStringLiteral("0 deg"));
+  viewport_->setTriad(to, formTriadValues_, texts);
 }
 
 }  // namespace tsr::app

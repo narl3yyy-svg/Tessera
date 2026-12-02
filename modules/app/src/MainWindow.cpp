@@ -394,6 +394,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   // sets the value of the handle used last.
   connect(viewport_, &Viewport::triadDragged, this, [this](int, const QVector<double>& v) {
     if (editor_ && sketchTriadPoint_ >= 0) return sketchTriadDrag(v);
+    if (formOpen() && formSelected_ >= 0) return formTriadDrag(v);
     if (!active_ || active_->commandId() != QLatin1String(doc::kCmdMove)) return;
     for (int i = 0; i < 6 && i < v.size(); ++i) {
       const QString id = QString::fromLatin1(kMoveInputs[i]);
@@ -1384,6 +1385,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* e) {
     if (me->button() == Qt::LeftButton && calibrationClick(me->position())) return true;
   }
   if (watched == viewport_ && holeDrag(e)) return true;
+  if (watched == viewport_ && formPick(e)) return true;
   if (watched == viewport_ && (e->type() == QEvent::Resize || e->type() == QEvent::Show) && navBar_) {
     navBar_->adjustSize();
     navBar_->move((viewport_->width() - navBar_->width()) / 2, viewport_->height() - navBar_->height() - 10);
@@ -1538,6 +1540,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   dlg->setAutoFillBackground(true);
   active_ = dlg;
   connect(dlg, &CommandDialog::inputsChanged, this, [this, dlg] {
+    refreshFormNet();
     updateProfilePicking();
     updateEdgePicking();   // fields shown with an option (Move/Copy: Point to Point) pick sub-shapes
     syncPickedShapes();   // Clear, typed or edited picks: the highlight follows
@@ -1552,6 +1555,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   connect(dlg, &QDialog::finished, this, [this, dlg] {
     if (active_ == dlg) active_ = nullptr;
     endPrimitiveDraw();
+    refreshFormNet();   // the grid goes with the panel
     if (!active_) {
       viewport_->setFacePlaneRefs(false);
       viewport_->setBodyPlanePicks(false);
@@ -1575,6 +1579,7 @@ CommandDialog* MainWindow::showDialog(std::unique_ptr<CommandSession> cmd) {
   dlg->show();
   placeDialog(dlg);
   refresh();
+  refreshFormNet();   // Create Form: its control grid to drag
   updateProfilePicking();
   if (dlg->planeInputShown()) viewport_->setPlanePicking(true);   // click a plane or flat face
   viewport_->setConstructionPicking(dlg->hasAxisInput() || dlg->hasVerticesInput() || dlg->hasJointOriginInput());

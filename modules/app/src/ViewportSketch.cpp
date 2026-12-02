@@ -33,6 +33,8 @@
 #include <Graphic3d_Camera.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <Prs3d_LineAspect.hxx>
+#include <TopoDS_Compound.hxx>
+#include <BRep_Builder.hxx>
 #include <Prs3d_ShadingAspect.hxx>
 #include <StdSelect_BRepOwner.hxx>
 #include <TopoDS.hxx>
@@ -395,6 +397,42 @@ void Viewport::showIdleHover(const TopoDS_Shape& s) {
   idleHover_ = a;
   idleHoverShape_ = s;
   // Shown while the view is mid-frame: draw a full frame next.
+  QTimer::singleShot(0, this, [this] { redrawAll(); });
+}
+
+void Viewport::setControlNet(const std::vector<gp_Pnt>& points, int rows, int cols, bool closedU, int selected) {
+  if (context_.IsNull()) return;
+  for (auto& o : controlNet_) context_->Remove(o, false);
+  controlNet_.clear();
+  if (!points.empty() && static_cast<int>(points.size()) == rows * cols) {
+    BRep_Builder b;
+    TopoDS_Compound lines;
+    b.MakeCompound(lines);
+    auto at = [&](int r, int c) { return points[static_cast<size_t>(r * cols + c)]; };
+    auto seg = [&](const gp_Pnt& p, const gp_Pnt& q) {
+      if (p.Distance(q) > 1e-9) b.Add(lines, BRepBuilderAPI_MakeEdge(p, q).Edge());
+    };
+    for (int r = 0; r < rows; ++r)
+      for (int c = 0; c < cols; ++c) {
+        if (c + 1 < cols) seg(at(r, c), at(r, c + 1));
+        else if (closedU) seg(at(r, c), at(r, 0));
+        if (r + 1 < rows) seg(at(r, c), at(r + 1, c));
+      }
+    Handle(AIS_Shape) net = new AIS_Shape(lines);
+    lineStyle(net, rgb(110, 170, 235), 1.5, Aspect_TOL_DASH);
+    context_->Display(net, AIS_WireFrame, -1, false);
+    context_->SetZLayer(net, Graphic3d_ZLayerId_Topmost);
+    controlNet_.push_back(net);
+    for (size_t i = 0; i < points.size(); ++i) {
+      Handle(AIS_Point) pt = new AIS_Point(new Geom_CartesianPoint(points[i]));
+      const bool on = static_cast<int>(i) == selected;
+      pt->Attributes()->SetPointAspect(
+          new Prs3d_PointAspect(Aspect_TOM_BALL, on ? rgb(246, 116, 0) : rgb(40, 120, 230), on ? 6.0 : 4.0));
+      context_->Display(pt, 0, -1, false);
+      context_->SetZLayer(pt, Graphic3d_ZLayerId_Topmost);
+      controlNet_.push_back(pt);
+    }
+  }
   QTimer::singleShot(0, this, [this] { redrawAll(); });
 }
 

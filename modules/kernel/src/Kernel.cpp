@@ -93,6 +93,9 @@
 #include <TColgp_Array1OfPnt.hxx>
 #include <TColStd_Array2OfReal.hxx>
 #include <TColgp_Array2OfPnt.hxx>
+#include <Geom_BSplineSurface.hxx>
+#include <TColStd_Array1OfInteger.hxx>
+#include <TColStd_Array1OfReal.hxx>
 #include <Geom_BezierCurve.hxx>
 #include <Geom_BezierSurface.hxx>
 #include <BRepBuilderAPI_Sewing.hxx>
@@ -2469,6 +2472,46 @@ TopoDS_Shape loftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
   });
   if (!isValid(r)) throw KernelError("Loft: the profiles could not follow the rails (do the rails run from one profile to the other?)");
   return r;
+}
+
+TopoDS_Shape formSurface(const std::vector<Vec3>& points, int rows, int cols, bool closedU) {
+  if (rows < 2 || cols < 2 || static_cast<int>(points.size()) != rows * cols)
+    throw KernelError("Form: the control grid must have rows x columns points");
+  if (closedU && cols < 4) throw KernelError("Form: a closed form needs at least 4 points round");
+  // U runs along a row (cols points), V down the columns (rows points).
+  auto knots = [](int n, int degree, bool periodic, TColStd_Array1OfReal& k, TColStd_Array1OfInteger& m) {
+    if (periodic) {   // n distinct poles, uniform knots, all multiplicity 1
+      k.Resize(1, n + 1, false);
+      m.Resize(1, n + 1, false);
+      for (int i = 1; i <= n + 1; ++i) {
+        k(i) = i - 1;
+        m(i) = 1;
+      }
+      return;
+    }
+    const int inner = n - degree - 1;   // clamped: ends repeated degree + 1 times
+    k.Resize(1, inner + 2, false);
+    m.Resize(1, inner + 2, false);
+    for (int i = 1; i <= inner + 2; ++i) {
+      k(i) = i - 1;
+      m(i) = (i == 1 || i == inner + 2) ? degree + 1 : 1;
+    }
+  };
+  const int du = closedU ? 3 : std::min(3, cols - 1), dv = std::min(3, rows - 1);
+  TColgp_Array2OfPnt poles(1, cols, 1, rows);
+  for (int r = 0; r < rows; ++r)
+    for (int c = 0; c < cols; ++c) {
+      const Vec3& p = points[static_cast<size_t>(r * cols + c)];
+      poles(c + 1, r + 1) = gp_Pnt(p.x, p.y, p.z);
+    }
+  TColStd_Array1OfReal uk(1, 2), vk(1, 2);
+  TColStd_Array1OfInteger um(1, 2), vm(1, 2);
+  knots(cols, du, closedU, uk, um);
+  knots(rows, dv, false, vk, vm);
+  return guarded("Form", [&]() -> TopoDS_Shape {
+    Handle(Geom_BSplineSurface) surf = new Geom_BSplineSurface(poles, uk, vk, um, vm, du, dv, closedU, false);
+    return BRepBuilderAPI_MakeFace(surf, 1e-7).Face();
+  });
 }
 
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled) {

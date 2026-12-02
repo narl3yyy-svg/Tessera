@@ -3,6 +3,7 @@
 #include <gp_Ax3.hxx>
 #include <TopoDS_Shape.hxx>
 #include "tsr/core/CommandRegistry.h"
+#include "tsr/kernel/Kernel.h"
 
 #include <string>
 #include <vector>
@@ -49,6 +50,7 @@ inline constexpr const char* kCmdCoil = "tsr.feature.coil";
 inline constexpr const char* kCmdThicken = "tsr.feature.thicken";
 inline constexpr const char* kCmdEmboss = "tsr.feature.emboss";
 inline constexpr const char* kCmdBoundaryFill = "tsr.feature.boundaryFill";
+inline constexpr const char* kCmdForm = "tsr.form.create";
 inline constexpr const char* kCmdReplaceFace = "tsr.feature.replaceFace";
 inline constexpr const char* kCmdAlign = "tsr.feature.align";
 inline constexpr const char* kCmdSilhouetteSplit = "tsr.feature.silhouetteSplit";
@@ -169,5 +171,12 @@ struct JointOriginFrame {
   gp_Ax3 frame;
 };
 std::vector<JointOriginFrame> jointOriginFrames(const Document& doc);
+
+// Create Form's control grid as a panel's inputs describe it (kept, or made
+// from the sizes), in the plane's axes (cm), row by row; its rows x columns;
+// whether its rows wrap round (a cylinder).
+std::vector<kernel::Vec3> formControlPoints(const Inputs& in);
+std::pair<int, int> formGrid(const Inputs& in);
+bool formClosed(const Inputs& in);
 
 } // namespace tsr::doc

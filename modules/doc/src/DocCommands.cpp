@@ -7352,6 +7352,114 @@ std::vector<JointOriginFrame> jointOriginFrames(const Document& doc) {
   return out;
 }
 
+// Create Form, as in the familiar tool's FORM workspace (the first steps): a
+// smooth surface shaped by a grid of control points, a plane or a tube, on a
+// plane; with a thickness it is a solid. The grid is kept in the feature
+// (relative to the plane), so Edit Form's moves replay and undo.
+class CreateForm final : public Command {
+public:
+  CreateForm() {
+    commonDef(def_, kCmdForm, "Create Form", "A smooth free-form shape: a plane or a cylinder whose control points you "
+              "drag (Edit Form), on a plane; with a thickness a solid.", "form", "Create");
+    def_.inputs = {
+        choice("shape", "Shape", {"Plane", "Cylinder"}, "Plane: a sheet. Cylinder: a tube round the plane's normal."),
+        planeChoice("The plane it stands on."),
+        size("width", "Width", 4.0, "Plane: its size along the plane's X."),
+        size("depth", "Depth", 4.0, "Plane: its size along the plane's Y."),
+        size("diameter", "Diameter", 2.0, "Cylinder: across."),
+        size("height", "Height", 2.0, "Cylinder: along the normal."),
+        {.id = "facesU", .label = "Faces across", .tooltip = "Control points: one more than this (round a cylinder: this many).",
+         .type = InputType::Integer, .defaultValue = std::int64_t{4}, .unit = Unit::None, .min = 1.0, .max = 24.0},
+        {.id = "facesV", .label = "Faces along", .tooltip = "Control points: one more than this.",
+         .type = InputType::Integer, .defaultValue = std::int64_t{4}, .unit = Unit::None, .min = 1.0, .max = 24.0},
+        {.id = "thickness", .label = "Thickness", .tooltip = "0: a surface. More: a solid that thick.",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0},
+        {.id = "net", .label = "Control points", .tooltip = "The grid as moved by Edit Form (JSON, in the plane's axes).",
+         .type = InputType::String, .defaultValue = std::string{}, .optional = true, .visibleWhen = "_never=1"},
+    };
+    for (auto& d : def_.inputs) {
+      if (d.id == "width" || d.id == "depth") d.visibleWhen = "shape=Plane";
+      if (d.id == "diameter" || d.id == "height") d.visibleWhen = "shape=Cylinder";
+    }
+  }
+  const CommandDef& def() const override { return def_; }
+
+  static bool tube(const Inputs& in) { return getString(in, "shape") == "Cylinder"; }
+  // Grid size: rows (along V) x cols (along U).
+  static std::pair<int, int> grid(const Inputs& in) {
+    const int fu = static_cast<int>(getInt(in, "facesU")), fv = static_cast<int>(getInt(in, "facesV"));
+    return tube(in) ? std::make_pair(fv + 1, std::max(4, fu)) : std::make_pair(fv + 1, fu + 1);
+  }
+  // The grid as made from the sizes (plane-local cm).
+  static std::vector<kernel::Vec3> fresh(const Inputs& in) {
+    const auto [rows, cols] = grid(in);
+    std::vector<kernel::Vec3> out;
+    for (int r = 0; r < rows; ++r)
+      for (int c = 0; c < cols; ++c) {
+        if (tube(in)) {
+          const double a = 2 * M_PI * c / cols, R = getReal(in, "diameter") / 2;
+          out.push_back({R * std::cos(a), R * std::sin(a), getReal(in, "height") * r / (rows - 1)});
+        } else {
+          out.push_back({getReal(in, "width") * (c / double(cols - 1) - 0.5), getReal(in, "depth") * (r / double(rows - 1) - 0.5), 0});
+        }
+      }
+    return out;
+  }
+  // The grid kept by Edit Form, if it still fits the counts; else made afresh.
+  static std::vector<kernel::Vec3> net(const Inputs& in) {
+    const auto [rows, cols] = grid(in);
+    if (in.count("net") && !getString(in, "net").empty()) {
+      try {
+        const auto j = nlohmann::json::parse(getString(in, "net"));
+        if (j.is_array() && static_cast<int>(j.size()) == rows * cols) {
+          std::vector<kernel::Vec3> out;
+          for (const auto& p : j) out.push_back({p.at(0).get<double>(), p.at(1).get<double>(), p.at(2).get<double>()});
+          return out;
+        }
+      } catch (const std::exception&) {
+      }
+    }
+    return fresh(in);
+  }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    try {
+      (void)planeOf(docOf(ctx), in);
+    } catch (const std::exception& e) {
+      return std::string("Plane: ") + e.what();
+    }
+    return {};
+  }
+  void prepare(Inputs& in, CommandContext& ctx) const override { completeFacePlanes(in, docOf(ctx)); }
+  void apply(const Inputs& in, CommandContext& ctx) const override {
+    Document& doc = docOf(ctx);
+    const gp_Ax3 frame = planeOf(doc, in);
+    const auto [rows, cols] = grid(in);
+    std::vector<kernel::Vec3> world;
+    for (const auto& p : net(in)) {
+      const gp_Pnt w = frame.Location()
+                           .Translated(gp_Vec(frame.XDirection()) * p.x)
+                           .Translated(gp_Vec(frame.YDirection()) * p.y)
+                           .Translated(gp_Vec(frame.Direction()) * p.z);
+      world.push_back({w.X(), w.Y(), w.Z()});
+    }
+    TopoDS_Shape shape;
+    try {
+      shape = kernel::formSurface(world, rows, cols, tube(in));
+      if (getReal(in, "thickness") > 1e-9) shape = kernel::thicken({shape}, getReal(in, "thickness"), false);
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(e.what());
+    }
+    doc.addBody(doc.nextBodyName(), shape);
+  }
+
+private:
+  CommandDef def_;
+};
+
+std::vector<kernel::Vec3> formControlPoints(const Inputs& in) { return CreateForm::net(in); }
+std::pair<int, int> formGrid(const Inputs& in) { return CreateForm::grid(in); }
+bool formClosed(const Inputs& in) { return CreateForm::tube(in); }
+
 void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<CreateSketch>());
   registry.add(std::make_unique<Extrude>());
@@ -7410,6 +7518,7 @@ void registerDocCommands(CommandRegistry& registry) {
   registry.add(std::make_unique<ComponentsFromBodies>());
   registry.add(std::make_unique<Emboss>());
   registry.add(std::make_unique<BoundaryFill>());
+  registry.add(std::make_unique<CreateForm>());
   registry.add(std::make_unique<ReplaceFace>());
   registry.add(std::make_unique<Align>());
   registry.add(std::make_unique<SilhouetteSplit>());

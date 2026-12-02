@@ -292,6 +292,10 @@ TopoDS_Shape draftTwoSides(const TopoDS_Shape& body, const std::vector<TopoDS_Sh
 // grown along the faces' normals (negative: inward), or half each way when
 // `symmetric`.
 TopoDS_Shape thicken(const std::vector<TopoDS_Shape>& faces, double thickness, bool symmetric);
+// Create Form: a smooth surface shaped by a grid of control points
+// (rows x columns, row-major), cubic where there are enough points. `closedU`:
+// the rows wrap round (a tube), the surface periodic along them.
+TopoDS_Shape formSurface(const std::vector<Vec3>& points, int rows, int cols, bool closedU);
 
 // Faces as a feature (the familiar Pattern Type: Faces): the solid that the
 // picked faces of `body` enclose together with flat caps over the outlines

@@ -309,6 +309,19 @@ private:
   QLabel* readoutLabel_ = nullptr;
   // Hole, On Face: a placed hole dragged across its face (MainWindowPrimitive.cpp).
   bool holeDrag(QEvent* e);
+  // Edit Form: the open Create Form panel's control grid, a point picked,
+  // and moved with the triad (MainWindowPrimitive.cpp).
+  bool formOpen() const;
+  void refreshFormNet();
+  bool formPick(QEvent* e);
+  void formTriadDrag(const QVector<double>& values);
+  std::vector<gp_Pnt> formNet_;
+  std::vector<kernel::Vec3> formLocal_;
+  gp_Ax3 formFrame_;
+  int formRows_ = 0, formCols_ = 0, formSelected_ = -1;
+  bool formClosed_ = false;
+  gp_Pnt formTriadStart_;
+  std::array<double, 6> formTriadValues_{};
   int holeDragIndex_ = -1;
   gp_Ax3 holeDragPlane_;
   QStringList recentTools_;   // the toolbox's recent commands, latest first

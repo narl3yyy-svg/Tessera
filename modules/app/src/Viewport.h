@@ -190,6 +190,9 @@ public:
   // Hovering a feature in the timeline: what it made or changed, highlighted
   // over everything (a null shape takes it away).
   void showFeatureHighlight(const TopoDS_Shape& s);
+  // Create Form's control grid drawn over everything: its points (the
+  // selected one orange) and the lines joining them; empty clears it.
+  void setControlNet(const std::vector<gp_Pnt>& points, int rows, int cols, bool closedU, int selected);
   // Display > Ground Shadow: a soft shadow on the ground under the bodies.
   void setGroundShadow(bool on);
   // Y up: standard views, the ViewCube and the ground grid as if Y were up.
@@ -629,6 +632,7 @@ private:
   void refreshSelectionOverlay();
   Handle(AIS_InteractiveObject) idleHover_;
   Handle(AIS_InteractiveObject) featureHover_;
+  std::vector<Handle(AIS_InteractiveObject)> controlNet_;
   TopoDS_Shape idleHoverShape_;
   std::vector<Handle(AIS_InteractiveObject)> selectionOverlay_;
   void updateHoverHighlight(const QPointF& pos);

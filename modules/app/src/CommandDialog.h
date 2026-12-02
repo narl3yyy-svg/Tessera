@@ -82,6 +82,7 @@ public:
 
   // For the in-canvas drag arrow and other canvas tools.
   QString commandId() const { return QString::fromStdString(cmd_->def().id); }
+  const tsr::Inputs& commandInputs() const { return cmd_->inputs(); }
   std::optional<double> realInput(const QString& id) const;
   std::optional<long long> intInput(const QString& id) const;
   QString textInput(const QString& id) const { return stringInput(id.toStdString()); }

@@ -208,3 +208,9 @@ One line per item: id, what differs, why, and the phase that closes it.
 ## Selection Sets
 
 - Faces, edges and vertices are kept by reference (found again after edits, like feature inputs); bodies and components by name. Sketch curves are kept by their number in the sketch, so deleting an earlier curve shifts the set onto the next one; a set holds the curves of one sketch only (not mixed with bodies).
+
+## Create Form
+
+- Plane and cylinder forms only: a cubic B-spline surface over a grid of control points (rows x columns, a cylinder's rows closed round). There is no box, sphere or torus form, no creases, no inserting or deleting edges, no symmetry, and no T-spline local refinement: the grid is the same density everywhere.
+- Edit Form is the Create Form panel itself: its control grid is drawn in the canvas; click a point, drag the move triad (its arrows and plane squares; not its rings). The surface follows its control points without passing through them, as subdivision surfaces do. Changing the face counts starts the grid again from the sizes.
+- A thickness makes a solid (one side); without it the form is a surface body.

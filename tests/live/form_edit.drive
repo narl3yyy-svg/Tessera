@@ -1,0 +1,17 @@
+# Live: Create Form, as in the familiar tool. A plane form shows its control
+# grid; click the middle control point, drag the triad's Z arrow up: the sheet
+# bulges there; OK.
+waitfor commandSearch
+wait 500
+click commandSearch
+type Create Form
+key Return
+waitfor panelOk
+wait 800
+wclick 0 0 0
+wait 400
+trdrag 2 0 -60                # the Z arrow, up
+wait 800
+shot /tmp/live_form_edit.png
+click panelOk
+wait 800
