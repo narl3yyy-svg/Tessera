@@ -1676,10 +1676,13 @@ QDialog* MainWindow::openConfigurations() {
   auto activateRow = [this, table, fill](int r) {
     QTableWidgetItem* it = r >= 0 ? table->item(r, 0) : nullptr;
     if (!it) return;
-    if (auto err = session_.activateConfiguration(it->text().toStdString()); !err.empty())
+    // The name copied first: activating refills the table (through the
+    // session's listener), which deletes this item.
+    const QString name = it->text();
+    if (auto err = session_.activateConfiguration(name.toStdString()); !err.empty())
       statusBar()->showMessage(qs(err), 6000);
     else
-      statusBar()->showMessage(tr("Configuration %1 is active.").arg(it->text()), 4000);
+      statusBar()->showMessage(tr("Configuration %1 is active.").arg(name), 4000);
     (*fill)();
   };
   connect(activate, &QPushButton::clicked, d, [table, activateRow] { activateRow(table->currentRow()); });
