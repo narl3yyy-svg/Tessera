@@ -37,7 +37,10 @@ INNER
 chmod +x "$work/session.sh"
 # Detached from any terminal: xvfb-run runs stty, which would stop the whole
 # test (and its timeout) when ctest runs it in the background of a terminal.
-timeout -s KILL 180 setsid xvfb-run -a -s "-screen 0 1600x1000x24" "$work/session.sh" < /dev/null > /dev/null 2>&1
+# Each test starts looking for a free display at its own number: xvfb-run -a
+# alone starts every test at :99, and tests started together then race for it.
+display=$(( 200 + $$ % 3000 ))
+timeout -s KILL 180 setsid xvfb-run -a -n "$display" -s "-screen 0 1600x1000x24" "$work/session.sh" < /dev/null > /dev/null 2>&1
 cat "$work/drive.log";
 status="$(cat "$work/drive.status" 2>/dev/null || echo 99)"
 if [ "$status" != 0 ]; then

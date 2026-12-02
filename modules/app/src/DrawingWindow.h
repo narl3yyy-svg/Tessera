@@ -64,6 +64,11 @@ public:
   static QString hatchFamily(const QString& material);
   void setHoleNotes(bool on);
   QStringList holeNotes() const;   // the notes' texts on this sheet
+  // Hole table: every hole seen square on in one view tagged (A1, A2, B1 ...:
+  // a letter per size) and listed above the title block with its X and Y from
+  // the view's lower-left corner and its diameter.
+  void setHoleTable(bool on);
+  QStringList holeTableRows() const { return holeRows_; }   // "A1 | 10 | 5 | ⌀6"
   void moveViewForTest(const QString& key, const QPointF& by);
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
@@ -238,6 +243,9 @@ private:
   QCheckBox* isoHidden_ = nullptr;   // hidden lines in the isometric view too
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
   QCheckBox* holeNotes_ = nullptr;   // "2× ⌀6.00" notes on the holes
+  QCheckBox* holeTable_ = nullptr;   // the hole table and its tags
+  QStringList holeRows_;
+  void drawHoleTable();
   // Break: the middle of the Front and Top views left out (long parts).
   QCheckBox* break_ = nullptr;
   QSpinBox* breakKeep_ = nullptr;      // % of the length kept at the start (left)

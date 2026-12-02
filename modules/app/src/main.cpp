@@ -1854,6 +1854,18 @@ int main(int argc, char** argv) {
       });
       if (!notesOk) std::fprintf(stderr, "diameter notes: %s\n", qPrintable(notes.join(QStringLiteral(" | "))));
       detail = detail && notesOk;
+      // Hole table: the through hole (A1, the largest) and the two mounting holes
+      // (B1, B2) from the top view's lower-left corner; the sphere and boss are not holes.
+      d->setHoleTable(true);
+      const QStringList holeRows = d->holeTableRows();
+      (void)d->grab().save(prefix + QStringLiteral("_holes.png"));
+      d->setHoleTable(false);
+      const QString dia = QString::fromUtf8("\u2300");
+      const bool holesOk = holeRows == QStringList{QStringLiteral("A1 | 40 | 25 | ") + dia + QStringLiteral("16"),
+                                                    QStringLiteral("B1 | 10 | 25 | ") + dia + QStringLiteral("6"),
+                                                    QStringLiteral("B2 | 70 | 25 | ") + dia + QStringLiteral("6")};
+      if (!holesOk) std::fprintf(stderr, "hole table: %s\n", qPrintable(holeRows.join(QStringLiteral(" / "))));
+      detail = detail && holesOk;
       const int hatches = d->hatchCount();
       const int hatchDirs = d->hatchDirections();
       // Section hatching by material family.

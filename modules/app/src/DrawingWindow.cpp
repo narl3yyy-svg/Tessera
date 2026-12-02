@@ -1,5 +1,13 @@
 #include "DrawingWindow.h"
 
+#include <gp_Cylinder.hxx>
+
+#include <TopoDS.hxx>
+
+#include <TopExp_Explorer.hxx>
+
+#include <BRepAdaptor_Surface.hxx>
+
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
@@ -388,6 +396,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   holeNotes_->setObjectName(QStringLiteral("holeNotes"));
   holeNotes_->setToolTip(tr("A note for each size of round edge (holes, bosses) seen square on in the Front, Top and "
                             "Right views: \"2× ⌀6.00\" with a leader."));
+  holeTable_ = check(tr("Hole table"), false);
+  holeTable_->setObjectName(QStringLiteral("holeTable"));
+  holeTable_->setToolTip(tr("Tags each hole seen square on in the view with the most of them (A1, A2, B1 ...: a letter "
+                            "per size) and lists them above the title block: X and Y from the view's lower-left corner, "
+                            "and the diameter."));
   parts_ = check(tr("Parts list and balloons"), true);
   break_ = check(tr("Break long views (Front, Top)"), false);
   break_->setObjectName(QStringLiteral("breakViews"));
@@ -482,7 +495,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     if (detail_) detail_->factor = f[std::clamp(detailScale_->currentIndex(), 0, 4)];
     rebuild();
   });
-  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_, holeNotes_})
+  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_, holeNotes_, holeTable_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   connect(isoHidden_, &QCheckBox::toggled, this, [this] {
     projections_.erase(QStringLiteral("iso"));
@@ -1100,6 +1113,124 @@ QString DrawingWindow::hatchFamily(const QString& material) {
 
 void DrawingWindow::setHoleNotes(bool on) { holeNotes_->setChecked(on); }
 
+void DrawingWindow::setHoleTable(bool on) { holeTable_->setChecked(on); }
+
+void DrawingWindow::drawHoleTable() {
+  holeRows_.clear();
+  if (!holeTable_->isChecked()) return;
+  // The holes of a view, from the model: inside (concave) cylinder faces whose
+  // axis is the view's direction, one per centre (the smallest there: a
+  // counterbore's hole, not its bore).
+  auto holesOf = [this](const ViewInfo& v) {
+    std::vector<ViewInfo::Circle> out;
+    const Dir* d = dirOf(v.key);
+    if (!d) return out;
+    const kernel::Vec3 up = cross(d->toward, d->right);
+    const gp_Dir toward(d->toward.x, d->toward.y, d->toward.z);
+    for (const auto& b : bodies_)
+      for (TopExp_Explorer x(b.shape, TopAbs_FACE); x.More(); x.Next()) {
+        const TopoDS_Face f = TopoDS::Face(x.Current());
+        BRepAdaptor_Surface su(f);
+        if (su.GetType() != GeomAbs_Cylinder) continue;
+        const gp_Cylinder cy = su.Cylinder();
+        if (std::abs(cy.Axis().Direction().Dot(toward)) < 0.9999) continue;
+        // Concave: the face's normal at a point points back to the axis.
+        const double u = (su.FirstUParameter() + su.LastUParameter()) / 2, w = (su.FirstVParameter() + su.LastVParameter()) / 2;
+        gp_Pnt p;
+        gp_Vec du, dv;
+        su.D1(u, w, p, du, dv);
+        gp_Vec n = du.Crossed(dv);
+        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+        const gp_Pnt o = cy.Location();
+        gp_Vec radial(o, p);
+        radial -= gp_Vec(cy.Axis().Direction()) * radial.Dot(gp_Vec(cy.Axis().Direction()));
+        if (n.Dot(radial) >= 0) continue;   // an outside face: a boss or the part's own round
+        const kernel::Vec3 c{o.X(), o.Y(), o.Z()};
+        const QPointF at((dot(c, d->right) - v.cx) * v.k, -(dot(c, up) - v.cy) * v.k);
+        const double r = cy.Radius() * v.k;
+        auto it = std::find_if(out.begin(), out.end(), [&](const auto& h) { return std::hypot(h.c.x() - at.x(), h.c.y() - at.y()) < 1e-6; });
+        if (it == out.end()) out.push_back({at, r, true});
+        else if (r < it->r) it->r = r;
+      }
+    return out;
+  };
+  const ViewInfo* view = nullptr;
+  std::vector<ViewInfo::Circle> holes;
+  for (const auto& v : views_) {
+    if (v.key != QLatin1String("front") && v.key != QLatin1String("top") && v.key != QLatin1String("right")) continue;
+    if (!v.breaks.empty()) continue;   // positions across a break would not be true
+    auto h = holesOf(v);
+    if (h.size() > holes.size()) view = &v, holes = std::move(h);
+  }
+  if (!view || holes.empty()) return;
+  // Sizes largest first get the letters; within a size, left to right, then bottom to top.
+  std::vector<double> sizes;
+  for (const auto& h : holes)
+    if (std::none_of(sizes.begin(), sizes.end(), [&](double d) { return std::abs(d - 2 * h.r) < 1e-3; })) sizes.push_back(2 * h.r);
+  std::sort(sizes.begin(), sizes.end(), std::greater<>());
+  struct Row { QString tag; QPointF c; double dia; };
+  std::vector<Row> rows;
+  for (size_t si = 0; si < sizes.size() && si < 26; ++si) {
+    std::vector<QPointF> cs;
+    for (const auto& h : holes)
+      if (std::abs(2 * h.r - sizes[si]) < 1e-3) cs.push_back(h.c);
+    std::sort(cs.begin(), cs.end(), [](QPointF a, QPointF b) {
+      return std::abs(a.x() - b.x()) > 1e-6 ? a.x() < b.x() : a.y() > b.y();
+    });
+    for (size_t i = 0; i < cs.size(); ++i)
+      rows.push_back({QString(QChar(u'A' + static_cast<int>(si))) + QString::number(i + 1), cs[i], sizes[si]});
+  }
+  // Tags beside the holes, up and right of each.
+  for (const auto& r : rows)
+    attach(view->group, text(nullptr, scene_, r.tag, r.c + QPointF(r.dia / 2 + 2.5, -r.dia / 2 - 1.5), 2.5, 0, "HOLETAG"));
+  // The datum: a small cross at the view's lower-left corner, marked 0,0.
+  {
+    const QPointF o = view->box.bottomLeft();
+    QPainterPath m;
+    m.moveTo(o - QPointF(3, 0));
+    m.lineTo(o + QPointF(3, 0));
+    m.moveTo(o - QPointF(0, -3));
+    m.lineTo(o + QPointF(0, -3));
+    attach(view->group, pathItem(nullptr, scene_, m, pen(0.25), "DIM"));
+    attach(view->group, text(nullptr, scene_, QStringLiteral("0,0"), o + QPointF(-4, 3.5), 2.2, 0, "HOLETAG"));
+  }
+  // The table, above the title block (and the parts list, if there is one).
+  const QSizeF s = sheetSize();
+  const double rowH = 5.5, w0 = 16, w1 = 34, w2 = 34, w3 = kTitleW - w0 - w1 - w2;
+  const double x0 = s.width() - kBorder - kTitleW;
+  const double bottom = s.height() - kBorder - kTitleH - (partRows_ > 0 ? 6.0 * (partRows_ + 1) + 4 : 0);
+  const double top = bottom - rowH * (rows.size() + 1);
+  QPainterPath grid;
+  grid.addRect(QRectF(x0, top, kTitleW, bottom - top));
+  for (size_t r = 1; r <= rows.size(); ++r) {
+    grid.moveTo(x0, top + rowH * r);
+    grid.lineTo(x0 + kTitleW, top + rowH * r);
+  }
+  for (double x : {x0 + w0, x0 + w0 + w1, x0 + w0 + w1 + w2}) {
+    grid.moveTo(x, top);
+    grid.lineTo(x, bottom);
+  }
+  pathItem(nullptr, scene_, grid, pen(0.35), "FRAME");
+  auto cell = [&](double cx, size_t row, const QString& t, double h = 2.6) {
+    text(nullptr, scene_, t, QPointF(cx, top + rowH * row + rowH / 2), h, 0, "HOLETABLE");
+  };
+  cell(x0 + w0 / 2, 0, tr("HOLE"), 2.2);
+  cell(x0 + w0 + w1 / 2, 0, tr("X"), 2.2);
+  cell(x0 + w0 + w1 + w2 / 2, 0, tr("Y"), 2.2);
+  cell(x0 + w0 + w1 + w2 + w3 / 2, 0, tr("SIZE"), 2.2);
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const auto& r = rows[i];
+    const QString x = formatLength(r.c.x() - view->box.left(), view->k);
+    const QString y = formatLength(view->box.bottom() - r.c.y(), view->k);
+    const QString d = QString::fromUtf8("\u2300") + formatLength(r.dia, view->k);
+    cell(x0 + w0 / 2, i + 1, r.tag);
+    cell(x0 + w0 + w1 / 2, i + 1, x);
+    cell(x0 + w0 + w1 + w2 / 2, i + 1, y);
+    cell(x0 + w0 + w1 + w2 + w3 / 2, i + 1, d);
+    holeRows_ << QStringLiteral("%1 | %2 | %3 | %4").arg(r.tag, x, y, d);
+  }
+}
+
 QStringList DrawingWindow::holeNotes() const {
   QStringList out;
   for (QGraphicsItem* it : scene_->items())
@@ -1218,7 +1349,8 @@ QString DrawingWindow::sheetState() const {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_},
+                                                       {"holeTable", holeTable_}};
   for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
   o[QStringLiteral("section")] = section_->currentIndex();
   o[QStringLiteral("sectionAt")] = sectionAt_->value();
@@ -1292,7 +1424,8 @@ void DrawingWindow::restoreSheet(const QString& json) {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_},
+                                                       {"holeTable", holeTable_}};
   for (const auto& [k, c] : checks)
     if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
   if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
@@ -1878,6 +2011,7 @@ void DrawingWindow::rebuild() {
       dimSuffix_.clear();
     }
   drawPartsList();
+  drawHoleTable();
   // Notes, on the sheet itself (left-aligned at their point). A note with
   // "|" in it is a feature control frame: each part in a box of its own.
   for (const auto& n : notes_) {
