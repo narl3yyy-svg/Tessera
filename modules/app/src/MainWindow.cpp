@@ -2692,6 +2692,8 @@ void MainWindow::refreshTimeline() {
     if (e.error) tip += QStringLiteral("<br><span style='color:#c0392b'>%1</span>").arg(qs(f.error).toHtmlEscaped());
     e.warning = !e.error && !f.rolledBack && !f.warning.empty();
     if (e.warning) tip += QStringLiteral("<br><span style='color:#b8860b'>%1</span>").arg(qs(f.warning).toHtmlEscaped());
+    if (const double ms = session_.document().featureTime(f.id); ms >= 0 && !f.rolledBack && !f.suppressed)
+      tip += tr("<br>Built in %1").arg(ms < 1000 ? tr("%1 ms").arg(ms, 0, 'f', ms < 10 ? 1 : 0) : tr("%1 s").arg(ms / 1000, 0, 'f', 2));
     tip += tr("<br><i>Double-click to edit; drag to move</i>");
     e.tooltip = tip;
     entries.push_back(e);

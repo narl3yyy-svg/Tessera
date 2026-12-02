@@ -20,6 +20,7 @@
 #include "tsr/kernel/Kernel.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <chrono>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
@@ -2263,6 +2264,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     } else {
       const auto before = bodyShapes();
       fellBack_.clear();
+      const auto started = std::chrono::steady_clock::now();
       if (!f.suppressed && error.empty()) {
         try {
           registry.find(f.commandId)->apply(*evaluated[i], *this);
@@ -2275,6 +2277,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
         }
       }
       if (error.empty() && !f.suppressed) nameFaces(f.id, before);
+      featureMs_[f.id] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
       {
         const std::string warning = error.empty() && !fellBack_.empty() ? kFellBackWarning : std::string();
         if (stringOf(nd, "warning") != warning) nd->SetString("warning", ext(warning));

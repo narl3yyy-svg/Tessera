@@ -392,6 +392,12 @@ public:
   void recompute(const CommandRegistry& registry, bool full = false);
   // The last recompute: features restored from memory and features replayed.
   std::pair<int, int> lastReplay() const { return {lastReused_, lastReplayed_}; }
+  // How long a feature took to build the last time it was built (ms; -1:
+  // not built since the design was opened, or restored from memory).
+  double featureTime(int id) const {
+    const auto it = featureMs_.find(id);
+    return it == featureMs_.end() ? -1 : it->second;
+  }
 
   // What a feature did to the bodies: each body it changed, before and after
   // (a null shape: not there). Known for features replayed or made since the
@@ -512,6 +518,7 @@ private:
   std::map<int, FeatureEffect> effects_;           // in memory only
   std::map<std::string, TopoDS_Shape> txnBodies_;
   std::string txnName_;
+  std::map<int, double> featureMs_;
   // Lasting face names (topological naming): each face named after the
   // feature that made it, kept while later features only trim it. Keyed by
   // the face's TShape (held, so it cannot be reused while named).

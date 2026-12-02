@@ -141,6 +141,7 @@ void bindTsr(py::module_& m) {
       d["rolled_back"] = f.rolledBack;
       d["component"] = f.component;
       d["warning"] = f.warning;
+      d["build_ms"] = activeSession().document().featureTime(f.id);
       out.append(d);
     }
     return out;

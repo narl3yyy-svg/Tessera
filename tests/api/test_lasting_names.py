@@ -36,6 +36,9 @@ assert f["error"] == "" and f["warning"] == "", f
 assert kind_at("Body1", 5.44, 1, 1.44) == "c"      # A's edge, now at x = 5.5, is round
 assert kind_at("Body1", 3.44, 1, 1.44) != "c"      # B's is not
 
+# Each rebuilt feature reports how long it took (shown in the timeline).
+assert all(x["build_ms"] >= 0 for x in tsr.features()), tsr.features()
+
 # Grown and shrunk: still the same edge, no warning.
 tsr.edit_feature(ids[0], length=8.0, width=3.0, height=0.8)
 tsr.edit_feature(ids[1], z=0.8, height=2.0)
