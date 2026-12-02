@@ -140,6 +140,7 @@ void bindTsr(py::module_& m) {
       d["suppressed"] = f.suppressed;
       d["rolled_back"] = f.rolledBack;
       d["component"] = f.component;
+      d["warning"] = f.warning;
       out.append(d);
     }
     return out;
@@ -634,6 +635,18 @@ void bindTsr(py::module_& m) {
   }, py::arg("name") = std::string(), "Activate a component (new bodies go into it); no name: the design itself.");
   m.def("active_component", [] { return activeSession().document().activeComponent(); },
         "The active component's name (empty: the design itself).");
+  m.def("face_name", [](const std::string& body, const std::string& ref) {
+    const auto b = activeSession().document().body(body);
+    if (!b) throw std::runtime_error("no body named '" + body + "'");
+    const auto faces = kernel::resolveFaces(b->shape, ref);
+    return faces.empty() ? std::string() : kernel::faceName(faces.front());
+  }, py::arg("body"), py::arg("ref"), "The lasting name of the face of `body` at a reference ('x,y,z').");
+  m.def("edge_name", [](const std::string& body, const std::string& ref) {
+    const auto b = activeSession().document().body(body);
+    if (!b) throw std::runtime_error("no body named '" + body + "'");
+    const auto edges = kernel::resolveEdges(b->shape, ref);
+    return edges.empty() ? std::string() : kernel::edgeName(b->shape, edges.front());
+  }, py::arg("body"), py::arg("ref"), "The lasting name of the edge of `body` at a reference ('x,y,z').");
   m.def("history_marker", [] { return activeSession().document().historyMarker(); },
         "How many features the history marker replays.");
   m.def("move_feature", [](const std::string& name, int position) {

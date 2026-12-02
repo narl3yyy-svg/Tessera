@@ -319,9 +319,9 @@ void TimelineBar::paintEvent(QPaintEvent*) {
     const bool sel = selected_.count(i) > 0;
     p.setOpacity(movingEntries && dragged_.contains(i) ? 0.3 : 1.0);
     QRectF tile = QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5);
-    if (e.error) {
+    if (e.error || e.warning) {
       p.setPen(Qt::NoPen);
-      p.setBrush(c.errorBackground);
+      p.setBrush(e.error ? c.errorBackground : QColor(214, 160, 30, 150));   // a warning: amber
       p.drawRoundedRect(tile, 3, 3);
     }
     if (e.kind == Entry::Feature && !e.group.isEmpty()) {   // inside an open group

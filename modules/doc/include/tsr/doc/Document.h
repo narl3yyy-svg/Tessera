@@ -33,6 +33,7 @@
 #include "tsr/core/Command.h"
 #include "tsr/core/CommandRegistry.h"
 #include "tsr/core/Expression.h"
+#include "tsr/kernel/Kernel.h"
 
 #include <TDocStd_Document.hxx>
 #include <TopoDS_Shape.hxx>
@@ -42,6 +43,8 @@
 
 #include <filesystem>
 #include <map>
+#include <unordered_map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -160,6 +163,9 @@ struct Feature {
   bool suppressed = false;
   bool rolledBack = false; // after the history marker: not replayed
   std::string component;   // made while this component was active: the bodies it makes go into it
+  // A reference of it no longer found by its lasting name, matched by shape
+  // instead (worth checking): shown as a warning in the timeline.
+  std::string warning;
   // Model parameter names of its values (input id -> "d5"), given when made.
   std::map<std::string, std::string> parameterNames;
 };
@@ -203,7 +209,7 @@ struct ConfigTable {
   std::string active;   // the row last activated
 };
 
-class Document final : public CommandContext {
+class Document final : public CommandContext, public kernel::ElementNamer {
 public:
   Document();  // new, empty document
   ~Document() override;
@@ -220,6 +226,9 @@ public:
   void commitTransaction() override;
   void abortTransaction() override;
   bool hasOpenTransaction() const override;
+  // Just opened: the history replayed once so every face has its lasting
+  // name. Not an undo step and not a change to the design.
+  void rebuildAfterLoad(const CommandRegistry& registry);
   // The name the open (or last) transaction was given ("Edit Fillet1 (preview)").
   const std::string& transactionName() const { return txnName_; }
 
@@ -503,6 +512,25 @@ private:
   std::map<int, FeatureEffect> effects_;           // in memory only
   std::map<std::string, TopoDS_Shape> txnBodies_;
   std::string txnName_;
+  // Lasting face names (topological naming): each face named after the
+  // feature that made it, kept while later features only trim it. Keyed by
+  // the face's TShape (held, so it cannot be reused while named).
+  struct FaceNameEntry {
+    Handle(Standard_Transient) keep;
+    std::string name;
+  };
+  std::unordered_map<const void*, FaceNameEntry> faceNames_;
+  mutable std::set<std::string> fellBack_;   // names not found while the current feature ran
+  // Names the faces new since `before`: inherited from a face on the same
+  // surface, else "f<featureId>:<kind and direction>".
+  void nameFaces(int featureId, const std::map<std::string, TopoDS_Shape>& before);
+  void pruneFaceNames();
+public:
+  std::string faceName(const TopoDS_Shape& face) const override;
+  void fellBack(const std::string& name) const override {
+    if (!name.empty()) fellBack_.insert(name);
+  }
+private:
   // Bodies made since `before` join the component (Activate Component).
   void addNewBodiesTo(const std::string& component, const std::map<std::string, TopoDS_Shape>& before);  // bodies when the transaction opened
   std::vector<FeatureEffect::Tool> pendingTools_;    // tools noted by the command applying now

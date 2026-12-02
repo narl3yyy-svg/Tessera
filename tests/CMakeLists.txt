@@ -157,6 +157,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_sweep_rail.py)
   add_test(NAME api_activate_component
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_activate_component.py)
+  add_test(NAME api_lasting_names
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_lasting_names.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types

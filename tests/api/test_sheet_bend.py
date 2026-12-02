@@ -46,7 +46,11 @@ near(vol("Body3"), vol("Body1"))
 f = [x for x in tsr.features() if x["command"] == "tsr.sheet.bend"][0]
 tsr.edit_feature(f["id"], otherSide=True)
 lo, hi = tsr.bounding_box("Body1")
-near(lo[0], 3 + ba / 2 - 0.2)
+# The edge flange keeps to the bent wall's bottom edge (found by its lasting
+# name): it now hangs from the other side, turned out past the bend by its
+# height and thickness.
+near(lo[0], 3 + ba / 2 - 0.2 - 0.6)
+assert all(x["error"] == "" and x["warning"] == "" for x in tsr.features()), tsr.features()
 # A line off the sheet is explained.
 tsr.new_document()
 cmd("tsr.sketch.create", plane="XY", data=json.dumps({

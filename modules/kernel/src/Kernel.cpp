@@ -129,6 +129,9 @@
 #include <Precision.hxx>
 #include <Geom_BoundedSurface.hxx>
 #include <Geom_RectangularTrimmedSurface.hxx>
+#include <array>
+#include <map>
+#include <set>
 
 namespace tsr::kernel {
 
@@ -330,6 +333,7 @@ Vec3 edgeMidpoint(const TopoDS_Shape& edge) {
 namespace {
 struct EdgeSig {
   Vec3 point;
+  std::string name;   // its lasting name, if it had one
   bool full = false;
   int type = 0;
   Vec3 rel, tangent;
@@ -396,9 +400,11 @@ std::string fmt(Vec3 v) { return fmt(v.x) + "," + fmt(v.y) + "," + fmt(v.z); }
 
 std::string encode(const EdgeSig& s) {
   std::string out = fmt(s.point);
-  if (!s.full) return out;
-  out += "@" + std::to_string(s.type) + ":" + fmt(s.rel) + ":" + fmt(s.tangent);
-  for (const auto& n : s.normals) out += ":" + fmt(n);
+  if (s.full) {
+    out += "@" + std::to_string(s.type) + ":" + fmt(s.rel) + ":" + fmt(s.tangent);
+    for (const auto& n : s.normals) out += ":" + fmt(n);
+  }
+  if (!s.name.empty()) out += "~" + s.name;
   return out;
 }
 
@@ -424,10 +430,15 @@ std::vector<EdgeSig> decode(const std::string& refs) {
   while (start < refs.size()) {
     size_t end = refs.find(';', start);
     if (end == std::string::npos) end = refs.size();
-    const std::string item = refs.substr(start, end - start);
+    const std::string itemIn = refs.substr(start, end - start);
     start = end + 1;
-    if (item.empty()) continue;
+    if (itemIn.empty()) continue;
     EdgeSig s;
+    std::string item = itemIn;
+    if (const size_t tilde = item.find('~'); tilde != std::string::npos) {
+      s.name = item.substr(tilde + 1);
+      item.resize(tilde);
+    }
     const size_t at = item.find('@');
     s.point = parseVec(item.substr(0, at));
     if (at != std::string::npos) {
@@ -478,10 +489,126 @@ double score(const EdgeSig& want, const EdgeSig& have, double diag) {
 }
 } // namespace
 
+namespace {
+const ElementNamer* g_namer = nullptr;
+}  // namespace
+int partialEdgeMatch(const std::string& want, const std::vector<std::string>& names);
+namespace {
+
+// Names of all the edges of `body` (index order of `edges`): the two faces'
+// names, sorted, joined by '&'; edges between the same two faces numbered
+// by position ("#2").
+std::vector<std::string> edgeNames(const TopTools_IndexedMapOfShape& edges,
+                                   const TopTools_IndexedDataMapOfShapeListOfShape& faces) {
+  std::vector<std::string> out(static_cast<size_t>(edges.Extent()));
+  if (!g_namer) return out;
+  std::map<std::string, std::vector<std::pair<std::array<double, 3>, int>>> byPair;
+  for (int i = 1; i <= edges.Extent(); ++i) {
+    const TopoDS_Edge& e = TopoDS::Edge(edges(i));
+    if (BRep_Tool::Degenerated(e)) continue;
+    std::vector<std::string> fn;
+    if (const int fi = faces.FindIndex(e); fi > 0)
+      for (const auto& f : faces(fi)) {
+        const std::string n = g_namer->faceName(f);
+        if (n.empty()) {
+          fn.clear();
+          break;
+        }
+        if (std::find(fn.begin(), fn.end(), n) == fn.end() || fn.size() == 1) fn.push_back(n);
+      }
+    if (fn.empty()) continue;
+    if (fn.size() == 1) fn.push_back(fn.front());   // a seam: the face against itself
+    std::sort(fn.begin(), fn.end());
+    std::string key = fn[0];
+    for (size_t k = 1; k < fn.size(); ++k) key += "&" + fn[k];
+    const gp_Pnt m = BRep_Tool::Pnt(TopExp::FirstVertex(e)).XYZ().Added(BRep_Tool::Pnt(TopExp::LastVertex(e)).XYZ()) / 2;
+    auto r = [](double v) { return std::round(v * 1e5) / 1e5; };
+    byPair[key].push_back({{r(m.X()), r(m.Y()), r(m.Z())}, i});
+  }
+  for (auto& [key, list] : byPair) {
+    std::sort(list.begin(), list.end());
+    for (size_t k = 0; k < list.size(); ++k)
+      out[static_cast<size_t>(list[k].second - 1)] = k == 0 ? key : key + "#" + std::to_string(k + 1);
+  }
+  return out;
+}
+}  // namespace
+
+namespace {
+// "f2:p+x/2'" -> "p+x": the kind and direction a face name records.
+// Drops a trailing ".2" count (after a letter or ')', never inside numbers).
+std::string dropCount(std::string n) {
+  const size_t dot = n.rfind('.');
+  if (dot != std::string::npos && dot + 1 < n.size() && dot > 0 && !std::isdigit(static_cast<unsigned char>(n[dot - 1])) &&
+      n.find_first_not_of("0123456789", dot + 1) == std::string::npos)
+    n.resize(dot);
+  return n;
+}
+std::string kindOf(const std::string& faceName) {
+  const size_t colon = faceName.find(':');
+  std::string k = colon == std::string::npos ? faceName : faceName.substr(colon + 1);
+  std::erase(k, '\'');
+  if (const size_t slash = k.find('/'); slash != std::string::npos) k.resize(slash);   // a piece of a split face
+  return dropCount(k);
+}
+std::pair<std::string, std::string> facesOf(const std::string& edgeName) {
+  const size_t amp = edgeName.find('&');
+  if (amp == std::string::npos) return {};
+  // "#2" numbering of edges between the same two faces ends the second name.
+  std::string b = edgeName.substr(amp + 1);
+  if (const size_t hash = b.find('#'); hash != std::string::npos) b.resize(hash);
+  return {edgeName.substr(0, amp), b};
+}
+}  // namespace
+
+int partialEdgeMatch(const std::string& want, const std::vector<std::string>& names) {
+  const auto [a, b] = facesOf(want);
+  if (a.empty() || b.empty()) return -1;
+  // Only when exactly one of its two faces is gone (merged into another):
+  // with both still there, the edge itself is gone (rounded off, say).
+  std::set<std::string> present;
+  for (const auto& n : names) {
+    const auto [x, y] = facesOf(n);
+    if (!x.empty()) present.insert(x), present.insert(y);
+  }
+  const bool hasA = present.count(a) > 0, hasB = present.count(b) > 0;
+  if (hasA == hasB) return -1;
+  const std::string& kept = hasA ? a : b;
+  const std::string& lost = hasA ? b : a;
+  int found = -1;
+  for (size_t i = 0; i < names.size(); ++i) {
+    const auto [x, y] = facesOf(names[i]);
+    if (x.empty()) continue;
+    const bool hit = (x == kept && kindOf(y) == kindOf(lost)) || (y == kept && kindOf(x) == kindOf(lost));
+    if (!hit) continue;
+    if (found >= 0) return -1;   // more than one: no guess
+    found = static_cast<int>(i);
+  }
+  return found;
+}
+
+void setElementNamer(const ElementNamer* namer) { g_namer = namer; }
+const ElementNamer* elementNamer() { return g_namer; }
+
+std::string faceName(const TopoDS_Shape& face) { return g_namer ? g_namer->faceName(face) : std::string(); }
+
+std::string edgeName(const TopoDS_Shape& body, const TopoDS_Shape& edge) {
+  if (!g_namer) return {};
+  TopTools_IndexedMapOfShape edges;
+  TopExp::MapShapes(body, TopAbs_EDGE, edges);
+  TopTools_IndexedDataMapOfShapeListOfShape faces;
+  TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, faces);
+  const int i = edges.FindIndex(edge);
+  if (i <= 0) return {};
+  return edgeNames(edges, faces)[static_cast<size_t>(i - 1)];
+}
+
 std::string edgeReference(const TopoDS_Shape& body, const TopoDS_Shape& edge) {
   TopTools_IndexedDataMapOfShapeListOfShape faces;
   TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, faces);
-  return encode(signature(body, TopoDS::Edge(edge), faces, BodyFrame(body)));
+  EdgeSig s = signature(body, TopoDS::Edge(edge), faces, BodyFrame(body));
+  s.name = edgeName(body, edge);
+  return encode(s);
 }
 
 std::string completeEdgeReferences(const TopoDS_Shape& body, const std::string& refs) {
@@ -490,13 +617,19 @@ std::string completeEdgeReferences(const TopoDS_Shape& body, const std::string& 
   const BodyFrame frame(body);
   for (const auto& s : sigs) {
     std::string item = encode(s);
-    if (!s.full) {
+    if (!s.full || s.name.empty()) {
       // The same rule as resolving a plain point (one rule everywhere: a
       // point on a vertex prefers the edge it lies inside of, not a seam).
       const auto e = resolveEdges(body, encode(s));
-      item = edgeReference(body, e.front());
-      // Keep the picked point (the signature midpoint may differ).
-      item = encode(s) + item.substr(item.find('@'));
+      EdgeSig full = s;
+      if (!s.full) {
+        TopTools_IndexedDataMapOfShapeListOfShape faces;
+        TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, faces);
+        full = signature(body, TopoDS::Edge(e.front()), faces, frame);
+        full.point = s.point;   // keep the picked point (the signature midpoint may differ)
+      }
+      if (full.name.empty()) full.name = edgeName(body, e.front());
+      item = encode(full);
     }
     out += (out.empty() ? "" : ";") + item;
   }
@@ -511,6 +644,9 @@ std::vector<TopoDS_Shape> resolveEdges(const TopoDS_Shape& body, const std::stri
   TopTools_IndexedDataMapOfShapeListOfShape faces;
   TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, faces);
   const BodyFrame frame(body);
+  bool anyName = false;
+  for (const auto& w : wants) anyName = anyName || !w.name.empty();
+  const std::vector<std::string> names = anyName ? edgeNames(edges, faces) : std::vector<std::string>();
   std::vector<EdgeSig> have;
   for (int i = 1; i <= edges.Extent(); ++i) {
     const TopoDS_Edge& e = TopoDS::Edge(edges(i));
@@ -523,6 +659,25 @@ std::vector<TopoDS_Shape> resolveEdges(const TopoDS_Shape& body, const std::stri
   }
   std::vector<TopoDS_Shape> out;
   for (const auto& w : wants) {
+    // By its lasting name first: the one edge that has it.
+    if (!w.name.empty() && g_namer) {
+      int found = -1, count = 0;
+      for (size_t i = 0; i < names.size(); ++i)
+        if (names[i] == w.name) found = static_cast<int>(i), ++count;
+      g_namer->fellBack(count == 1 ? std::string() : w.name);
+      // One of its two faces gone (merged into a neighbour, say): the edge
+      // still on the other one whose other face is of the same kind.
+      if (count != 1) {
+        found = partialEdgeMatch(w.name, names);
+        count = found >= 0 ? 1 : 0;
+      }
+      if (count == 1) {
+        bool dup = false;
+        for (const auto& e : out) dup = dup || e.IsSame(edges(found + 1));
+        if (!dup) out.push_back(edges(found + 1));
+        continue;
+      }
+    }
     int best = -1;
     double bestScore = 1e300;
     for (int i = 0; i < static_cast<int>(have.size()); ++i) {
@@ -565,6 +720,7 @@ std::vector<TopoDS_Shape> resolveEdges(const TopoDS_Shape& body, const std::stri
 namespace {
 struct FaceSig {
   Vec3 point;
+  std::string name;
   bool full = false;
   int type = 0;
   Vec3 rel, normal;
@@ -628,6 +784,7 @@ FaceSig faceSignature(const TopoDS_Face& f, const BodyFrame& frame) {
 std::string encodeFace(const FaceSig& s) {
   std::string out = fmt(s.point);
   if (s.full) out += "@" + std::to_string(s.type) + ":" + fmt(s.rel) + ":" + fmt(s.normal) + ":" + fmt(s.area);
+  if (!s.name.empty()) out += "~" + s.name;
   return out;
 }
 
@@ -637,10 +794,14 @@ std::vector<FaceSig> decodeFaces(const std::string& refs) {
   while (start < refs.size()) {
     size_t end = refs.find(';', start);
     if (end == std::string::npos) end = refs.size();
-    const std::string item = refs.substr(start, end - start);
+    std::string item = refs.substr(start, end - start);
     start = end + 1;
     if (item.empty()) continue;
     FaceSig s;
+    if (const size_t tilde = item.find('~'); tilde != std::string::npos) {
+      s.name = item.substr(tilde + 1);
+      item.resize(tilde);
+    }
     const size_t at = item.find('@');
     s.point = parseVec(item.substr(0, at));
     if (at != std::string::npos) {
@@ -692,7 +853,9 @@ TopoDS_Shape nearestFace(const TopoDS_Shape& body, const gp_Pnt& p, double tol) 
 } // namespace
 
 std::string faceReference(const TopoDS_Shape& body, const TopoDS_Shape& face) {
-  return encodeFace(faceSignature(TopoDS::Face(face), BodyFrame(body)));
+  FaceSig s = faceSignature(TopoDS::Face(face), BodyFrame(body));
+  s.name = faceName(face);
+  return encodeFace(s);
 }
 
 std::string completeFaceReferences(const TopoDS_Shape& body, const std::string& refs) {
@@ -705,7 +868,13 @@ std::string completeFaceReferences(const TopoDS_Shape& body, const std::string& 
       if (f.IsNull()) throw KernelError("no face near the given point");
       FaceSig full = faceSignature(TopoDS::Face(f), frame);
       full.point = s.point;
+      full.name = s.name.empty() ? faceName(f) : s.name;
       item = encodeFace(full);
+    } else if (s.name.empty() && g_namer) {
+      const auto found = resolveFaces(body, item);
+      FaceSig named = s;
+      if (!found.empty()) named.name = faceName(found.front());
+      item = encodeFace(named);
     }
     out += (out.empty() ? "" : ";") + item;
   }
@@ -723,6 +892,18 @@ std::vector<TopoDS_Shape> resolveFaces(const TopoDS_Shape& body, const std::stri
   }
   std::vector<TopoDS_Shape> out;
   for (const auto& w : wants) {
+    if (!w.name.empty() && g_namer) {
+      int found = -1, count = 0;
+      for (size_t i = 0; i < faces.size(); ++i)
+        if (g_namer->faceName(faces[i]) == w.name) found = static_cast<int>(i), ++count;
+      if (count == 1) {
+        bool dup = false;
+        for (const auto& f : out) dup = dup || f.IsSame(faces[found]);
+        if (!dup) out.push_back(faces[found]);
+        continue;
+      }
+      g_namer->fellBack(w.name);
+    }
     int best = -1;
     double bestScore = 1e300;
     for (int i = 0; i < static_cast<int>(faces.size()); ++i) {

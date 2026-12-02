@@ -40,6 +40,7 @@ public:
     bool collapsed = false; // Group: shown as the folder alone (it stands for its members)
     QString group;          // Feature in an open group: that group's name
     bool rolledBack = false, suppressed = false, error = false;
+    bool warning = false;   // built, but something it uses had to be guessed
   };
 
   explicit TimelineBar(QWidget* parent = nullptr);

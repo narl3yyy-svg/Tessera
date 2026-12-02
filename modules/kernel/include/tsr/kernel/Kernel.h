@@ -57,6 +57,23 @@ TopoDS_Shape revolve(const std::vector<TopoDS_Shape>& faces, Vec3 origin, Vec3 d
 // (farther than `tolerance`).
 std::vector<TopoDS_Shape> edgesNear(const TopoDS_Shape& shape, const std::vector<Vec3>& points, double tolerance);
 
+// Lasting names of faces and edges (topological naming). The document names
+// each face after the feature that made it (kept while later features only
+// trim it); an edge is named by the two faces it lies between. References
+// carry the name after a '~'; with a namer set, a name is looked for first
+// and the signature below is the fallback (reported through fellBack).
+class ElementNamer {
+public:
+  virtual ~ElementNamer() = default;
+  virtual std::string faceName(const TopoDS_Shape& face) const = 0;   // "" when unnamed
+  virtual void fellBack(const std::string& name) const = 0;           // that name was not found: matched by shape
+};
+void setElementNamer(const ElementNamer* namer);   // nullptr: none (signatures only)
+const ElementNamer* elementNamer();
+// The lasting name of a face or edge of `body` ("" when unnamed).
+std::string faceName(const TopoDS_Shape& face);
+std::string edgeName(const TopoDS_Shape& body, const TopoDS_Shape& edge);
+
 // Edge references that survive edits of earlier features. A reference is
 // "x,y,z" (a point on the edge) or that plus a signature recorded when the
 // edge was picked: curve type, position relative to the body's bounding box,

@@ -20,6 +20,17 @@
 #include "tsr/kernel/Kernel.h"
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepGProp.hxx>
+#include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
+#include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <gp_Cone.hxx>
+#include <gp_Cylinder.hxx>
+#include <gp_Pln.hxx>
+#include <gp_Sphere.hxx>
+#include <gp_Torus.hxx>
 #include <TopoDS.hxx>
 #include "tsr/sketch/Sketch.h"
 #include "tsr/sketch/SketchGeometry.h"
@@ -179,6 +190,11 @@ TDF_Label findParameterLabel(const Handle(TDocStd_Document)& doc, const std::str
 }
 } // namespace
 
+namespace {
+const char* const kFellBackWarning =
+    "A face or edge it uses was not found by name and was matched by its shape instead: check it is the right one.";
+}  // namespace
+
 Document::Document() {
   ocafApplication()->NewDocument(TCollection_ExtendedString(kOcafFormat), doc_);
   if (doc_.IsNull()) throw DocumentError("OCAF could not create a document");
@@ -186,11 +202,13 @@ Document::Document() {
   // A layout version on the root: an empty design still has something to
   // store (OCAF refuses to save a document with no attributes at all).
   TDataStd_Integer::Set(doc_->Main(), 1);
+  kernel::setElementNamer(this);
 }
 
 Document::Document(FromOcaf, Handle(TDocStd_Document) doc) : doc_(std::move(doc)) { initLayout(); }
 
 Document::~Document() {
+  if (kernel::elementNamer() == this) kernel::setElementNamer(nullptr);
   if (doc_.IsNull()) return;
   if (doc_->HasOpenCommand()) doc_->AbortCommand();
   ocafApplication()->Close(doc_);
@@ -515,6 +533,23 @@ void Document::openTransaction(const std::string& name) {
   txnBodies_ = bodyShapes();
   pendingTools_.clear();
   txnName_ = name;   // OCAF transaction names are not persisted
+  kernel::setElementNamer(this);   // references made or followed now use this design's names
+  fellBack_.clear();
+}
+
+void Document::rebuildAfterLoad(const CommandRegistry& registry) {
+  if (features().empty() || doc_->HasOpenCommand()) return;
+  const bool wasModified = modified_;
+  openTransaction("Open");
+  try {
+    recompute(registry, true);
+  } catch (...) {
+    abortTransaction();
+    return;
+  }
+  doc_->CommitCommand();
+  doc_->ClearUndos();
+  modified_ = wasModified;
 }
 
 void Document::commitTransaction() {
@@ -1737,6 +1772,7 @@ std::vector<Feature> Document::features() const {
     f.error = stringOf(nd, "error");
     f.suppressed = nd->HasInteger("suppressed") && nd->GetInteger("suppressed") != 0;
   f.component = stringOf(nd, "component");
+    f.warning = stringOf(nd, "warning");
     f.parameterNames = parseNames(stringOf(nd, "params"));
     out.push_back(std::move(f));
   }
@@ -1804,6 +1840,8 @@ void Document::recordFeature(const Command& cmd, const Inputs& inputs) {
     addNewBodiesTo(ac, txnBodies_);
   }
   nameFeatureParameters(l.Tag(), cmd, inputs);
+  nameFaces(l.Tag(), txnBodies_);
+  nd->SetString("warning", ext(fellBack_.empty() ? std::string() : kFellBackWarning));
   effects_[l.Tag()] = effectOf(txnBodies_, bodyShapes());
   effects_[l.Tag()].tools = pendingTools_;
   // Added at the end of a timeline whose replay is remembered: remember this
@@ -1975,7 +2013,196 @@ void Document::restoreStep(const ReplayStep& s) {
   for (const auto& c : s.components) setComponent(c);
 }
 
+namespace {
+
+// What kind of face, and which way it faces: "p+z" (a plane facing +Z),
+// "c+x" (a cylinder along X) ...
+std::string faceKind(const TopoDS_Face& f) {
+  BRepAdaptor_Surface s(f, true);
+  auto dir = [](gp_Dir d, bool unsigned_) {
+    if (unsigned_) {
+      const double c[3] = {d.X(), d.Y(), d.Z()};
+      for (double v : c)
+        if (std::abs(v) > 1e-9) {
+          if (v < 0) d.Reverse();
+          break;
+        }
+    }
+    static const std::pair<gp_Dir, const char*> axes[] = {{gp::DX(), "+x"}, {gp::DY(), "+y"}, {gp::DZ(), "+z"},
+                                                          {-gp::DX(), "-x"}, {-gp::DY(), "-y"}, {-gp::DZ(), "-z"}};
+    for (const auto& [a, n] : axes)
+      if (d.IsEqual(a, 1e-6)) return std::string(n);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "(%.3f,%.3f,%.3f)", d.X(), d.Y(), d.Z());
+    return std::string(buf);
+  };
+  switch (s.GetType()) {
+    case GeomAbs_Plane: {
+      gp_Dir n = s.Plane().Axis().Direction();
+      if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      return "p" + dir(n, false);
+    }
+    case GeomAbs_Cylinder: return "c" + dir(s.Cylinder().Axis().Direction(), true);
+    case GeomAbs_Cone: return "k" + dir(s.Cone().Axis().Direction(), true);
+    case GeomAbs_Sphere: return "s";
+    case GeomAbs_Torus: return "t" + dir(s.Torus().Axis().Direction(), true);
+    default: return "b";
+  }
+}
+
+// The same surface in space (a face rebuilt on a copy of it): planes with
+// the same normal and offset, cylinders with the same axis and radius ...
+bool sameSurface(const TopoDS_Face& a, const TopoDS_Face& b) {
+  BRepAdaptor_Surface sa(a, true), sb(b, true);
+  if (sa.GetType() != sb.GetType()) return false;
+  const double tol = 1e-6;
+  auto sameLine = [&](const gp_Ax1& x, const gp_Ax1& y) {
+    return x.Direction().IsParallel(y.Direction(), 1e-9) &&
+           gp_Lin(x).Distance(y.Location()) < tol;
+  };
+  switch (sa.GetType()) {
+    case GeomAbs_Plane: {
+      gp_Dir na = sa.Plane().Axis().Direction(), nb = sb.Plane().Axis().Direction();
+      if (a.Orientation() == TopAbs_REVERSED) na.Reverse();
+      if (b.Orientation() == TopAbs_REVERSED) nb.Reverse();
+      return na.IsEqual(nb, 1e-9) && std::abs(sa.Plane().Distance(sb.Plane().Location())) < tol;
+    }
+    case GeomAbs_Cylinder:
+      return sameLine(sa.Cylinder().Axis(), sb.Cylinder().Axis()) && std::abs(sa.Cylinder().Radius() - sb.Cylinder().Radius()) < tol;
+    case GeomAbs_Cone:
+      return sameLine(sa.Cone().Axis(), sb.Cone().Axis()) && sa.Cone().Apex().Distance(sb.Cone().Apex()) < tol &&
+             std::abs(sa.Cone().SemiAngle() - sb.Cone().SemiAngle()) < 1e-9;
+    case GeomAbs_Sphere:
+      return sa.Sphere().Location().Distance(sb.Sphere().Location()) < tol &&
+             std::abs(sa.Sphere().Radius() - sb.Sphere().Radius()) < tol;
+    case GeomAbs_Torus:
+      return sameLine(sa.Torus().Axis(), sb.Torus().Axis()) && sa.Torus().Location().Distance(sb.Torus().Location()) < tol &&
+             std::abs(sa.Torus().MajorRadius() - sb.Torus().MajorRadius()) < tol &&
+             std::abs(sa.Torus().MinorRadius() - sb.Torus().MinorRadius()) < tol;
+    default:
+      return false;
+  }
+}
+
+gp_Pnt faceCentre(const TopoDS_Face& f) {
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(f, g);
+  return g.CentreOfMass();
+}
+
+bool before3(const gp_Pnt& a, const gp_Pnt& b) {
+  auto r = [](double v) { return std::round(v * 1e5); };
+  if (r(a.X()) != r(b.X())) return r(a.X()) < r(b.X());
+  if (r(a.Y()) != r(b.Y())) return r(a.Y()) < r(b.Y());
+  return r(a.Z()) < r(b.Z());
+}
+}  // namespace
+
+std::string Document::faceName(const TopoDS_Shape& face) const {
+  if (face.IsNull()) return {};
+  const auto it = faceNames_.find(face.TShape().get());
+  return it == faceNames_.end() ? std::string() : it->second.name;
+}
+
+void Document::pruneFaceNames() {
+  // Faces nothing else holds any more (not in a body, the undo history or a
+  // remembered replay step) cannot come back: forget them.
+  std::erase_if(faceNames_, [](const auto& e) { return e.second.keep->GetRefCount() <= 1; });
+}
+
+void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape>& before) {
+  // The named faces there were before, with their surfaces.
+  struct Old {
+    TopoDS_Face face;
+    Handle(Geom_Surface) surface;
+    TopLoc_Location loc;
+    std::string name;
+  };
+  std::vector<Old> old;
+  for (const auto& [b, shape] : before) {
+    TopTools_IndexedMapOfShape fs;
+    TopExp::MapShapes(shape, TopAbs_FACE, fs);
+    for (int i = 1; i <= fs.Extent(); ++i) {
+      const TopoDS_Face f = TopoDS::Face(fs(i));
+      const std::string n = faceName(f);
+      if (n.empty()) continue;
+      Old o{f, nullptr, {}, n};
+      o.surface = BRep_Tool::Surface(f, o.loc);
+      old.push_back(o);
+    }
+  }
+  const std::string prefix = "f" + std::to_string(featureId) + ":";
+  for (const auto& [bname, shape] : bodyShapes()) {
+    TopTools_IndexedMapOfShape fs;
+    TopExp::MapShapes(shape, TopAbs_FACE, fs);
+    std::set<std::string> used;
+    std::vector<TopoDS_Face> unnamed;
+    for (int i = 1; i <= fs.Extent(); ++i) {
+      const TopoDS_Face f = TopoDS::Face(fs(i));
+      if (const std::string n = faceName(f); !n.empty()) used.insert(n);
+      else unnamed.push_back(f);
+    }
+    if (unnamed.empty()) continue;
+    // A face on the surface of a named face before (trimmed or split by this
+    // feature, or rebuilt on a copy of it): it keeps that name.
+    std::map<std::string, std::vector<TopoDS_Face>> inherit;
+    std::vector<TopoDS_Face> fresh;
+    for (const TopoDS_Face& f : unnamed) {
+      TopLoc_Location loc;
+      const Handle(Geom_Surface) surf = BRep_Tool::Surface(f, loc);
+      const Old* match = nullptr;
+      for (const auto& o : old)
+        if (o.surface == surf && o.loc.IsEqual(loc)) {
+          match = &o;
+          break;
+        }
+      if (!match) {
+        // Rebuilt on a copy of the surface: only a face whose name is gone
+        // (another face in the same plane is not this one).
+        double best = 1e300;
+        const gp_Pnt c = faceCentre(f);
+        for (const auto& o : old)
+          if (!used.count(o.name) && sameSurface(f, o.face))
+            if (const double d = c.Distance(faceCentre(o.face)); d < best) {
+              best = d;
+              match = &o;
+            }
+      }
+      if (match) inherit[match->name].push_back(f);
+      else fresh.push_back(f);
+    }
+    auto give = [&](const TopoDS_Face& f, const std::string& name) {
+      faceNames_[f.TShape().get()] = FaceNameEntry{f.TShape(), name};
+      used.insert(name);
+    };
+    auto byPlace = [](std::vector<TopoDS_Face>& v) {
+      std::sort(v.begin(), v.end(), [](const TopoDS_Face& a, const TopoDS_Face& b) { return before3(faceCentre(a), faceCentre(b)); });
+    };
+    for (auto& [name, faces] : inherit) {
+      byPlace(faces);
+      // Split in pieces: the first keeps the name (unless a face still has it), the rest are numbered.
+      for (size_t k = 0; k < faces.size(); ++k) {
+        std::string n = k == 0 && !used.count(name) ? name : name + "/" + std::to_string(k + 1);
+        while (used.count(n)) n += "'";
+        give(faces[k], n);
+      }
+    }
+    // Faces this feature made: named after it, their kind and direction.
+    std::map<std::string, std::vector<TopoDS_Face>> kinds;
+    for (const TopoDS_Face& f : fresh) kinds[faceKind(f)].push_back(f);
+    for (auto& [kind, faces] : kinds) {
+      byPlace(faces);
+      for (size_t k = 0; k < faces.size(); ++k) {
+        std::string n = prefix + kind + (k == 0 ? std::string() : "." + std::to_string(k + 1));
+        while (used.count(n)) n += "'";
+        give(faces[k], n);
+      }
+    }
+  }
+}
+
 void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
+  pruneFaceNames();
   requireTransaction("recompute");
   for (int tag : {kBodiesTag, kSketchesTag, kPlanesTag, kAxesTag, kPointsTag, kComponentsTag})
     for (TDF_ChildIterator it(doc_->Main().FindChild(tag, false)); it.More(); it.Next())
@@ -2035,6 +2262,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
       effects_[f.id] = FeatureEffect{};
     } else {
       const auto before = bodyShapes();
+      fellBack_.clear();
       if (!f.suppressed && error.empty()) {
         try {
           registry.find(f.commandId)->apply(*evaluated[i], *this);
@@ -2045,6 +2273,11 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
         } catch (...) {
           error = "geometry kernel failure";
         }
+      }
+      if (error.empty() && !f.suppressed) nameFaces(f.id, before);
+      {
+        const std::string warning = error.empty() && !fellBack_.empty() ? kFellBackWarning : std::string();
+        if (stringOf(nd, "warning") != warning) nd->SetString("warning", ext(warning));
       }
       if (error.empty() && !f.suppressed && !f.component.empty()) addNewBodiesTo(f.component, before);
       effects_[f.id] = error.empty() ? effectOf(before, bodyShapes()) : FeatureEffect{};

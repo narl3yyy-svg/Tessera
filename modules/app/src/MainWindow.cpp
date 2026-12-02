@@ -2690,6 +2690,8 @@ void MainWindow::refreshTimeline() {
     if (f.rolledBack) tip += tr("<br>Rolled back (after the history marker)");
     if (f.suppressed) tip += tr("<br>Suppressed");
     if (e.error) tip += QStringLiteral("<br><span style='color:#c0392b'>%1</span>").arg(qs(f.error).toHtmlEscaped());
+    e.warning = !e.error && !f.rolledBack && !f.warning.empty();
+    if (e.warning) tip += QStringLiteral("<br><span style='color:#b8860b'>%1</span>").arg(qs(f.warning).toHtmlEscaped());
     tip += tr("<br><i>Double-click to edit; drag to move</i>");
     e.tooltip = tip;
     entries.push_back(e);

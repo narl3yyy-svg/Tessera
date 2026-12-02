@@ -117,6 +117,7 @@ void Session::open(const std::filesystem::path& path) {
   auto d = Document::load(path); // throws before we drop the current document
   doc_ = std::move(d);
   doc_->setRegistry(&commands_);
+  doc_->rebuildAfterLoad(commands_);   // the lasting names of its faces and edges
   path_ = path;
   notifyChanged();
 }
