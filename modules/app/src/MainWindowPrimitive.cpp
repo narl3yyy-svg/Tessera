@@ -17,7 +17,10 @@
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 
+#include <QCursor>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QStyle>
 #include <QMouseEvent>
 #include <QStatusBar>
 #include <QTimer>
@@ -27,17 +30,60 @@
 
 namespace tsr::app {
 
-// Takes the canvas's left button while a primitive's base is drawn.
+// Keys in a size box (Tab, Enter, Escape) handed to a function.
+class BoxKeys : public QObject {
+public:
+  std::function<bool(QKeyEvent*)> onKey;
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() == QEvent::KeyPress) return onKey(static_cast<QKeyEvent*>(e));
+    if (e->type() == QEvent::ShortcutOverride) {   // keep Tab / Enter / Escape here, not the window's shortcuts
+      const int k = static_cast<QKeyEvent*>(e)->key();
+      if (k == Qt::Key_Tab || k == Qt::Key_Backtab || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Escape) {
+        e->accept();
+        return true;
+      }
+    }
+    return false;
+  }
+};
+
+// Takes the canvas's left button while a primitive's base is drawn; size
+// boxes beside the cursor take typed sizes (Tab: the next box, Enter: done).
 class PrimitiveDrawer : public ViewInteractor {
 public:
+  ~PrimitiveDrawer() override {
+    for (QLineEdit* b : boxes) b->deleteLater();
+  }
   Viewport* view = nullptr;
   gp_Ax3 frame;
   std::function<void(const gp_Pnt&)> moved, clicked;
   std::function<void()> cancelled;
+  // The size boxes: Length and Width (a box) or Diameter; a typed value locks it.
+  std::vector<QLineEdit*> boxes;
+  std::vector<bool> locked, editing;
+  std::vector<double> typed;   // internal units
+  gp_Pnt last;                 // the cursor on the plane, last seen
+  bool seen = false;
+  QPointF cursor;              // ... and on the canvas
+  BoxKeys keys;
 
+  void place() {
+    for (size_t i = 0; i < boxes.size(); ++i) {
+      QPointF at = cursor + QPointF(18, 14 + 30.0 * static_cast<double>(i));
+      at.setX(std::min(at.x(), view->width() - boxes[i]->width() - 4.0));
+      at.setY(std::min(at.y(), view->height() - boxes[i]->height() - 4.0));
+      boxes[i]->move(at.toPoint());
+    }
+  }
   void mouseMove(QMouseEvent* e) override {
+    cursor = e->position();
+    place();
     gp_Pnt p;
-    if (view->planePoint(e->position(), frame, p)) moved(p);
+    if (view->planePoint(e->position(), frame, p)) {
+      last = p;
+      seen = true;
+      moved(p);
+    }
   }
   void mousePress(QMouseEvent* e) override {
     gp_Pnt p;
@@ -139,22 +185,34 @@ void MainWindow::startPrimitiveDraw(const gp_Ax3& frame, double u0, double v0) {
     const gp_Vec d(frame.Location(), p);
     return std::pair<double, double>(d.Dot(gp_Vec(frame.XDirection())), d.Dot(gp_Vec(frame.YDirection())));
   };
-  drawer->moved = [this, box, cid, local, u0, v0](const gp_Pnt& p) {
+  PrimitiveDrawer* d = drawer.get();
+  const Unit unit = lengthUnit();
+  auto show = [unit](double cm) {
+    return QString::number(fromInternal(cm, unit), 'f', 2) + QLatin1Char(' ') + QString::fromUtf8(unitSymbol(unit).data(), static_cast<qsizetype>(unitSymbol(unit).size()));
+  };
+  // The base from the cursor, with typed sizes kept (the cursor still gives the side).
+  drawer->moved = [this, d, box, cid, local, u0, v0, show](const gp_Pnt& p) {
     if (!active_) return;
     const auto [u, v] = local(p);
     const double tiny = 1e-4;
     if (box) {
-      if (std::abs(u - u0) < tiny || std::abs(v - v0) < tiny) return;
-      active_->setRealInput(QStringLiteral("x"), std::min(u, u0));
-      active_->setRealInput(QStringLiteral("y"), std::min(v, v0));
-      active_->setRealInput(QStringLiteral("length"), std::abs(u - u0));
-      active_->setRealInput(QStringLiteral("width"), std::abs(v - v0));
+      const double su = u < u0 ? -1 : 1, sv = v < v0 ? -1 : 1;
+      const double len = d->locked[0] ? d->typed[0] : std::abs(u - u0);
+      const double wid = d->locked[1] ? d->typed[1] : std::abs(v - v0);
+      if (len < tiny || wid < tiny) return;
+      active_->setRealInput(QStringLiteral("x"), su < 0 ? u0 - len : u0);
+      active_->setRealInput(QStringLiteral("y"), sv < 0 ? v0 - wid : v0);
+      active_->setRealInput(QStringLiteral("length"), len);
+      active_->setRealInput(QStringLiteral("width"), wid);
+      if (!d->editing[0]) d->boxes[0]->setText(show(len));
+      if (!d->editing[1]) d->boxes[1]->setText(show(wid));
       return;
     }
-    const double r = std::hypot(u - u0, v - v0);
-    if (r < tiny) return;
-    active_->setRealInput(QStringLiteral("diameter"), 2 * r);
-    if (cid == QLatin1String(doc::kCmdSphere)) active_->setRealInput(QStringLiteral("z"), r);
+    const double dia = d->locked[0] ? d->typed[0] : 2 * std::hypot(u - u0, v - v0);
+    if (dia < tiny) return;
+    active_->setRealInput(QStringLiteral("diameter"), dia);
+    if (cid == QLatin1String(doc::kCmdSphere)) active_->setRealInput(QStringLiteral("z"), dia / 2);
+    if (!d->editing[0]) d->boxes[0]->setText(show(dia));
   };
   drawer->clicked = [this](const gp_Pnt& p) {
     if (!drawer_) return;
@@ -162,8 +220,81 @@ void MainWindow::startPrimitiveDraw(const gp_Ax3& frame, double u0, double v0) {
     // Done with the base: the height is the arrow's (or typed).
     QTimer::singleShot(0, this, [this] { endPrimitiveDraw(); });
   };
-  drawer->cancelled = [this] { endPrimitiveDraw(); };
+  drawer->cancelled = [this] { QTimer::singleShot(0, this, [this] { endPrimitiveDraw(); }); };
+  // The size boxes.
+  const QStringList names = box ? QStringList{tr("Length"), tr("Width")} : QStringList{tr("Diameter")};
+  for (const QString& name : names) {
+    auto* e = new QLineEdit(viewport_);
+    e->setObjectName(QStringLiteral("primitive") + name);
+    e->setToolTip(tr("%1: type a value, Tab for the next box, Enter to set the base").arg(name));
+    e->setAlignment(Qt::AlignCenter);
+    e->setFixedWidth(110);
+    e->setStyleSheet(QStringLiteral("QLineEdit { background: rgba(30,34,40,215); color: #f0f2f5; border: 1px solid #5b6472;"
+                                    " border-radius: 3px; padding: 2px; }"
+                                    "QLineEdit:focus { border: 1px solid #5b6472; border-bottom: 2px solid #3d8ee8; }"
+                                    "QLineEdit[locked=\"true\"] { border: 2px solid #3d8ee8; font-weight: bold; }"));
+    e->installEventFilter(&drawer->keys);
+    const size_t i = drawer->boxes.size();
+    connect(e, &QLineEdit::textEdited, this, [d, i] { d->editing[i] = true; });
+    drawer->boxes.push_back(e);
+  }
+  drawer->locked.assign(names.size(), false);
+  drawer->editing.assign(names.size(), false);
+  drawer->typed.assign(names.size(), 0.0);
+  // A typed box: its value locked (the base follows it), then Tab moves on
+  // and Enter sets the base.
+  drawer->keys.onKey = [this, d, unit](QKeyEvent* k) {
+    if (!drawer_ || drawer_.get() != d) return false;
+    const int key = k->key();
+    if (key == Qt::Key_Escape) {
+      d->cancelled();
+      return true;
+    }
+    if (key != Qt::Key_Tab && key != Qt::Key_Backtab && key != Qt::Key_Return && key != Qt::Key_Enter) return false;
+    size_t i = 0;
+    while (i < d->boxes.size() && !d->boxes[i]->hasFocus()) ++i;
+    if (i < d->boxes.size() && d->editing[i]) {
+      try {
+        const double v = session_.document().evaluate(d->boxes[i]->text().toStdString(), unit);
+        if (v > 0) {
+          d->typed[i] = v;
+          d->locked[i] = true;
+          d->boxes[i]->setProperty("locked", true);
+          d->boxes[i]->style()->unpolish(d->boxes[i]);
+          d->boxes[i]->style()->polish(d->boxes[i]);
+        }
+      } catch (const std::exception& e) {
+        statusBar()->showMessage(QString::fromUtf8(e.what()), 4000);
+        return true;
+      }
+      d->editing[i] = false;
+      if (d->seen) d->moved(d->last);
+    }
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+      if (d->seen) d->clicked(d->last);
+      else QTimer::singleShot(0, this, [this] { endPrimitiveDraw(); });
+      return true;
+    }
+    const size_t n = d->boxes.size();
+    const size_t next = key == Qt::Key_Backtab ? (i + n - 1) % n : (i + 1) % n;
+    d->boxes[next]->setFocus();
+    d->boxes[next]->selectAll();
+    return true;
+  };
+  // Until the cursor moves, the first corner stands for it (sizes typed at once).
+  drawer->last = frame.Location()
+                     .Translated(gp_Vec(frame.XDirection()) * u0)
+                     .Translated(gp_Vec(frame.YDirection()) * v0);
+  drawer->seen = true;
   drawer_ = drawer;
+  {
+    const QPoint c = viewport_->mapFromGlobal(QCursor::pos());
+    drawer->cursor = c;
+    drawer->place();
+    for (QLineEdit* b : drawer->boxes) b->show();
+    drawer->boxes.front()->setFocus();
+    drawer->boxes.front()->selectAll();
+  }
   viewport_->setInteractor(drawer.get());
   viewport_->setCursorHint(box ? tr("Click the opposite corner, or type the sizes")
                                : tr("Click to set the diameter, or type it"));

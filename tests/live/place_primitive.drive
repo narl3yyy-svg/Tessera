@@ -22,3 +22,18 @@ wclick -15 2 0
 wait 600
 click panelOk
 wait 800
+# And one with its sizes typed in the boxes beside the cursor: 30, Tab, 15, Enter.
+click tsr.primitive.box
+waitfor panelOk
+wait 400
+wclick -20 -4 0
+wait 300
+expect primitiveLength
+type 30
+key Tab
+type 15
+key Return
+wait 600
+shot /tmp/live_place_typed.png
+click panelOk
+wait 800
