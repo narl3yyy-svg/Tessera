@@ -32,6 +32,18 @@ public:
   void apply(const Inputs& in, CommandContext& ctx) const override {
     auto& doc = dynamic_cast<Document&>(ctx);
     doc.setFeatureInputs(featureId_, in);
+    // While it previews, the design stands as it did at this feature (the
+    // ones after it rolled back), as in the familiar tool; OK replays them.
+    const std::string& txn = doc.transactionName();
+    if (txn.size() >= 9 && txn.compare(txn.size() - 9, 9, "(preview)") == 0) {
+      std::vector<int> order;
+      int at = -1;
+      for (const auto& f : doc.features()) {
+        if (f.id == featureId_) at = static_cast<int>(order.size()) + 1;
+        order.push_back(f.id);
+      }
+      if (at > 0 && at < doc.historyMarker()) doc.setTimeline(order, at);
+    }
     doc.recompute(registry_);
     if (auto f = doc.feature(featureId_); f && !f->error.empty()) throw CommandError(f->error);
   }

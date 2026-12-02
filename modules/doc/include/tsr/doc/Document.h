@@ -219,6 +219,8 @@ public:
   void commitTransaction() override;
   void abortTransaction() override;
   bool hasOpenTransaction() const override;
+  // The name the open (or last) transaction was given ("Edit Fillet1 (preview)").
+  const std::string& transactionName() const { return txnName_; }
 
   bool canUndo() const;
   bool canRedo() const;
@@ -493,7 +495,8 @@ private:
   Handle(TDocStd_Document) doc_;
   bool modified_ = false;
   std::map<int, FeatureEffect> effects_;           // in memory only
-  std::map<std::string, TopoDS_Shape> txnBodies_;  // bodies when the transaction opened
+  std::map<std::string, TopoDS_Shape> txnBodies_;
+  std::string txnName_;  // bodies when the transaction opened
   std::vector<FeatureEffect::Tool> pendingTools_;    // tools noted by the command applying now
   const CommandRegistry* registry_ = nullptr;
   bool replaying_ = false;

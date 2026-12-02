@@ -194,17 +194,30 @@ TEST(doc_features_recompute_edit_delete) {
   CHECK_EQ(d.features().size(), size_t(2));
   CHECK(d.feature(f[1].id)->error.empty());
 
-  // Interactive edit with preview and cancel leaves no trace.
+  // Interactive edit: while it previews, the design stands at the edited
+  // feature (the cut after it rolled back); cancel leaves no trace.
   {
     auto e = s.editFeature(f[0].id);
     CHECK(e != nullptr);
     CHECK_EQ(e->setInput("length", 5.0), std::string());
     CHECK_EQ(e->preview(), std::string());
-    CHECK_NEAR(kernel::massProperties(d.bodies()[0].shape).volume, 20 - pi * 0.25 * 2, 1e-6);
+    CHECK_NEAR(kernel::massProperties(d.bodies()[0].shape).volume, 20, 1e-6);
+    CHECK(d.feature(f[1].id)->rolledBack);
     e->cancel();
   }
   CHECK_NEAR(kernel::massProperties(d.bodies()[0].shape).volume, 8 - pi * 0.25 * 2, 1e-6);
   CHECK(!d.hasOpenTransaction());
+  CHECK(!d.feature(f[1].id)->rolledBack);
+  // OK: everything after it replayed, the marker where it was.
+  {
+    auto e = s.editFeature(f[0].id);
+    CHECK_EQ(e->setInput("length", 5.0), std::string());
+    CHECK_EQ(e->preview(), std::string());
+    CHECK_EQ(e->execute(), std::string());
+    CHECK_NEAR(kernel::massProperties(d.bodies()[0].shape).volume, 20 - pi * 0.25 * 2, 1e-6);
+    CHECK_EQ(d.historyMarker(), 2);
+    CHECK(s.undo());
+  }
 }
 
 TEST(doc_features_survive_save) {

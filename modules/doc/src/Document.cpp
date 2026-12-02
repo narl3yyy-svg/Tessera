@@ -514,7 +514,7 @@ void Document::openTransaction(const std::string& name) {
   doc_->NewCommand();
   txnBodies_ = bodyShapes();
   pendingTools_.clear();
-  (void)name; // OCAF transaction names are not persisted; kept for the undo UI later.
+  txnName_ = name;   // OCAF transaction names are not persisted
 }
 
 void Document::commitTransaction() {
