@@ -1551,6 +1551,10 @@ int main(int argc, char** argv) {
   QCommandLineOption quitOpt(QStringLiteral("quit-after"), QStringLiteral("Quit after this many milliseconds."),
                              QStringLiteral("ms"));
   parser.addOption(quitOpt);
+  QCommandLineOption glCheckOpt(QStringLiteral("gl-check"),
+                                QStringLiteral("Open the window, check the 3D view draws, print the graphics it runs on, and exit "
+                                               "(0: it works)."));
+  parser.addOption(glCheckOpt);
   parser.addOption(smokeOpt);
   parser.addOption(scriptOpt);
   parser.addOption(shotOpt);
@@ -1601,6 +1605,28 @@ int main(int argc, char** argv) {
   if (parser.isSet(smokeOpt)) {
     window.show();
     return smoke(window, session);
+  }
+  if (parser.isSet(glCheckOpt)) {
+    // A real check on the machine's own graphics: the view must start, and
+    // what it drew must not be blank (a gradient, the grid and the cube).
+    window.show();
+    QTimer::singleShot(2000, &app, [&window] {
+      tsr::app::Viewport* v = window.viewport();
+      QString problem = v->unavailableReason();
+      if (problem.isEmpty() && v->glInfo().isEmpty()) problem = QStringLiteral("the 3D view did not start");
+      if (problem.isEmpty()) {
+        const QImage img = v->grabFramebuffer();
+        QSet<QRgb> colours;
+        for (int y = 0; y < img.height() && colours.size() <= 64; y += std::max(1, img.height() / 40))
+          for (int x = 0; x < img.width() && colours.size() <= 64; x += std::max(1, img.width() / 40)) colours.insert(img.pixel(x, y));
+        if (img.isNull() || colours.size() < 8) problem = QStringLiteral("the 3D view drew nothing (blank)");
+      }
+      if (problem.isEmpty()) std::printf("3D view: OK | %s\n", qPrintable(v->glInfo()));
+      else std::printf("3D view: FAILED | %s | %s\n", qPrintable(problem), qPrintable(v->glInfo()));
+      std::fflush(stdout);
+      QApplication::exit(problem.isEmpty() ? 0 : 1);
+    });
+    return app.exec();
   }
 
   window.show();

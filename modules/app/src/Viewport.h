@@ -107,6 +107,9 @@ public:
   // Everything else keeps working; the canvas then shows a message.
   bool available() const { return glReady_; }
   QString unavailableReason() const { return reason_; }
+  // The graphics the 3D view runs on ("NVIDIA GeForce ... | OpenGL 4.6 ..."),
+  // once it has started; empty before or when it could not.
+  QString glInfo() const { return glInfo_; }
 
   void setBodies(const std::vector<doc::Body>& bodies);
   // Textured appearances by body name: the image over each face, `repeat`
@@ -542,6 +545,7 @@ private:
   bool glReady_ = false;
   bool fittedOnce_ = false;
   QString reason_;
+  QString glInfo_;
   QPointF pressPos_;
   struct PendingLook {
     gp_Ax3 frame;

@@ -63,6 +63,8 @@
 #include <QPainter>
 #include <QSurfaceFormat>
 #include <QLabel>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
@@ -443,6 +445,15 @@ Graphic3d_Vec2i Viewport::toPixels(const QPointF& p) const {
 
 void Viewport::initializeGL() {
   if (view_.IsNull()) return;
+  if (QOpenGLContext* c = QOpenGLContext::currentContext()) {
+    QOpenGLFunctions* f = c->functions();
+    auto str = [f](GLenum e) {
+      const auto* t = reinterpret_cast<const char*>(f->glGetString(e));
+      return t ? QString::fromUtf8(t) : QString();
+    };
+    glInfo_ = str(GL_RENDERER) + QStringLiteral(" | OpenGL ") + str(GL_VERSION) + QStringLiteral(" | ") + str(GL_VENDOR) +
+              QStringLiteral(" | ") + QGuiApplication::platformName();
+  }
   const bool core = context() && context()->format().profile() == QSurfaceFormat::CoreProfile;
   Handle(OpenGl_Context) gl = new OpenGl_Context();
   if (!gl->Init(core)) {

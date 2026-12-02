@@ -60,6 +60,9 @@ Kubuntu / Ubuntu 26.04. From the top of the source folder, as your normal user (
 Tessera then appears in the application menu under **Graphics**, and `.tsr` files open with it.
 To remove it: `./uninstall.sh` (or `./uninstall.sh --user`; `--dry-run` lists the files first).
 
+To check that the 3D view works with this machine's graphics, run `tessera --gl-check`: it opens the window,
+checks the view drew, prints the graphics card and OpenGL version it runs on, and exits (0 when it works).
+
 For a machine without internet access, run `--deps` through a proxy (`APT_PROXY=socks5h://127.0.0.1:1080`) or
 install the packages listed in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) beforehand. After installation Tessera
 never needs the network.
