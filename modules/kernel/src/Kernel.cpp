@@ -2628,6 +2628,125 @@ TopoDS_Shape loftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
   return r;
 }
 
+TopoDS_Shape surfaceLoftRails(const TopoDS_Shape& firstIn, const TopoDS_Shape& lastIn,
+                              const std::vector<std::vector<TopoDS_Shape>>& railEdges) {
+  if (railEdges.empty() || railEdges.size() > 2) throw KernelError("Loft: one or two rails");
+  auto wireOf = [](const TopoDS_Shape& s) -> TopoDS_Wire {
+    if (s.ShapeType() == TopAbs_WIRE) return TopoDS::Wire(s);
+    if (s.ShapeType() == TopAbs_FACE) return BRepTools::OuterWire(TopoDS::Face(s));
+    std::vector<TopoDS_Shape> es;
+    for (TopExp_Explorer x(s, TopAbs_EDGE); x.More(); x.Next()) es.push_back(x.Current());
+    if (es.empty()) throw KernelError("Loft: a profile has no curves");
+    return chainFrom(es, gp_Pnt(0, 0, 0), "profile");
+  };
+  const TopoDS_Wire w0 = wireOf(firstIn);
+  TopoDS_Wire w1 = wireOf(lastIn);
+  const bool closed = BRep_Tool::IsClosed(w0);
+  if (closed != BRep_Tool::IsClosed(w1)) throw KernelError("Loft: with rails both profiles must be open, or both closed");
+  if (closed) {
+    // As the solid loft does it, then its side faces alone.
+    const TopoDS_Shape solid = loftRails(BRepBuilderAPI_MakeFace(w0, true).Face(), BRepBuilderAPI_MakeFace(w1, true).Face(), railEdges);
+    BRepBuilderAPI_Sewing sew(1e-6);
+    for (TopExp_Explorer x(solid, TopAbs_FACE); x.More(); x.Next()) {
+      BRepAdaptor_Surface su(TopoDS::Face(x.Current()));
+      if (su.GetType() == GeomAbs_Plane) continue;   // the end caps
+      sew.Add(x.Current());
+    }
+    sew.Perform();
+    return sew.SewedShape();
+  }
+  const int n = 64;
+  auto sample = [&](const TopoDS_Wire& w) {
+    BRepAdaptor_CompCurve c(w);
+    GCPnts_UniformAbscissa u(c, n);
+    std::vector<gp_Pnt> out;
+    if (u.IsDone())
+      for (int i = 1; i <= u.NbPoints(); ++i) out.push_back(c.Value(u.Parameter(i)));
+    return out;
+  };
+  std::vector<gp_Pnt> p0 = sample(w0), p1 = sample(w1);
+  if (static_cast<int>(p0.size()) != n || static_cast<int>(p1.size()) != n) throw KernelError("Loft: a profile is too small");
+  // The second curve the same way round as the first.
+  if (p0.front().Distance(p1.front()) + p0.back().Distance(p1.back()) >
+      p0.front().Distance(p1.back()) + p0.back().Distance(p1.front())) {
+    std::reverse(p1.begin(), p1.end());
+    w1 = TopoDS::Wire(w1.Reversed());
+  }
+  const gp_Pnt c0 = centre(p0);
+  std::vector<BRepAdaptor_CompCurve> curves;
+  std::vector<int> touch;
+  for (const auto& edgesIn : railEdges) {
+    curves.emplace_back(chainFrom(edgesIn, c0, "rail"));
+    const gp_Pnt a = curves.back().Value(curves.back().FirstParameter());
+    int bi = 0;
+    for (int i = 1; i < n; ++i)
+      if (p0[i].Distance(a) < p0[bi].Distance(a)) bi = i;
+    touch.push_back(bi);
+    // It must run from the first curve to the last: ends on them (within a
+    // hundredth of the curves' size), or the steps would be scaled wildly.
+    Bnd_Box bb;
+    BRepBndLib::Add(w0, bb);
+    BRepBndLib::Add(w1, bb);
+    const double tol = std::max(1e-4, 0.01 * std::sqrt(bb.SquareExtent()));
+    const gp_Pnt b = curves.back().Value(curves.back().LastParameter());
+    double toLast = 1e300;
+    for (const auto& q : p1) toLast = std::min(toLast, q.Distance(b));
+    if (p0[bi].Distance(a) > tol || toLast > tol)
+      throw KernelError("Loft: each rail must run from the first curve to the second (its ends on them)");
+  }
+  if (touch.size() == 2 && touch[0] == touch[1]) throw KernelError("Loft: the two rails start at the same point of the profile");
+  auto railAt = [&](size_t k, double t) {
+    BRepAdaptor_CompCurve& c = curves[k];
+    const double len = GCPnts_AbscissaPoint::Length(c);
+    GCPnts_AbscissaPoint ap(c, t * len, c.FirstParameter());
+    return c.Value(ap.IsDone() ? ap.Parameter() : c.FirstParameter() + t * (c.LastParameter() - c.FirstParameter()));
+  };
+  TopoDS_Shape r = guarded("Loft", [&]() -> TopoDS_Shape {
+    BRepOffsetAPI_ThruSections ts(false, false, 1e-6);
+    ts.CheckCompatibility(false);
+    ts.AddWire(w0);
+    const int steps = 12;
+    for (int k = 1; k < steps; ++k) {
+      const double t = static_cast<double>(k) / steps;
+      std::vector<gp_Pnt> q(n);
+      for (int i = 0; i < n; ++i) q[i] = gp_Pnt(p0[i].XYZ() * (1 - t) + p1[i].XYZ() * t);
+      if (curves.size() == 1) {
+        // Scaled about its middle so its rail point lands on the rail.
+        const gp_Pnt m = centre(q), want = railAt(0, t);
+        const double have = m.Distance(q[touch[0]]);
+        if (have > 1e-9) {
+          const double s = m.Distance(want) / have;
+          for (auto& p : q) p = gp_Pnt(m.XYZ() + (p.XYZ() - m.XYZ()) * s);
+        }
+      } else {
+        // Stretched along the line between its two rail points onto the rails.
+        const gp_Pnt a = q[touch[0]], b = q[touch[1]], ra = railAt(0, t), rb = railAt(1, t);
+        const gp_Vec ab(a, b);
+        if (ab.Magnitude() > 1e-9) {
+          const gp_Dir u(ab);
+          const double s = ra.Distance(rb) / ab.Magnitude();
+          const gp_XYZ mid = (a.XYZ() + b.XYZ()) / 2, rmid = (ra.XYZ() + rb.XYZ()) / 2;
+          for (auto& p : q) {
+            const gp_XYZ d = p.XYZ() - mid;
+            p = gp_Pnt(rmid + d + u.XYZ() * (d.Dot(u.XYZ()) * (s - 1)));
+          }
+        }
+      }
+      Handle(TColgp_HArray1OfPnt) arr = new TColgp_HArray1OfPnt(1, n);
+      for (int i = 0; i < n; ++i) arr->SetValue(i + 1, q[i]);
+      GeomAPI_Interpolate fit(arr, false, 1e-7);
+      fit.Perform();
+      if (!fit.IsDone()) return {};
+      ts.AddWire(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(fit.Curve()).Edge()).Wire());
+    }
+    ts.AddWire(w1);
+    ts.Build();
+    return ts.IsDone() ? ts.Shape() : TopoDS_Shape();
+  });
+  if (r.IsNull()) throw KernelError("Loft: the curves could not follow the rails (do the rails run from one curve to the other?)");
+  return r;
+}
+
 TopoDS_Shape formSurface(const std::vector<Vec3>& points, int rows, int cols, bool closedU) {
   if (rows < 2 || cols < 2 || static_cast<int>(points.size()) != rows * cols)
     throw KernelError("Form: the control grid must have rows x columns points");

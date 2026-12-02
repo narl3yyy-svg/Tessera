@@ -5783,14 +5783,23 @@ public:
          .type = InputType::String, .defaultValue = std::string{}, .optional = true},
         choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight between the sections."),
         {.id = "closed", .label = "Closed", .tooltip = "Back round from the last section to the first.",
-         .type = InputType::Bool, .defaultValue = false}};
+         .type = InputType::Bool, .defaultValue = false},
+        {.id = "rails", .label = "Rails (sketches)",
+         .tooltip = "One or two sketches, separated by ';', whose curves run from the first profile to the second: "
+                    "the surface's sides follow them (two profiles only).",
+         .type = InputType::String, .defaultValue = std::string{}, .optional = true}};
     addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
+  static std::vector<std::string> railNames(const Inputs& in) {
+    return in.count("rails") ? splitNames(getString(in, "rails")) : std::vector<std::string>{};
+  }
   static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
     auto names = splitNames(getString(in, "sections"));
+    const auto rails = railNames(in);
     if (names.empty())
-      for (const auto& s : doc.sketches()) names.push_back(s.name);
+      for (const auto& s : doc.sketches())
+        if (std::find(rails.begin(), rails.end(), s.name) == rails.end()) names.push_back(s.name);
     return names;
   }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5799,6 +5808,15 @@ public:
     if (names.size() < 2) return "Profiles: a loft needs at least two sketches";
     for (const auto& n : names)
       if (!doc.sketch(n)) return "Profiles: '" + n + "' is not a sketch";
+    const auto rails = railNames(in);
+    if (!rails.empty()) {
+      if (rails.size() > 2) return "Rails: one or two sketches";
+      if (names.size() != 2) return "Rails: a loft with rails goes between exactly two profiles";
+      for (const auto& r : rails) {
+        if (!doc.sketch(r)) return "Rails: '" + r + "' is not a sketch";
+        if (std::find(names.begin(), names.end(), r) != names.end()) return "Rails: '" + r + "' is also a profile";
+      }
+    }
     return {};
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
@@ -5819,6 +5837,19 @@ public:
       sections.push_back(curves.front());
     }
     try {
+      if (const auto rails = railNames(in); !rails.empty()) {
+        std::vector<std::vector<TopoDS_Shape>> railEdges;
+        for (const auto& r : rails) {
+          const auto rec = doc.sketch(r);
+          if (!rec) throw CommandError("Rails: '" + r + "' is not a sketch");
+          const TopoDS_Shape rc = sketch::curves(sketch::Sketch::fromJson(rec->data), doc.planeFrame(rec->plane, rec->offset));
+          railEdges.emplace_back();
+          for (TopExp_Explorer it(rc, TopAbs_EDGE); it.More(); it.Next()) railEdges.back().push_back(it.Current());
+        }
+        if (sections.size() != 2) throw CommandError("Rails: a loft with rails goes between exactly two profiles");
+        storeSurface(doc, kernel::surfaceLoftRails(sections[0], sections[1], railEdges), "Loft");
+        return;
+      }
       storeSurface(doc, kernel::surfaceLoft(sections, getString(in, "transition") == "Ruled", getBool(in, "closed")),
                    "Loft");
     } catch (const kernel::KernelError& e) {

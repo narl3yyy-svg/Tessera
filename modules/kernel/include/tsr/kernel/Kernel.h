@@ -418,6 +418,12 @@ TopoDS_Shape surfaceExtrude(const std::vector<TopoDS_Shape>& curves, Vec3 dir, d
 TopoDS_Shape surfaceRevolve(const std::vector<TopoDS_Shape>& curves, Vec3 origin, Vec3 dir, double angle, bool symmetric);
 // Sections: wires, edges, profile faces (outer wire) or a vertex at either end.
 TopoDS_Shape surfaceLoft(const std::vector<TopoDS_Shape>& sections, bool ruled, bool closed);
+// Surface Loft with rails between two curves, open or closed (each a chain of
+// edges; a closed pair goes through loftRails' way of lining them up): one
+// rail scales each step about its middle to touch it, two stretch it between
+// them. A surface, not a solid.
+TopoDS_Shape surfaceLoftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
+                              const std::vector<std::vector<TopoDS_Shape>>& rails);
 TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges);
 // Surface Sweep with a guide rail (see sweepWireAlongRail): each curve swept, joined.
 TopoDS_Shape surfaceSweepRail(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges,

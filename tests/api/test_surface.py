@@ -174,6 +174,56 @@ try:
 except RuntimeError as e:
     assert "Guide rail" in str(e), e
 
+# Loft with rails: two straight curves 2 cm apart (4 then 6 cm long), the
+# sides following rails that bulge out to x = -2 and x = 6 half-way up. The
+# surface stays in the XZ plane, wider than the curves at its middle.
+def two_curves():
+    tsr.new_document()
+    sk("XY", [[0, 0], [0, 0], [4, 0]], [{"type": "line", "p": [1, 2]}])
+    sk("XY", [[0, 0], [-1, 0], [5, 0]], [{"type": "line", "p": [1, 2]}], offset=2.0)
+    sk("XZ", [[0, 0], [0, 0], [-2, 1], [-1, 2]], [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]}])
+    sk("XZ", [[0, 0], [4, 0], [6, 1], [5, 2]], [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]}])
+two_curves()
+cmd("tsr.surface.loft", sections="Sketch1;Sketch2", rails="Sketch3;Sketch4")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+lo, hi = tsr.bounding_box("Body1")
+assert lo[0] < -1.9 and hi[0] > 5.9 and abs(hi[1] - lo[1]) < 1e-3 and abs(lo[2]) < 1e-6 and abs(hi[2] - 2) < 1e-6, (lo, hi)
+assert mp("Body1")["area"] > 10.5                     # more than the plain trapezoid's 10 cm2
+# One rail: each step scaled about its middle to touch it.
+two_curves()
+cmd("tsr.surface.loft", sections="Sketch1;Sketch2", rails="Sketch4")
+lo, hi = tsr.bounding_box("Body1")
+assert hi[0] > 5.9 and lo[0] < -1.5, (lo, hi)
+# Closed curves: two circles, a rail bulging out half-way: an open tube (no caps).
+tsr.new_document()
+sk("XY", [[0, 0], [0, 0]], [{"type": "circle", "c": 1, "r": 1.0}])
+sk("XY", [[0, 0], [0, 0]], [{"type": "circle", "c": 1, "r": 1.0}], offset=2.0)
+sk("XZ", [[0, 0], [1, 0], [2, 1], [1, 2]], [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]}])
+cmd("tsr.surface.loft", sections="Sketch1;Sketch2", rails="Sketch3")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+lo, hi = tsr.bounding_box("Body1")
+assert hi[0] > 1.9 and abs(hi[2] - 2) < 1e-6, (lo, hi)
+a = mp("Body1")["area"]
+assert 4 * math.pi < a < 30, a                       # the side alone (a cylinder's would be 4 pi)
+
+# A rail that misses the curves is refused, not followed wildly.
+tsr.new_document()
+sk("XY", [[0, 0], [0, 0], [4, 0]], [{"type": "line", "p": [1, 2]}])
+sk("XY", [[0, 0], [-1, 0], [5, 0]], [{"type": "line", "p": [1, 2]}], offset=2.0)
+sk("XZ", [[0, 0], [0, 0], [-2, -1], [-1, -2]], [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [2, 3]}])
+try:
+    cmd("tsr.surface.loft", sections="Sketch1;Sketch2", rails="Sketch3")
+    raise SystemExit("stray rail accepted")
+except RuntimeError as e:
+    assert "rail must run" in str(e), e
+two_curves()
+# A rail sketch is not also a profile. are not taken as profiles when the profiles are named.
+try:
+    cmd("tsr.surface.loft", rails="Sketch3;Sketch4", sections="Sketch1;Sketch2;Sketch3")
+    raise SystemExit("rail as profile accepted")
+except RuntimeError as e:
+    assert "Rails" in str(e), e
+
 # Surfaces thicken into solids (Create > Thicken works on them too).
 tsr.new_document()
 sk("XY", [[0, 0], [4, 0]], [{"type": "line", "p": [0, 1]}])
