@@ -159,6 +159,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_activate_component.py)
   add_test(NAME api_lasting_names
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_lasting_names.py)
+  add_test(NAME api_dependency_rebuild
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_dependency_rebuild.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types
@@ -257,6 +259,12 @@ if(TSR_WITH_QT)
                      $<TARGET_FILE:tessera> --script ${PROJECT_SOURCE_DIR}/examples/demo_model.py
                                             --screenshot ${CMAKE_CURRENT_BINARY_DIR}/gui_render.png)
     set_tests_properties(gui_render PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;LIBGL_ALWAYS_SOFTWARE=1")
+    # The 3D view starts and draws (here on Mesa's software renderer; run
+    # `tessera --gl-check` on a real machine to check its own graphics).
+    add_test(NAME gui_gl_check
+             COMMAND ${XVFB_RUN} -a -s "-screen 0 1600x1000x24" $<TARGET_FILE:tessera> --gl-check)
+    set_tests_properties(gui_gl_check PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb;LIBGL_ALWAYS_SOFTWARE=1"
+                         PASS_REGULAR_EXPRESSION "3D view: OK")
   endif()
   # Drawing workspace: views, dimensions, PDF / DXF export (checked by drawing_check.py).
   add_test(NAME gui_drawing

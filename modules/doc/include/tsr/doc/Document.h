@@ -392,6 +392,9 @@ public:
   void recompute(const CommandRegistry& registry, bool full = false);
   // The last recompute: features restored from memory and features replayed.
   std::pair<int, int> lastReplay() const { return {lastReused_, lastReplayed_}; }
+  // Of the features after the change, how many kept what they made last time
+  // (nothing they read had changed).
+  int lastSkipped() const { return lastSkipped_; }
   // How long a feature took to build the last time it was built (ms; -1:
   // not built since the design was opened, or restored from memory).
   double featureTime(int id) const {
@@ -502,6 +505,10 @@ private:
     std::string error;
   };
   std::string replayContext() const;
+  // A feature after the change whose inputs, and the bodies and sketches it
+  // reads, are as they were last time (it can keep what it made then).
+  bool unaffected(const Feature& f, const std::string& key, const ReplayStep& beforeThen,
+                  const ReplayStep& afterThen, const std::set<std::string>& rebuilt) const;
   // A feature's replay key, with the parameters as they stand just before
   // it replays.
   std::string replayKey(const Feature& f, const ParamSet& params, std::optional<Inputs>& evaluated,
@@ -511,7 +518,7 @@ private:
   void restoreStep(const ReplayStep& step);
   std::string replayContext_;
   std::vector<ReplayStep> replaySteps_;
-  int lastReused_ = 0, lastReplayed_ = 0;
+  int lastReused_ = 0, lastReplayed_ = 0, lastSkipped_ = 0;
 
   Handle(TDocStd_Document) doc_;
   bool modified_ = false;

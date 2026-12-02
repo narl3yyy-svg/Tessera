@@ -2002,6 +2002,90 @@ Document::ReplayStep Document::captureStep() const {
   return s;
 }
 
+namespace {
+bool mentions(const std::string& text, const std::string& name) {
+  if (name.empty()) return false;
+  auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+  for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
+    const size_t end = at + name.size();
+    if ((at == 0 || !word(text[at - 1])) && (end >= text.size() || !word(text[end]))) return true;
+  }
+  return false;
+}
+}  // namespace
+
+bool Document::unaffected(const Feature& f, const std::string& key, const ReplayStep& beforeThen,
+                          const ReplayStep& afterThen, const std::set<std::string>& rebuilt) const {
+  if (afterThen.key != key || !afterThen.error.empty() || afterThen.effect.bodies.empty()) return false;
+  // It made bodies only: no sketch, plane, axis, point or component changed.
+  auto names = [](const auto& v) {
+    std::vector<std::string> n;
+    for (const auto& x : v) n.push_back(x.name);
+    return n;
+  };
+  if (names(afterThen.sketches) != names(beforeThen.sketches) || names(afterThen.planes) != names(beforeThen.planes) ||
+      names(afterThen.axes) != names(beforeThen.axes) || names(afterThen.points) != names(beforeThen.points))
+    return false;
+  if (afterThen.components.size() != beforeThen.components.size()) return false;
+  for (size_t k = 0; k < afterThen.components.size(); ++k)
+    if (afterThen.components[k].name != beforeThen.components[k].name ||
+        afterThen.components[k].bodies != beforeThen.components[k].bodies)
+      return false;
+  // The bodies it changed are as they were before it last time.
+  const auto now = bodyShapes();
+  for (const auto& [name, change] : afterThen.effect.bodies) {
+    const auto it = now.find(name);
+    if (change.first.IsNull() != (it == now.end())) return false;
+    if (!change.first.IsNull() && !it->second.IsSame(change.first)) return false;
+  }
+  // Everything its inputs name is as it was then: bodies, sketches, planes;
+  // an axis or point it names is not compared, so it is rebuilt.
+  std::string text;
+  for (const auto& [k, v] : f.inputs)
+    if (const auto* str = std::get_if<std::string>(&v)) text += *str + '\n';
+  // A feature it names (a sketch, a plane, a joint origin ...) was rebuilt.
+  for (const auto& name : rebuilt)
+    if (mentions(text, name)) return false;
+  for (const auto& b : beforeThen.bodies)
+    if (mentions(text, b.name)) {
+      const auto it = now.find(b.name);
+      if (it == now.end() || !it->second.IsSame(b.shape)) return false;
+    }
+  for (const auto& [name, shape] : now)   // a body there now that was not then
+    if (mentions(text, name) &&
+        std::none_of(beforeThen.bodies.begin(), beforeThen.bodies.end(), [&](const auto& b) { return b.name == name; }))
+      return false;
+  for (const auto& r : beforeThen.sketches)
+    if (mentions(text, r.name)) {
+      const auto cur = sketch(r.name);
+      if (!cur || cur->data != r.data || cur->plane != r.plane || cur->offset != r.offset) return false;
+    }
+  for (const auto& p : beforeThen.planes)
+    if (mentions(text, p.name)) {
+      const auto cur = plane(p.name);
+      if (!cur || cur->spec != p.spec) return false;
+    }
+  for (const auto& a : beforeThen.axes)
+    if (mentions(text, a.name)) return false;
+  for (const auto& p : beforeThen.points)
+    if (mentions(text, p.name)) return false;
+  // A body it falls back to when none is named ("the latest body") is not
+  // in its text: only skipped when every body it read is named.
+  auto empty = [&](const char* id) {
+    const auto it = f.inputs.find(id);
+    const auto* str = it == f.inputs.end() ? nullptr : std::get_if<std::string>(&it->second);
+    return str && str->empty();
+  };
+  auto text_ = [&](const char* id) {
+    const auto it = f.inputs.find(id);
+    const auto* str = it == f.inputs.end() ? nullptr : std::get_if<std::string>(&it->second);
+    return str ? *str : std::string();
+  };
+  if (empty("body")) return false;
+  if (f.inputs.count("operation") && text_("operation") != "New Body" && empty("target")) return false;
+  return true;
+}
+
 void Document::restoreStep(const ReplayStep& s) {
   for (const auto& b : s.bodies) {
     addBody(b.name, b.shape);
@@ -2240,8 +2324,13 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     }
   }
   replayContext_ = context;
+  // The last replay, for features after the change that need no rebuilding.
+  const bool everything = fullReplay || (full && *full && *full != '0');   // TSR_FULL_REPLAY: no reuse at all
+  const std::vector<ReplayStep> previous = everything ? std::vector<ReplayStep>() : replaySteps_;
   replaySteps_.resize(reuse);
   if (reuse > 0) restoreStep(replaySteps_[reuse - 1]);
+  int skipped = 0;
+  std::set<std::string> rebuilt;   // features re-applied in this pass (a feature naming one is rebuilt too)
 
   for (size_t i = 0; i < fs.size(); ++i) {
     const Feature& f = fs[i];
@@ -2261,9 +2350,29 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     pendingTools_.clear();
     if (f.rolledBack) {   // after the history marker
       effects_[f.id] = FeatureEffect{};
+    } else if (i > 0 && i < previous.size() && !f.suppressed && error.empty() &&
+               unaffected(f, keys[i], previous[i - 1], previous[i], rebuilt)) {
+      // Nothing it reads changed since last time: what it made then is what
+      // it makes now (only bodies; dependency-aware recompute).
+      const ReplayStep& was = previous[i];
+      for (const auto& [name, change] : was.effect.bodies) {
+        if (change.second.IsNull()) {
+          removeBody(name);
+          continue;
+        }
+        if (body(name)) replaceBody(name, change.second);
+        else addBody(name, change.second);
+        for (const auto& b : was.bodies)
+          if (b.name == name && !b.sheet.empty()) setBodySheet(b.name, b.sheet, b.flat, b.folded);
+      }
+      effects_[f.id] = was.effect;
+      pendingTools_ = was.effect.tools;
+      if (stringOf(nd, "error") != "") nd->SetString("error", ext(""));
+      ++skipped;
     } else {
       const auto before = bodyShapes();
       fellBack_.clear();
+      rebuilt.insert(f.name);
       const auto started = std::chrono::steady_clock::now();
       if (!f.suppressed && error.empty()) {
         try {
@@ -2294,7 +2403,8 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     replaySteps_.push_back(std::move(step));
   }
   lastReused_ = static_cast<int>(reuse);
-  lastReplayed_ = static_cast<int>(fs.size() - reuse);
+  lastReplayed_ = static_cast<int>(fs.size() - reuse) - skipped;
+  lastSkipped_ = skipped;
 }
 
 std::string Document::ocafBytes() const {
