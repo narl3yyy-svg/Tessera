@@ -832,6 +832,19 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (w.insertFileChanged(part) != 1 ||
         std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 6.0) > 1e-9)
       return fail("insert did not update when its file changed");
+    // The Browser marks it linked; Break Link: it keeps its shape and no
+    // longer follows the file.
+    QApplication::processEvents();
+    const auto linked = w.browser()->findItems(QStringLiteral("bracket_part"), Qt::MatchStartsWith | Qt::MatchRecursive);
+    bool marked = false;
+    for (auto* item : linked) marked = marked || item->text(0).contains(QChar(0x2197));
+    if (!marked) return fail("linked component not marked in the Browser");
+    if (!s.editFeature(insertId, {{"source", std::string()}}).empty()) return fail("break link");
+    if (!other.editFeature(other.document().features().front().id, {{"length", 8.0}}).empty()) return fail("edit part 3");
+    other.save(part.toStdString());
+    if (w.insertFileChanged(part) != 0 ||
+        std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 6.0) > 1e-9)
+      return fail("a broken link still followed its file");
   }
 
   // Incremental Move: a dragged value lands on whole steps.

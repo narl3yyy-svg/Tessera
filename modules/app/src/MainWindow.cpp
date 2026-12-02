@@ -41,6 +41,7 @@
 #include "tsr/kernel/Io.h"
 #include <QMimeData>
 #include <QFileSystemWatcher>
+#include <QProcess>
 #include <BRep_Builder.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopExp_Explorer.hxx>
@@ -2121,6 +2122,32 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
         else statusBar()->showMessage(tr("Updated from its file."), 3000);
       });
       up->setObjectName(QStringLiteral("browserUpdateInsert"));
+      // Its own file: opened in a window of its own to change it (saved
+      // there, this design follows), or the link broken (it stays as it is).
+      const QString source = [&] {
+        const auto s = f.inputs.find("source");
+        return s == f.inputs.end() ? QString() : qs(std::get<std::string>(s->second));
+      }();
+      if (!source.isEmpty()) {
+        up->setEnabled(QFileInfo::exists(source) && !active_ && !editor_);
+        QAction* open = m.addAction(tr("Open Design"), this, [this, source] {
+          if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {source}))
+            statusBar()->showMessage(tr("Could not open %1").arg(source), 5000);
+          else
+            statusBar()->showMessage(tr("%1 opened in a window of its own: save it there and this design follows.")
+                                         .arg(QFileInfo(source).fileName()), 6000);
+        });
+        open->setObjectName(QStringLiteral("browserOpenLinked"));
+        open->setEnabled(QFileInfo::exists(source));
+        QAction* unlink = m.addAction(tr("Break Link"), this, [this, id] {
+          if (auto err = session_.editFeature(id, {{"source", std::string()}}); !err.empty())
+            statusBar()->showMessage(qs(err), 5000);
+          else
+            statusBar()->showMessage(tr("Link broken: the component no longer follows its file."), 4000);
+        });
+        unlink->setObjectName(QStringLiteral("browserBreakLink"));
+        unlink->setEnabled(!active_ && !editor_);
+      }
       up->setEnabled(!active_ && !editor_);
     }
   }
@@ -2536,6 +2563,15 @@ void MainWindow::refreshBrowser(const QString& docName) {
       const bool grounded = d.isGrounded(c.name);
       const bool isActive = d.activeComponent() == c.name;
       QString label = qs(c.name);
+      // Linked to a design file of its own (Insert Design): marked so.
+      QString linkedFile;
+      for (const auto& f : d.features())
+        if (f.commandId == doc::kCmdInsert)
+          if (const auto ci = f.inputs.find("component"), si = f.inputs.find("source");
+              ci != f.inputs.end() && si != f.inputs.end() && std::get<std::string>(ci->second) == c.name &&
+              !std::get<std::string>(si->second).empty())
+            linkedFile = qs(std::get<std::string>(si->second));
+      if (!linkedFile.isEmpty()) label += QStringLiteral("  \u2197");   // an arrow: it lives in a file of its own
       if (grounded) label += tr("  (grounded)");
       if (isActive) label = QStringLiteral("\u25C9 ") + label;   // the active one: a filled radio mark
       auto* it = new QTreeWidgetItem(folder, {label});
@@ -2548,6 +2584,8 @@ void MainWindow::refreshBrowser(const QString& docName) {
         it->setToolTip(0, tr("Active: new bodies go into it. Double-click the design's name to go back."));
       }
       if (grounded) it->setToolTip(0, tr("Grounded: joints move the other part"));
+      if (!linkedFile.isEmpty())
+        it->setToolTip(0, tr("Linked to %1: it follows that file. Right-click: Open Design, Break Link.").arg(linkedFile));
       for (const auto& b : c.bodies) {
         auto* bi = new QTreeWidgetItem(it, {qs(b)});
         bi->setIcon(0, icon(QStringLiteral("body")));
