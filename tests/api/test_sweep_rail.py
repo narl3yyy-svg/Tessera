@@ -1,6 +1,7 @@
 # Sweep: Path + Guide Rail. A circle swept along a straight path with a rail
 # spreading away from it: Scale grows the circle to keep touching the rail (a
-# frustum); None only keeps it facing the rail (a cylinder).
+# frustum); Stretch only widens it toward the rail; None only keeps it facing
+# the rail (a cylinder).
 import json
 import math
 import tsr
@@ -28,6 +29,17 @@ cmd("tsr.feature.sweep", sketch="Sketch1", path="Sketch2", sweepType="Path + Gui
     profileScaling="None", operation="New Body")
 v2 = root.bRepBodies.item(1).volume
 assert abs(v2 - math.pi * 10) / (math.pi * 10) < 0.01, v2
+
+# Stretch: the circle stretches toward the rail only, into ellipses whose
+# half-width toward it goes 1 -> 2 while across it stays 1: volume pi*10*1.5.
+cmd("tsr.feature.sweep", sketch="Sketch1", path="Sketch2", sweepType="Path + Guide Rail", rail="Sketch3",
+    profileScaling="Stretch", operation="New Body")
+b3 = root.bRepBodies.item(2)
+v3 = b3.volume
+assert abs(v3 - 15 * math.pi) / (15 * math.pi) < 0.01, v3
+lo, hi = tsr.bounding_box(b3.name)
+assert abs(hi[0] - 2) < 0.02 and abs(lo[0] + 2) < 0.02, (lo, hi)    # the far end: 2 across X both ways
+assert abs(hi[2] - 1) < 0.02 and abs(lo[2] + 1) < 0.02, (lo, hi)    # Z (across the rail) unchanged
 
 # A missing rail is refused with a reason.
 try:

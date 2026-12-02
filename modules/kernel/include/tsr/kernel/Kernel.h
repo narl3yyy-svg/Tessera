@@ -209,6 +209,11 @@ TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<Top
 // rail where they start).
 TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
                          const std::vector<TopoDS_Shape>& railEdges, bool scale);
+// Path + Guide Rail with Stretch: the profile turns to keep facing the rail
+// and stretches only in the rail's direction (across it, it keeps its size),
+// so its edge nearest the rail follows the rail. An open path only.
+TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
+                            const std::vector<TopoDS_Shape>& railEdges);
 // Loft with rails: two closed profiles (faces) joined so the sides follow the
 // rails (each a chain of edges running from the first profile to the
 // second). One rail: each step between them is scaled about its middle to
