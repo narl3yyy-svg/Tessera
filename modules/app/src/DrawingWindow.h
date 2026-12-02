@@ -49,7 +49,11 @@ public:
   void setBreakKeep(int start, int end);   // % of the length kept at each end
   // A break line dragged along the view (side -1: the start's line, +1:
   // the end's) by dx sheet mm; false if the view has no break.
-  bool dragBreak(const QString& key, int side, double dx);
+  bool dragBreak(const QString& key, int side, double dx, int which = -1);
+  // Further breaks: "a-b" ranges of the length (%) also left out.
+  void setMoreBreaks(const QString& ranges);
+  QString moreBreaks() const;
+  int breakCount(const QString& key) const;   // breaks drawn in that view
   int breakKeep() const;
   int breakKeepEnd() const;
   double viewWidth(const QString& key) const;
@@ -149,8 +153,12 @@ private:
     QRectF box;                  // the drawn geometry, group coordinates
     double cx = 0, cy = 0;       // the view-plane point (cm) at the group's origin
     double k = 10;               // sheet mm per model cm in this view
-    double breakX = 1e300, breakGap = 0;   // a break: its x and the length left out there (sheet mm)
-    double breakHalf = 0, breakLen = 0;    // half the drawn gap, and the whole length unbroken (sheet mm)
+    struct Gap {
+      double x = 0, gap = 0, half = 0;   // a break: its x, the length left out there, half the drawn gap (sheet mm)
+      int source = -1;                   // -1: the first break (the keep boxes); else that "More breaks" range
+    };
+    std::vector<Gap> breaks;
+    double breakLen = 0;                 // the whole length unbroken (sheet mm)
   };
   // A detail view: part of another view, enlarged, inside a circle.
   struct Detail {
@@ -225,12 +233,22 @@ private:
   QSpinBox* breakKeep_ = nullptr;      // % of the length kept at the start (left)
   QSpinBox* breakKeepEnd_ = nullptr;   // ... and at the end (right): the break placed by hand
   int breakDragView_ = -1, breakDragSide_ = 0;   // a break line being dragged on the sheet
+  int breakDragWhich_ = -1;                      // ... which break (-1: the keep boxes' one)
   double breakDragFrom_ = 0;                     // where (view x, sheet mm) the drag started
   struct Break {
     double at = 0;        // view-plane x (cm) of the gap's middle, after the break
     double removed = 0;   // model length left out (cm)
+    int source = -1;      // -1: the keep boxes' break; else its "More breaks" range
   };
-  std::map<QString, Break> breaks_;
+  std::map<QString, std::vector<Break>> breaks_;
+  double breakLength_ = 0;   // the broken views' length unbroken (cm), for dragging
+  QLineEdit* moreBreaks_ = nullptr;   // further stretches left out: "75-90, ..." (% of the length)
+  // The stretches left out (fractions of the length, in order), each with its source.
+  struct Range {
+    double from, to;
+    int source;
+  };
+  std::vector<Range> breakRanges() const;
   int partRows_ = 0;
   int finishSymbols_ = 0, weldSymbols_ = 0;
   void drawPartsList();

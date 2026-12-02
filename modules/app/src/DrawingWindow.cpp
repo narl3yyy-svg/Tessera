@@ -378,6 +378,12 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   breakKeepEnd_->setSuffix(QStringLiteral(" %"));
   breakKeepEnd_->setToolTip(tr("How much of the length the end (right) of the view keeps: where the break ends."));
   form->addRow(tr("Break: keep at end"), breakKeepEnd_);
+  moreBreaks_ = new QLineEdit;
+  moreBreaks_->setObjectName(QStringLiteral("moreBreaks"));
+  moreBreaks_->setPlaceholderText(tr("e.g. 80-90"));
+  moreBreaks_->setToolTip(tr("Further stretches of the length left out, as percentages from the left: "
+                             "\"10-20, 80-90\". Each is a break of its own (drag its lines to move it)."));
+  form->addRow(tr("Break: more breaks"), moreBreaks_);
   section_ = new QComboBox;
   section_->setObjectName(QStringLiteral("section"));
   section_->addItems({tr("None"), tr("Front, vertical cut (seen from the right)"),
@@ -463,6 +469,11 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
       projections_.clear();
       rebuild();
     });
+  connect(moreBreaks_, &QLineEdit::editingFinished, this, [this] {
+    if (!break_->isChecked()) return;
+    projections_.clear();
+    rebuild();
+  });
   for (QLineEdit* e : {title_, number_, author_}) connect(e, &QLineEdit::editingFinished, this, [this] { rebuild(); });
 
   auto* bar = addToolBar(tr("Drawing"));
@@ -550,12 +561,76 @@ double DrawingWindow::viewWidth(const QString& key) const {
 int DrawingWindow::breakKeep() const { return breakKeep_->value(); }
 int DrawingWindow::breakKeepEnd() const { return breakKeepEnd_->value(); }
 
-bool DrawingWindow::dragBreak(const QString& key, int side, double dx) {
+std::vector<DrawingWindow::Range> DrawingWindow::breakRanges() const {
+  std::vector<Range> out;
+  double keep = breakKeep_ ? breakKeep_->value() / 100.0 : 0.3, keepEnd = breakKeepEnd_ ? breakKeepEnd_->value() / 100.0 : 0.3;
+  if (keep + keepEnd > 0.9) {   // something left out: shares cut back alike
+    const double k = 0.9 / (keep + keepEnd);
+    keep *= k;
+    keepEnd *= k;
+  }
+  out.push_back({keep, 1 - keepEnd, -1});
+  if (moreBreaks_) {
+    const QStringList parts = moreBreaks_->text().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    for (int i = 0; i < parts.size(); ++i) {
+      const QStringList ab = parts[i].split(QLatin1Char('-'), Qt::SkipEmptyParts);
+      bool ok1 = false, ok2 = false;
+      if (ab.size() != 2) continue;
+      double from = ab[0].trimmed().toDouble(&ok1) / 100, to = ab[1].trimmed().toDouble(&ok2) / 100;
+      if (!ok1 || !ok2) continue;
+      if (from > to) std::swap(from, to);
+      from = std::clamp(from, 0.02, 0.98);
+      to = std::clamp(to, 0.02, 0.98);
+      if (to - from < 0.01) continue;
+      out.push_back({from, to, i});
+    }
+  }
+  std::sort(out.begin(), out.end(), [](const Range& x, const Range& y) { return x.from < y.from; });
+  // Overlapping stretches: the later one starts where the earlier ends (kept apart by a sliver).
+  std::vector<Range> clean;
+  for (const Range& r : out) {
+    Range c = r;
+    if (!clean.empty() && c.from < clean.back().to + 0.02) c.from = clean.back().to + 0.02;
+    if (c.to - c.from >= 0.01) clean.push_back(c);
+  }
+  return clean;
+}
+
+void DrawingWindow::setMoreBreaks(const QString& ranges) {
+  moreBreaks_->setText(ranges);
+  if (!break_->isChecked()) return;
+  projections_.clear();
+  rebuild();
+}
+
+QString DrawingWindow::moreBreaks() const { return moreBreaks_->text(); }
+
+int DrawingWindow::breakCount(const QString& key) const {
+  for (const auto& v : views_)
+    if (v.key == key) return static_cast<int>(v.breaks.size());
+  return 0;
+}
+
+bool DrawingWindow::dragBreak(const QString& key, int side, double dx, int which) {
   for (const auto& v : views_) {
-    if (v.key != key || v.breakX > 1e299 || v.breakLen < 1e-9) continue;
+    if (v.key != key || v.breaks.empty() || v.breakLen < 1e-9) continue;
     const int share = static_cast<int>(std::lround(100.0 * dx / v.breakLen));
-    if (side < 0) setBreakKeep(std::clamp(breakKeep_->value() + share, 5, 85), breakKeepEnd_->value());
-    else setBreakKeep(breakKeep_->value(), std::clamp(breakKeepEnd_->value() - share, 5, 85));
+    if (which < 0) {
+      if (side < 0) setBreakKeep(std::clamp(breakKeep_->value() + share, 5, 85), breakKeepEnd_->value());
+      else setBreakKeep(breakKeep_->value(), std::clamp(breakKeepEnd_->value() - share, 5, 85));
+      return true;
+    }
+    // A "More breaks" range: that end moved by its share of the length.
+    QStringList parts = moreBreaks_->text().split(QLatin1Char(','), Qt::SkipEmptyParts);
+    if (which >= parts.size()) return false;
+    const QStringList ab = parts[which].split(QLatin1Char('-'), Qt::SkipEmptyParts);
+    if (ab.size() != 2) return false;
+    double from = ab[0].trimmed().toDouble(), to = ab[1].trimmed().toDouble();
+    if (from > to) std::swap(from, to);
+    if (side < 0) from = std::clamp(from + share, 2.0, to - 1);
+    else to = std::clamp(to + share, from + 1, 98.0);
+    parts[which] = QStringLiteral("%1-%2").arg(from).arg(to);
+    setMoreBreaks(parts.join(QStringLiteral(", ")));
     return true;
   }
   return false;
@@ -657,70 +732,84 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
     }
   breaks_.erase(key);
   if (break_ && break_->isChecked() && (key == QLatin1String("front") || key == QLatin1String("top"))) {
-    // Left out: the middle, between 30% and 70% of the length; the right end
-    // moved up to a small gap.
+    // Left out: each stretch of the length the breaks name; what follows
+    // each moves up to a small gap.
     const double len = p.box[2] - p.box[0];
+    breakLength_ = len;
     if (len > 1e-9) {
-      double keep = breakKeep_ ? breakKeep_->value() / 100.0 : 0.3,
-             keepEnd = breakKeepEnd_ ? breakKeepEnd_->value() / 100.0 : 0.3;
-      if (keep + keepEnd > 0.9) {   // something left out: shares cut back alike
-        const double k = 0.9 / (keep + keepEnd);
-        keep *= k;
-        keepEnd *= k;
+      struct Cut {
+        double a, b, shiftAfter;   // the stretch left out, and the shift of all after it
+        int source;
+      };
+      std::vector<Cut> cuts;
+      double shift = 0;
+      const double gap = 0.04 * len;
+      for (const Range& r : breakRanges()) {
+        const double a = p.box[0] + r.from * len, b = p.box[0] + r.to * len;
+        if (b - a <= gap) continue;
+        shift += (b - a) - gap;
+        cuts.push_back({a, b, shift, r.source});
       }
-      const double x0 = p.box[0] + keep * len, x1 = p.box[2] - keepEnd * len, gap = 0.04 * len;
-      const double shift = (x1 - x0) - gap;
+      // The kept stretch x is in (0: before the first cut), or -1 inside a cut.
+      auto region = [&](double x) {
+        int r = 0;
+        for (const Cut& c : cuts) {
+          if (x > c.a + 1e-12 && x < c.b - 1e-12) return -1;
+          if (x >= c.b - 1e-12) ++r;
+        }
+        return r;
+      };
+      auto shiftOf = [&](int r) { return r == 0 ? 0.0 : cuts[r - 1].shiftAfter; };
       auto cut = [&](std::vector<kernel::Polyline2D>& lines) {
         std::vector<kernel::Polyline2D> out;
         for (const auto& l : lines) {
-          bool allLeft = true, allRight = true;
-          for (const auto& [x, y] : l.points) {
-            allLeft = allLeft && x <= x0;
-            allRight = allRight && x >= x1;
-          }
-          if (allLeft) {
-            out.push_back(l);
-            continue;
-          }
-          if (allRight) {
+          // Wholly in one kept stretch: moved as it is.
+          int whole = l.points.empty() ? -1 : region(l.points.front().first);
+          for (const auto& [x, y] : l.points)
+            if (region(x) != whole) whole = -2;
+          if (whole >= 0) {
             kernel::Polyline2D m = l;
-            for (auto& [x, y] : m.points) x -= shift;
-            m.cx -= shift;
+            const double sh = shiftOf(whole);
+            for (auto& [x, y] : m.points) x -= sh;
+            m.cx -= sh;
             out.push_back(m);
             continue;
           }
-          // Crossing the break: the parts on each side, cut at its edges.
+          // Otherwise piece by piece, split at every cut edge it crosses.
           kernel::Polyline2D cur;
-          auto side = [&](double x) { return x <= x0 ? -1 : x >= x1 ? 1 : 0; };
+          int curRegion = -1;
           auto flush = [&] {
             if (cur.points.size() >= 2) out.push_back(cur);
             cur = kernel::Polyline2D();
+            curRegion = -1;
           };
-          for (size_t i = 0; i < l.points.size(); ++i) {
+          for (size_t i = 1; i < l.points.size(); ++i) {
+            const auto [px, py] = l.points[i - 1];
             const auto [x, y] = l.points[i];
-            const int sNow = side(x);
-            if (i > 0) {
-              const auto [px, py] = l.points[i - 1];
-              const int sPrev = side(px);
-              if (sPrev != sNow) {
-                // Where the segment crosses each edge it passes, in its own order.
-                const std::array<double, 2> edges = x >= px ? std::array<double, 2>{x0, x1} : std::array<double, 2>{x1, x0};
-                for (const double edge : edges) {
-                  if ((px - edge) * (x - edge) >= 0) continue;
-                  const double t = (edge - px) / (x - px);
-                  const double ey = py + t * (y - py);
-                  const bool leaving = (sPrev != 0 && ((edge == x0 && sPrev < 0) || (edge == x1 && sPrev > 0)));
-                  if (leaving) {
-                    cur.points.emplace_back(edge == x1 ? edge - shift : edge, ey);
-                    flush();
-                  } else {
-                    cur.points.emplace_back(edge == x1 ? edge - shift : edge, ey);
-                  }
-                }
+            std::vector<double> ts{0.0, 1.0};
+            for (const Cut& c : cuts)
+              for (const double e : {c.a, c.b})
+                if ((px - e) * (x - e) < 0) ts.push_back((e - px) / (x - px));
+            std::sort(ts.begin(), ts.end());
+            for (size_t k = 1; k < ts.size(); ++k) {
+              const double t0 = ts[k - 1], t1 = ts[k];
+              if (t1 - t0 < 1e-12) continue;
+              const double mx = px + (x - px) * (t0 + t1) / 2;
+              const int r = region(mx);
+              if (r < 0) {
+                flush();
+                continue;
               }
+              const double sh = shiftOf(r);
+              const std::pair<double, double> s0{px + (x - px) * t0 - sh, py + (y - py) * t0},
+                  s1{px + (x - px) * t1 - sh, py + (y - py) * t1};
+              if (r != curRegion) {
+                flush();
+                curRegion = r;
+                cur.points.push_back(s0);
+              }
+              cur.points.push_back(s1);
             }
-            if (sNow != 0) cur.points.emplace_back(sNow > 0 ? x - shift : x, y);
-            else flush();
           }
           flush();
         }
@@ -730,7 +819,13 @@ const kernel::Projection2D& DrawingWindow::projection(const QString& key) {
       cut(p.tangent);
       cut(p.hidden);
       p.box[2] -= shift;
-      breaks_[key] = Break{x0 + gap / 2, shift};
+      std::vector<Break> list;
+      double before = 0;
+      for (const Cut& c : cuts) {
+        list.push_back(Break{c.a - before + gap / 2, (c.b - c.a) - gap, c.source});
+        before = c.shiftAfter;
+      }
+      if (!list.empty()) breaks_[key] = list;
     }
   }
   return projections_.emplace(key, std::move(p)).first->second;
@@ -1087,6 +1182,7 @@ QString DrawingWindow::sheetState() const {
                     {QStringLiteral("b"), QJsonArray{auxes_[i].b.x(), auxes_[i].b.y()}}};
   o[QStringLiteral("breakKeep")] = breakKeep_->value();
   o[QStringLiteral("breakKeepEnd")] = breakKeepEnd_->value();
+  if (!moreBreaks_->text().trimmed().isEmpty()) o[QStringLiteral("moreBreaks")] = moreBreaks_->text().trimmed();
   o[QStringLiteral("title")] = title_->text();
   o[QStringLiteral("number")] = number_->text();
   o[QStringLiteral("author")] = author_->text();
@@ -1125,6 +1221,8 @@ void DrawingWindow::restoreSheet(const QString& json) {
   const int baseBefore = base_->currentIndex();
   const bool breakBefore = break_->isChecked();
   const int keepBefore = breakKeep_->value(), keepEndBefore = breakKeepEnd_->value();
+  const QString moreBefore = moreBreaks_->text();
+  moreBreaks_->setText(o[QLatin1String("moreBreaks")].toString());
   {
     const QSignalBlocker quietKeep(breakKeep_), quietEnd(breakKeepEnd_);
     const int k = o.contains(QLatin1String("breakKeep")) ? o[QLatin1String("breakKeep")].toInt() : 30;
@@ -1189,7 +1287,8 @@ void DrawingWindow::restoreSheet(const QString& json) {
   }
   quiet.clear();
   if (base_->currentIndex() != baseBefore) applyBaseView();
-  if (break_->isChecked() != breakBefore || breakKeep_->value() != keepBefore || breakKeepEnd_->value() != keepEndBefore)
+  if (break_->isChecked() != breakBefore || breakKeep_->value() != keepBefore || breakKeepEnd_->value() != keepEndBefore ||
+      moreBreaks_->text() != moreBefore)
     projections_.clear();   // broken views drawn whole again, or the other way
   projections_.erase(QStringLiteral("section"));
   rebuild();
@@ -1351,16 +1450,20 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
   }
   // A break: two zigzag lines across the view at the gap's edges.
   if (const auto b = breaks_.find(key); b != breaks_.end() && !clip) {
-    info.breakX = local(b->second.at, 0).x();
-    info.breakGap = b->second.removed * k;
-    const double gapHalf = 0.02 * (p.box[2] - p.box[0] + b->second.removed) * k;
-    info.breakHalf = gapHalf;
-    info.breakLen = (p.box[2] - p.box[0] + b->second.removed) * k;
+    double removed = 0;
+    for (const Break& br : b->second) removed += br.removed;
+    const double whole = p.box[2] - p.box[0] + removed;
+    info.breakLen = whole * k;
+    const double gapHalf = 0.02 * whole * k;
     QPainterPath zig;
-    for (const double xe : {info.breakX - gapHalf, info.breakX + gapHalf}) {
-      const double top = info.box.top() - 2, bottom = info.box.bottom() + 2, step = (bottom - top) / 6;
-      zig.moveTo(xe, top);
-      for (int i = 1; i <= 6; ++i) zig.lineTo(xe + ((i % 2) ? 1.2 : -1.2), top + step * i);
+    for (const Break& br : b->second) {
+      const double x = local(br.at, 0).x();
+      info.breaks.push_back({x, br.removed * k, gapHalf, br.source});
+      for (const double xe : {x - gapHalf, x + gapHalf}) {
+        const double top = info.box.top() - 2, bottom = info.box.bottom() + 2, step = (bottom - top) / 6;
+        zig.moveTo(xe, top);
+        for (int i = 1; i <= 6; ++i) zig.lineTo(xe + ((i % 2) ? 1.2 : -1.2), top + step * i);
+      }
     }
     attach(g, pathItem(nullptr, scene_, zig, pen(0.25), "VISIBLE"));
   }
@@ -1792,9 +1895,10 @@ void DrawingWindow::addLinear(ViewInfo& v, QPointF a, QPointF b, QPointF at, boo
   static const QRegularExpression stacked(QStringLiteral("^\\s*([+-][0-9.]+)\\s*/\\s*([+-][0-9.]+)\\s*$"));
   const auto limits = stacked.match(dimSuffix_);
   // Across a break the part left out counts too.
-  double trueLen = len;
-  if (v.breakGap > 0 && std::min(d1.x(), d2.x()) < v.breakX && std::max(d1.x(), d2.x()) > v.breakX)
-    trueLen = std::hypot(std::abs(d2.x() - d1.x()) + v.breakGap, d2.y() - d1.y());
+  double trueLen = len, across = 0;
+  for (const auto& br : v.breaks)
+    if (std::min(d1.x(), d2.x()) < br.x && std::max(d1.x(), d2.x()) > br.x) across += br.gap;
+  if (across > 0) trueLen = std::hypot(std::abs(d2.x() - d1.x()) + across, d2.y() - d1.y());
   auto* t = text(nullptr, scene_, formatLength(trueLen, v.k) + (limits.hasMatch() ? QString() : dimSuffix_), mid + n * 2.6,
                  3.5, rotation, "DIMTEXT");
   t->setData(kDimIndex, dimIndex_);
@@ -1967,17 +2071,19 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
       const double tol = 6 / std::max(view_->transform().m11(), 1e-9);
       for (size_t i = 0; i < views_.size(); ++i) {
         const auto& v = views_[i];
-        if (v.breakX > 1e299 || !v.group) continue;
+        if (v.breaks.empty() || !v.group) continue;
         const QPointF lp = v.group->mapFromScene(sp);
         if (lp.y() < v.box.top() - 3 || lp.y() > v.box.bottom() + 3) continue;
-        for (const int side : {-1, 1})
-          if (std::abs(lp.x() - (v.breakX + side * v.breakHalf)) < tol) {
-            breakDragView_ = static_cast<int>(i);
-            breakDragSide_ = side;
-            breakDragFrom_ = lp.x();
-            view_->viewport()->setCursor(Qt::SizeHorCursor);
-            return true;
-          }
+        for (const auto& br : v.breaks)
+          for (const int side : {-1, 1})
+            if (std::abs(lp.x() - (br.x + side * br.half)) < tol) {
+              breakDragView_ = static_cast<int>(i);
+              breakDragSide_ = side;
+              breakDragWhich_ = br.source;
+              breakDragFrom_ = lp.x();
+              view_->viewport()->setCursor(Qt::SizeHorCursor);
+              return true;
+            }
       }
     }
     if (tool_ == Tool::Select) return false;
@@ -2131,7 +2237,7 @@ bool DrawingWindow::eventFilter(QObject* watched, QEvent* event) {
     view_->viewport()->unsetCursor();
     if (vi < static_cast<int>(views_.size()) && views_[vi].group) {
       const double dx = views_[vi].group->mapFromScene(view_->mapToScene(m->position().toPoint())).x() - breakDragFrom_;
-      dragBreak(views_[vi].key, breakDragSide_, dx);
+      dragBreak(views_[vi].key, breakDragSide_, dx, breakDragWhich_);
     }
     return true;
   }

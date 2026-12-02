@@ -1756,11 +1756,25 @@ int main(int argc, char** argv) {
                           d->dragBreak(QStringLiteral("front"), 1, -0.1 * len) && d->breakKeepEnd() == 40;
       if (!dragOk) std::fprintf(stderr, "break drag: %d %d\n", d->breakKeep(), d->breakKeepEnd());
       d->setBreakKeep(30, 30);
+      // A second break further along (80 - 95 %): two gaps, the dimensions
+      // still true; its end line dragged back 5 %.
+      d->setMoreBreaks(QStringLiteral("80-95"));
+      const double frontTwo = d->viewSize(QStringLiteral("front")).width();
+      QStringList dimsTwo = d->dimensionTexts();
+      dimsTwo.sort();
+      (void)d->grab().save(prefix + QStringLiteral("_breaks2.png"));
+      const bool twoDrag = d->dragBreak(QStringLiteral("front"), 1, -0.05 * len, 0) && d->moreBreaks() == QLatin1String("80-90");
+      const bool twoOk = d->breakCount(QStringLiteral("front")) == 2 && frontTwo > 0.5 * frontWhole &&
+                         frontTwo < 0.56 * frontWhole && twoDrag;
+      if (!twoOk)
+        std::fprintf(stderr, "two breaks: %d, %g of %g, %s\n", d->breakCount(QStringLiteral("front")), frontTwo, frontWhole,
+                     qPrintable(d->moreBreaks()));
+      d->setMoreBreaks(QString());
       dimsWhole.sort();
       dimsBroken.sort();
       d->removeSheet(1);
       const bool breakOk = frontBroken < 0.7 * frontWhole && frontBroken > 0.6 * frontWhole && dimsWhole == dimsBroken &&
-                           !dimsWhole.isEmpty() && handOk && dimsHand == dimsWhole && dragOk;
+                           !dimsWhole.isEmpty() && handOk && dimsHand == dimsWhole && dragOk && twoOk && dimsTwo == dimsWhole;
       if (!breakOk)
         std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
                      qPrintable(dimsBroken.join(',')));
