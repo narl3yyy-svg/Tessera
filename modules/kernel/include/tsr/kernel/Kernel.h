@@ -212,6 +212,13 @@ TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vect
 // Path + Guide Rail with Stretch: the profile turns to keep facing the rail
 // and stretches only in the rail's direction (across it, it keeps its size),
 // so its edge nearest the rail follows the rail. An open path only.
+// One profile wire (or connected curves) swept along a path beside a guide
+// rail, the profile turning to face the rail: None, Scale (grows or shrinks
+// to keep touching it) or Stretch (stretches toward it only). `solid`: the
+// ends capped into a solid (a closed profile); else the surface alone.
+enum class RailScaling { None, Scale, Stretch };
+TopoDS_Shape sweepWireAlongRail(const TopoDS_Shape& profile, const std::vector<TopoDS_Shape>& pathEdges,
+                                const std::vector<TopoDS_Shape>& railEdges, RailScaling mode, bool solid);
 TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
                             const std::vector<TopoDS_Shape>& railEdges);
 // Loft with rails: two closed profiles (faces) joined so the sides follow the
@@ -412,6 +419,9 @@ TopoDS_Shape surfaceRevolve(const std::vector<TopoDS_Shape>& curves, Vec3 origin
 // Sections: wires, edges, profile faces (outer wire) or a vertex at either end.
 TopoDS_Shape surfaceLoft(const std::vector<TopoDS_Shape>& sections, bool ruled, bool closed);
 TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges);
+// Surface Sweep with a guide rail (see sweepWireAlongRail): each curve swept, joined.
+TopoDS_Shape surfaceSweepRail(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges,
+                              const std::vector<TopoDS_Shape>& railEdges, RailScaling mode);
 // A face filling one closed loop of edges (flat when the loop is flat).
 // `guides`: curves inside the loop the surface also passes through (Fill).
 TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary, const std::vector<TopoDS_Shape>& guides = {});

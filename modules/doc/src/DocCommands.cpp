@@ -5693,7 +5693,15 @@ public:
                "Create");
     def_.inputs = {sketchInput("sketch", "Profile sketch", "Sketch with the profile curves. Empty: the second latest."),
                    profilesInput(),
-                   sketchInput("path", "Path sketch", "Sketch whose curves form the path. Empty: the latest sketch.")};
+                   sketchInput("path", "Path sketch", "Sketch whose curves form the path. Empty: the latest sketch."),
+                   choice("sweepType", "Type", {"Single Path", "Path + Guide Rail"},
+                          "Path + Guide Rail: the curves keep facing a second curve beside the path."),
+                   sketchInput("rail", "Guide rail", "Sketch whose curves form the guide rail."),
+                   choice("profileScaling", "Profile Scaling", {"Scale", "Stretch", "None"},
+                          "Scale: the curves grow or shrink to keep touching the rail. Stretch: they stretch toward "
+                          "the rail only. None: they only turn to face it.")};
+    for (auto& d : def_.inputs)
+      if (d.id == "rail" || d.id == "profileScaling") d.visibleWhen = "sweepType=Path + Guide Rail";
     addSurfaceOperation(def_);
   }
   const CommandDef& def() const override { return def_; }
@@ -5715,8 +5723,14 @@ public:
     if (!doc.sketch(profile)) return "Profile sketch: there is no profile sketch (Sweep needs two sketches)";
     if (!doc.sketch(path)) return "Path sketch: there is no path sketch";
     if (profile == path) return "Path sketch: must be a different sketch from the profile";
+    if (railed(in)) {
+      const std::string rail = in.count("rail") ? getString(in, "rail") : std::string{};
+      if (rail.empty() || !doc.sketch(rail)) return "Guide rail: pick the sketch with the rail";
+      if (rail == path || rail == profile) return "Guide rail: must be a sketch of its own";
+    }
     return {};
   }
+  static bool railed(const Inputs& in) { return in.count("sweepType") && getString(in, "sweepType") == "Path + Guide Rail"; }
   void prepare(Inputs& in, CommandContext& ctx) const override {
     const auto [profile, path] = names(docOf(ctx), in);
     in["sketch"] = profile;
@@ -5734,6 +5748,19 @@ public:
       const TopoDS_Shape pc = sketch::curves(sketch::Sketch::fromJson(path->data), doc.planeFrame(path->plane, path->offset));
       std::vector<TopoDS_Shape> edges;
       for (TopExp_Explorer it(pc, TopAbs_EDGE); it.More(); it.Next()) edges.push_back(it.Current());
+      if (railed(in)) {
+        const auto rail = doc.sketch(getString(in, "rail"));
+        if (!rail) throw CommandError("Guide rail: that sketch no longer exists");
+        const TopoDS_Shape rc = sketch::curves(sketch::Sketch::fromJson(rail->data), doc.planeFrame(rail->plane, rail->offset));
+        std::vector<TopoDS_Shape> railEdges;
+        for (TopExp_Explorer it(rc, TopAbs_EDGE); it.More(); it.Next()) railEdges.push_back(it.Current());
+        const std::string sc = in.count("profileScaling") ? getString(in, "profileScaling") : "Scale";
+        const auto mode = sc == "Stretch" ? kernel::RailScaling::Stretch
+                          : sc == "None"  ? kernel::RailScaling::None
+                                          : kernel::RailScaling::Scale;
+        storeSurface(doc, kernel::surfaceSweepRail(curves, edges, railEdges, mode), "Sweep");
+        return;
+      }
       storeSurface(doc, kernel::surfaceSweep(curves, edges), "Sweep");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());

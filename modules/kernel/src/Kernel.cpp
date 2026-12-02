@@ -1883,18 +1883,14 @@ TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vect
   return result;
 }
 
-TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
-                            const std::vector<TopoDS_Shape>& railEdges) {
-  if (faces.empty()) throw KernelError("Sweep: no profile selected");
-  if (pathEdges.empty()) throw KernelError("Sweep: the path has no curves");
-  if (railEdges.empty()) throw KernelError("Sweep: the guide rail has no curves");
-  GProp_GProps g;
-  BRepGProp::SurfaceProperties(faces.front(), g);
-  const TopoDS_Wire path = chainFrom(pathEdges, g.CentreOfMass(), "path");
-  if (path.Closed()) throw KernelError("Sweep: Stretch needs an open path (use Scale on a closed one)");
-  TopoDS_Vertex p1, p2;
-  TopExp::Vertices(path, p1, p2);
-  const TopoDS_Wire railW = chainFrom(railEdges, BRep_Tool::Pnt(p1), "guide rail");
+namespace {
+// Path + Guide Rail with Stretch, for one wire: copies of it at stations along
+// the path, each turned to face the rail and stretched toward it only.
+// `mode`: Stretch scales toward the rail only, Scale both ways across the
+// path, None neither (the copies only turn to face the rail).
+TopoDS_Shape stretchAlong(const TopoDS_Wire& profile, const TopoDS_Wire& path, const TopoDS_Wire& railW, bool solid,
+                          RailScaling mode = RailScaling::Stretch) {
+  if (path.Closed() && mode == RailScaling::Stretch) throw KernelError("Sweep: Stretch needs an open path (use Scale on a closed one)");
   BRepAdaptor_CompCurve pc(path), rc(railW);
   // Where the rail crosses the plane square to the path at a point: the rail
   // point (scanned, then halved down) whose offset is square to the tangent.
@@ -1943,8 +1939,8 @@ TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::v
   // stretched along X by how far the rail is there to how far it was.
   auto section = [&](const TopoDS_Wire& w, const Station& s) -> TopoDS_Wire {
     const Station& a = st.front();
-    const double k = s.reach / a.reach;
-    gp_Mat to(s.x.XYZ() * k, s.y.XYZ(), s.z.XYZ());       // columns: the scaled X, then Y, Z
+    const double k = mode == RailScaling::None ? 1.0 : s.reach / a.reach;
+    gp_Mat to(s.x.XYZ() * k, s.y.XYZ() * (mode == RailScaling::Scale ? k : 1.0), s.z.XYZ());   // columns: X, Y, Z
     gp_Mat from(a.x.XYZ(), a.y.XYZ(), a.z.XYZ());
     from.Transpose();                                      // world to the first frame
     gp_Mat m = to.Multiplied(from);
@@ -1957,12 +1953,67 @@ TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::v
     return TopoDS::Wire(tr.Shape());
   };
   auto along = [&](const TopoDS_Wire& w) -> TopoDS_Shape {
-    BRepOffsetAPI_ThruSections ts(true, false, 1e-6);
+    BRepOffsetAPI_ThruSections ts(solid, false, 1e-6);
     ts.CheckCompatibility(false);
     for (const auto& s : st) ts.AddWire(section(w, s));
     ts.Build();
     return ts.IsDone() ? ts.Shape() : TopoDS_Shape();
   };
+  return along(profile);
+}
+}  // namespace
+
+TopoDS_Shape sweepWireAlongRail(const TopoDS_Shape& profile, const std::vector<TopoDS_Shape>& pathEdges,
+                                const std::vector<TopoDS_Shape>& railEdges, RailScaling mode, bool solid) {
+  if (pathEdges.empty()) throw KernelError("Sweep: the path has no curves");
+  if (railEdges.empty()) throw KernelError("Sweep: the guide rail has no curves");
+  TopoDS_Wire w;
+  if (profile.ShapeType() == TopAbs_WIRE) {
+    w = TopoDS::Wire(profile);
+  } else {
+    BRepBuilderAPI_MakeWire mw;
+    for (TopExp_Explorer x(profile, TopAbs_EDGE); x.More(); x.Next()) mw.Add(TopoDS::Edge(x.Current()));
+    if (!mw.IsDone()) throw KernelError("Sweep: the profile curves must join end to end");
+    w = mw.Wire();
+  }
+  Bnd_Box bb;
+  BRepBndLib::Add(w, bb);
+  double x0, y0, z0, x1, y1, z1;
+  bb.Get(x0, y0, z0, x1, y1, z1);
+  const TopoDS_Wire path = chainFrom(pathEdges, gp_Pnt((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), "path");
+  TopoDS_Vertex p1, p2;
+  TopExp::Vertices(path, p1, p2);
+  const TopoDS_Wire rail = chainFrom(railEdges, BRep_Tool::Pnt(p1), "guide rail");
+  // Stretch, and any open profile (the pipe sweep needs a plane for the
+  // profile, which a straight or open curve does not give): copies along the path.
+  if (mode == RailScaling::Stretch || !solid) {
+    if (path.Closed()) throw KernelError("Sweep: a guide rail sweep of open curves needs an open path");
+    TopoDS_Shape r = stretchAlong(w, path, rail, solid, mode);
+    if (r.IsNull()) throw KernelError("Sweep: the profile cannot stretch along that rail");
+    return r;
+  }
+  BRepOffsetAPI_MakePipeShell pipe(path);
+  pipe.SetMode(rail, true, mode == RailScaling::Scale ? BRepFill_ContactOnBorder : BRepFill_NoContact);
+  pipe.Add(w, false, false);
+  pipe.Build();
+  if (!pipe.IsDone() || (solid && !pipe.MakeSolid()))
+    throw KernelError(mode == RailScaling::Scale ? "Sweep: the profile cannot follow that rail (it must touch the rail where it starts)"
+                                                 : "Sweep: the profile cannot follow that rail");
+  return pipe.Shape();
+}
+
+TopoDS_Shape sweepStretched(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
+                            const std::vector<TopoDS_Shape>& railEdges) {
+  if (faces.empty()) throw KernelError("Sweep: no profile selected");
+  if (pathEdges.empty()) throw KernelError("Sweep: the path has no curves");
+  if (railEdges.empty()) throw KernelError("Sweep: the guide rail has no curves");
+  GProp_GProps g;
+  BRepGProp::SurfaceProperties(faces.front(), g);
+  const TopoDS_Wire path = chainFrom(pathEdges, g.CentreOfMass(), "path");
+  TopoDS_Vertex p1, p2;
+  TopExp::Vertices(path, p1, p2);
+  const TopoDS_Wire railW = chainFrom(railEdges, BRep_Tool::Pnt(p1), "guide rail");
+  auto along = [&](const TopoDS_Wire& w) { return stretchAlong(w, path, railW, true); };
   TopoDS_Shape result;
   for (const auto& fs : faces) {
     const TopoDS_Face& f = TopoDS::Face(fs);

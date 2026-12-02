@@ -139,6 +139,41 @@ sk("XZ", [[0, 0], [0, 2]], [{"type": "line", "p": [0, 1]}])
 cmd("tsr.surface.sweep", sketch="Sketch1", path="Sketch2")
 near(mp("Body1")["area"], 2.0)
 
+# Sweep with a guide rail: a 20 mm line at x = 10 mm (on the rail at the start),
+# along a 100 mm path, the rail moving out to x = 20 mm. Scale grows the line
+# about the path (20 -> 40 mm); Stretch only moves it outward with the rail
+# (its length stays, out to x = 2 cm); None keeps it at x = 1 cm.
+def railed(scaling):
+    tsr.new_document()
+    # (A sketch's point 0 is its origin, so the profile and rail start at point 1.)
+    sk("XZ", [[0, 0], [1, -1], [1, 1]], [{"type": "line", "p": [1, 2]}])
+    sk("XY", [[0, 0], [0, 10]], [{"type": "line", "p": [0, 1]}])
+    sk("XY", [[0, 0], [1, 0], [2, 10]], [{"type": "line", "p": [1, 2]}])
+    cmd("tsr.surface.sweep", sketch="Sketch1", path="Sketch2", sweepType="Path + Guide Rail", rail="Sketch3",
+        profileScaling=scaling)
+    assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+    return mp("Body1")["area"], tsr.bounding_box("Body1")
+slant = math.hypot(10, 1)                  # the strip runs out with the rail: 10.05 cm long
+a, (lo, hi) = railed("Scale")
+near(a, 3 * slant, 0.02)
+near(hi[2], 2.0, 0.01)                      # 4 cm across at the far end
+a, (lo, hi) = railed("Stretch")
+near(a, 2 * slant, 0.02)
+near(hi[2], 1.0, 0.01)                      # still 2 cm across
+near(hi[0], 2.0, 0.01)
+a, (lo, hi) = railed("None")
+near(a, 20.0, 0.05)
+near(hi[0], 1.0, 0.01)
+# A rail must be picked.
+tsr.new_document()
+sk("XZ", [[0, 0], [1, -1], [1, 1]], [{"type": "line", "p": [1, 2]}])
+sk("XY", [[0, 0], [0, 10]], [{"type": "line", "p": [0, 1]}])
+try:
+    cmd("tsr.surface.sweep", sketch="Sketch1", path="Sketch2", sweepType="Path + Guide Rail")
+    raise SystemExit("no rail accepted")
+except RuntimeError as e:
+    assert "Guide rail" in str(e), e
+
 # Surfaces thicken into solids (Create > Thicken works on them too).
 tsr.new_document()
 sk("XY", [[0, 0], [4, 0]], [{"type": "line", "p": [0, 1]}])

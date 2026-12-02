@@ -195,6 +195,16 @@ TopoDS_Shape surfaceSweep(const std::vector<TopoDS_Shape>& curves, const std::ve
   });
 }
 
+TopoDS_Shape surfaceSweepRail(const std::vector<TopoDS_Shape>& curves, const std::vector<TopoDS_Shape>& pathEdges,
+                              const std::vector<TopoDS_Shape>& railEdges, RailScaling mode) {
+  return guarded("Sweep", [&] {
+    if (curves.empty()) throw KernelError("Sweep: no profile curves");
+    std::vector<TopoDS_Shape> parts;
+    for (const auto& c : curves) parts.push_back(sweepWireAlongRail(asWire(c), pathEdges, railEdges, mode, false));
+    return joinFaces(parts);
+  });
+}
+
 TopoDS_Shape patch(const std::vector<TopoDS_Shape>& boundary, const std::vector<TopoDS_Shape>& guides) {
   return guarded("Patch", [&] {
     if (boundary.empty()) throw KernelError("Patch: click the edges round the opening (or pick a sketch profile)");
