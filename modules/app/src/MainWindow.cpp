@@ -2106,6 +2106,16 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
     act->setObjectName(QStringLiteral("browserActivate"));
     act->setEnabled(!active_ && !editor_);
     const bool grounded = session_.document().isGrounded(comp.toStdString());
+    // Its bodies written out as a design of their own (to open, change or
+    // insert elsewhere as a linked component).
+    QAction* saveOut = m.addAction(tr("Save Copy As Design…"), this, [this, comp] {
+      const QString path = QFileDialog::getSaveFileName(this, tr("Save Copy As Design"), comp + QStringLiteral(".tsr"),
+                                                        tr("Tessera designs (*.tsr)"));
+      if (path.isEmpty()) return;
+      if (auto err = saveComponentAs(comp, path); !err.isEmpty()) statusBar()->showMessage(err, 6000);
+      else statusBar()->showMessage(tr("%1 saved as %2.").arg(comp, QFileInfo(path).fileName()), 5000);
+    });
+    saveOut->setObjectName(QStringLiteral("browserSaveComponent"));
     QAction* g = m.addAction(grounded ? tr("Unground") : tr("Ground"), this, [this, comp, grounded] {
       if (auto err = session_.setGrounded(comp.toStdString(), !grounded); !err.empty())
         statusBar()->showMessage(qs(err), 5000);

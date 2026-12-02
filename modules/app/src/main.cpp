@@ -845,6 +845,14 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (w.insertFileChanged(part) != 0 ||
         std::abs(tsr::kernel::massProperties(s.document().body(comp->bodies.front())->shape).volume - 6.0) > 1e-9)
       return fail("a broken link still followed its file");
+    // Save Copy As Design: the component's bodies in a design of their own.
+    const QString copy = tmp.filePath(QStringLiteral("copy.tsr"));
+    if (!w.saveComponentAs(QStringLiteral("bracket_part"), copy).isEmpty()) return fail("save component as design");
+    tsr::doc::Session check;
+    check.open(copy.toStdString());
+    if (check.document().bodies().size() != 1 ||
+        std::abs(tsr::kernel::massProperties(check.document().bodies().front().shape).volume - 6.0) > 1e-9)
+      return fail("saved component design");
   }
 
   // Incremental Move: a dragged value lands on whole steps.

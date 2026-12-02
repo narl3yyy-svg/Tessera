@@ -3,6 +3,12 @@
 #include "MainWindow.h"
 #include "SketchEditor.h"
 
+#include "tsr/doc/DocCommands.h"
+#include "tsr/kernel/Io.h"
+
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -107,6 +113,31 @@ QDialog* MainWindow::showVersions() {
   versions_ = d;
   d->show();
   return d;
+}
+
+QString MainWindow::saveComponentAs(const QString& component, const QString& path) {
+  const auto c = session_.document().component(component.toStdString());
+  if (!c) return tr("There is no component %1.").arg(component);
+  BRep_Builder b;
+  TopoDS_Compound all;
+  b.MakeCompound(all);
+  int n = 0;
+  for (const auto& name : c->bodies)
+    if (const auto body = session_.document().body(name)) {
+      b.Add(all, body->shape);
+      ++n;
+    }
+  if (n == 0) return tr("%1 has no bodies to save.").arg(component);
+  try {
+    doc::Session out;
+    tsr::Inputs in;
+    in["brep"] = kernel::toBrep(all);
+    if (auto err = out.run(doc::kCmdInsert, in); !err.empty()) return QString::fromStdString(err);
+    out.save(path.toStdString());
+  } catch (const std::exception& e) {
+    return QString::fromUtf8(e.what());
+  }
+  return {};
 }
 
 }  // namespace tsr::app

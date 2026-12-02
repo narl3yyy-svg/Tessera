@@ -197,6 +197,8 @@ public:
   // Version history (MainWindowVersions.cpp). A null note asks for one.
   bool saveVersion(const QString& note = QString());
   QDialog* showVersions();
+  // A component's bodies saved as a design of their own (empty: done, else why not).
+  QString saveComponentAs(const QString& component, const QString& path);
   struct Tool {
     QString name, icon, shortcut;
     std::function<void()> run;
