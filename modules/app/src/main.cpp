@@ -564,6 +564,23 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     vd->close();
     QApplication::processEvents();
   }
+  // A sketch made with a component active is listed under that component in
+  // the Browser (as the familiar Browser has it), not with the design's own.
+  {
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty() ||
+        !s.run("tsr.assemble.newComponent", {{"name", std::string("Arm")}, {"bodies", std::string("Body1")}}).empty() ||
+        !s.activateComponent("Arm").empty() ||
+        !s.run("tsr.sketch.create", {{"plane", std::string("XY")},
+                                     {"data", std::string(R"({"points":[[0,0],[1,1]],"entities":[{"type":"circle","c":1,"r":0.5}]})")}})
+             .empty())
+      return fail("component sketch setup");
+    QApplication::processEvents();
+    const auto found = w.browser()->findItems(QStringLiteral("Sketch1"), Qt::MatchExactly | Qt::MatchRecursive);
+    if (found.size() != 1 || !found.front()->parent() || !found.front()->parent()->text(0).contains(QLatin1String("Arm")))
+      return fail("component's sketch in the Browser");
+    (void)s.activateComponent("");
+  }
   // A hidden body stays hidden when the design is saved and opened again.
   {
     QTemporaryDir tmpView;

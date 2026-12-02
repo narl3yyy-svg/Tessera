@@ -2470,6 +2470,50 @@ void MainWindow::refreshBrowser(const QString& docName) {
     it->setCheckState(0, viewport_->isBodyVisible(n) ? Qt::Checked : Qt::Unchecked);
   }
 
+  // What each component owns besides its bodies: the sketches and the
+  // construction geometry made while it was active (as in the familiar
+  // Browser, they are listed under it, not with the design's own).
+  std::map<std::string, std::string> ownerOf;   // sketch / plane / axis / point name -> component
+  for (const auto& f : d.features())
+    if (!f.component.empty() && d.component(f.component)) {
+      if (f.commandId == doc::kCmdSketch) ownerOf[f.name] = f.component;
+      else if (f.commandId.rfind("tsr.construct.", 0) == 0)
+        if (const auto it = f.inputs.find("name"); it != f.inputs.end())
+          if (const auto* n = std::get_if<std::string>(&it->second); n && !n->empty()) ownerOf[*n] = f.component;
+    }
+  auto addSketchItem = [this](QTreeWidgetItem* parent, const doc::SketchRecord& s) {
+    const QString n = qs(s.name);
+    auto* it = new QTreeWidgetItem(parent, {n});
+    it->setFlags(it->flags() | Qt::ItemIsEditable);
+    // Fully defined sketches show a lock, as in the familiar Browser.
+    bool locked = false;
+    try {
+      auto sketchCopy = sketch::Sketch::fromJson(s.data);
+      const auto r = sketch::solve(sketchCopy);
+      locked = r.ok && r.dof == 0 && !sketchCopy.entities.empty();
+    } catch (const std::exception&) {
+    }
+    it->setIcon(0, icon(locked ? QStringLiteral("sketch-locked") : QStringLiteral("sketch")));
+    it->setData(0, kSketchLockedRole, locked);
+    it->setToolTip(0, locked ? tr("Fully defined. Double-click to edit") : tr("Double-click to edit"));
+    it->setData(0, kSketchRole, n);
+    it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+    it->setCheckState(0, sketchVisible(s.name) ? Qt::Checked : Qt::Unchecked);
+  };
+  auto addConstructionItem = [this](QTreeWidgetItem* parent, const std::string& name, const char* iconName) {
+    const QString n = qs(name);
+    auto* it = new QTreeWidgetItem(parent, {n});
+    it->setIcon(0, icon(QString::fromLatin1(iconName)));
+    it->setData(0, kPlaneRole, n);
+    it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+    const auto vis = constructionVisibility_.find(name);
+    it->setCheckState(0, vis == constructionVisibility_.end() || vis->second ? Qt::Checked : Qt::Unchecked);
+  };
+  std::vector<std::pair<std::string, const char*>> cons;
+  for (const auto& pl : d.planes()) cons.emplace_back(pl.name, "plane");
+  for (const auto& a : d.axes()) cons.emplace_back(a.name, "axis");
+  for (const auto& p : d.points()) cons.emplace_back(p.name, "point");
+
   // Rigid Groups are listed with the joints, as in the familiar Browser.
   auto comps = d.components();
   std::vector<doc::Component> groups;
@@ -2499,6 +2543,10 @@ void MainWindow::refreshBrowser(const QString& docName) {
         auto* bi = new QTreeWidgetItem(it, {qs(b)});
         bi->setIcon(0, icon(QStringLiteral("body")));
       }
+      for (const auto& sr : d.sketches())
+        if (auto o = ownerOf.find(sr.name); o != ownerOf.end() && o->second == c.name) addSketchItem(it, sr);
+      for (const auto& [name, iconName] : cons)
+        if (auto o = ownerOf.find(name); o != ownerOf.end() && o->second == c.name) addConstructionItem(it, name, iconName);
       it->setExpanded(true);
     }
     folder->setExpanded(true);
@@ -2565,49 +2613,23 @@ void MainWindow::refreshBrowser(const QString& docName) {
     }
   } catch (const std::exception&) {
   }
-  const auto sketches = d.sketches();
+  // The design's own sketches and construction geometry (a component's are under it).
+  std::vector<doc::SketchRecord> sketches;
+  for (const auto& sr : d.sketches())
+    if (!ownerOf.count(sr.name)) sketches.push_back(sr);
   if (!sketches.empty()) {
     auto* sk = new QTreeWidgetItem(root, {tr("Sketches (%1)").arg(sketches.size())});
     sk->setIcon(0, icon(QStringLiteral("sketch")));
-    for (const auto& s : sketches) {
-      const QString n = qs(s.name);
-      auto* it = new QTreeWidgetItem(sk, {n});
-      it->setFlags(it->flags() | Qt::ItemIsEditable);
-      // Fully defined sketches show a lock, as in the familiar Browser.
-      bool locked = false;
-      try {
-        auto sketchCopy = sketch::Sketch::fromJson(s.data);
-        const auto r = sketch::solve(sketchCopy);
-        locked = r.ok && r.dof == 0 && !sketchCopy.entities.empty();
-      } catch (const std::exception&) {
-      }
-      it->setIcon(0, icon(locked ? QStringLiteral("sketch-locked") : QStringLiteral("sketch")));
-      it->setData(0, kSketchLockedRole, locked);
-      it->setToolTip(0, locked ? tr("Fully defined. Double-click to edit") : tr("Double-click to edit"));
-      it->setData(0, kSketchRole, n);
-      it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
-      it->setCheckState(0, sketchVisible(s.name) ? Qt::Checked : Qt::Unchecked);
-    }
+    for (const auto& sr : sketches) addSketchItem(sk, sr);
     sk->setExpanded(true);
   }
 
   // Construction: planes, axes and points, each with a visibility box.
-  std::vector<std::pair<std::string, const char*>> cons;
-  for (const auto& pl : d.planes()) cons.emplace_back(pl.name, "plane");
-  for (const auto& a : d.axes()) cons.emplace_back(a.name, "axis");
-  for (const auto& p : d.points()) cons.emplace_back(p.name, "point");
+  std::erase_if(cons, [&](const auto& c) { return ownerOf.count(c.first) > 0; });
   if (!cons.empty()) {
     auto* folder = new QTreeWidgetItem(root, {tr("Construction (%1)").arg(cons.size())});
     folder->setIcon(0, icon(QStringLiteral("plane")));
-    for (const auto& [name, iconName] : cons) {
-      const QString n = qs(name);
-      auto* it = new QTreeWidgetItem(folder, {n});
-      it->setIcon(0, icon(QString::fromLatin1(iconName)));
-      it->setData(0, kPlaneRole, n);
-      it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
-      const auto vis = constructionVisibility_.find(name);
-      it->setCheckState(0, vis == constructionVisibility_.end() || vis->second ? Qt::Checked : Qt::Unchecked);
-    }
+    for (const auto& [name, iconName] : cons) addConstructionItem(folder, name, iconName);
     folder->setExpanded(true);
   }
 
