@@ -57,6 +57,10 @@ public:
   int breakKeep() const;
   int breakKeepEnd() const;
   double viewWidth(const QString& key) const;
+  // Where a view sits on the sheet (its centre), and a drag of it as the
+  // mouse would (projected views keep in line with the Front view).
+  QPointF viewPos(const QString& key) const;
+  void moveViewForTest(const QString& key, const QPointF& by);
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
   bool addDimension(const QString& view, QPointF a, QPointF b, QPointF at);
@@ -195,6 +199,7 @@ private:
   QTabBar* tabs_ = nullptr;
   QSizeF sheetSize() const;
   void drawFrame();
+  void alignProjectedViews();
   QGraphicsItemGroup* drawView(const QString& key, const kernel::Projection2D& p, QPointF centre, ViewInfo& info,
                                double factor = 1, std::optional<Clip> clip = std::nullopt);
   void drawSectionLine(const ViewInfo& parent);

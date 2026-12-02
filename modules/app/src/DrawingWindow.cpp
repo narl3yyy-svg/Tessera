@@ -52,9 +52,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 
 namespace tsr::app {
+// A view on the sheet: dragged as one piece; a view projected from the Front
+// view keeps in line with it (constrain), and the Front view carries its
+// projected views along (moved).
+class ViewGroup : public QGraphicsItemGroup {
+public:
+  ViewGroup() { setFlag(QGraphicsItem::ItemSendsGeometryChanges); }
+  std::function<QPointF(const QPointF&)> constrain;
+  std::function<void(const QPointF&)> moved;   // by how much
+protected:
+  QVariant itemChange(GraphicsItemChange change, const QVariant& value) override {
+    if (change == ItemPositionChange && constrain) return constrain(value.toPointF());
+    if (change == ItemPositionHasChanged && moved) {
+      const QPointF now = value.toPointF();
+      const QPointF d = now - last_;
+      last_ = now;
+      if (!d.isNull()) moved(d);
+    }
+    if (change == ItemPositionHasChanged) last_ = value.toPointF();
+    return QGraphicsItemGroup::itemChange(change, value);
+  }
+public:
+  QPointF last_;
+};
+
 
 namespace {
 
@@ -1357,14 +1382,49 @@ void DrawingWindow::drawFrame() {
   cell((mid + x1) / 2, y0 + 3.5 * rowH, tr("PROJECTION"), angle_->currentText());
 }
 
+// As in the familiar drawings: the Top view stays in the Front view's column
+// (it moves up and down only), the Right view on its row (side to side only),
+// and moving the Front view carries both along.
+void DrawingWindow::alignProjectedViews() {
+  ViewGroup* front = nullptr;
+  std::vector<std::pair<ViewGroup*, bool>> projected;   // the view, and whether it keeps the front's column
+  for (const auto& v : views_) {
+    auto* g = dynamic_cast<ViewGroup*>(v.group);
+    if (!g) continue;
+    if (v.key == QLatin1String("front")) front = g;
+    else if (v.key == QLatin1String("top")) projected.emplace_back(g, true);
+    else if (v.key == QLatin1String("right")) projected.emplace_back(g, false);
+  }
+  if (!front) return;
+  for (auto [g, column] : projected)
+    g->constrain = [front, column](const QPointF& p) {
+      return column ? QPointF(front->pos().x(), p.y()) : QPointF(p.x(), front->pos().y());
+    };
+  front->moved = [projected](const QPointF& d) {
+    for (auto [g, column] : projected) g->setPos(g->pos() + d);
+  };
+}
+
+QPointF DrawingWindow::viewPos(const QString& key) const {
+  for (const auto& v : views_)
+    if (v.key == key && v.group) return v.group->pos();
+  return {};
+}
+
+void DrawingWindow::moveViewForTest(const QString& key, const QPointF& by) {
+  for (const auto& v : views_)
+    if (v.key == key && v.group) v.group->setPos(v.group->pos() + by);
+}
+
 QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Projection2D& p, QPointF centre,
                                             ViewInfo& info, double factor, std::optional<Clip> clip) {
-  auto* g = new QGraphicsItemGroup;
+  auto* g = new ViewGroup;
   scene_->addItem(g);
   g->setFlag(QGraphicsItem::ItemIsMovable);
   g->setFlag(QGraphicsItem::ItemIsSelectable);
   g->setData(kLayer, QStringLiteral("VIEW"));
   g->setPos(centre);
+  g->last_ = centre;
   const double k = 10 * scale_ * factor;   // cm in the model -> mm on paper
   const double cx = clip ? clip->cx : (p.box[0] + p.box[2]) / 2, cy = clip ? clip->cy : (p.box[1] + p.box[3]) / 2;
   info.key = key;
@@ -1653,6 +1713,7 @@ void DrawingWindow::rebuild() {
           drawView(k, projection(k), QPointF(x, y), info);
         views_.push_back(std::move(info));
       }
+  alignProjectedViews();
   for (const auto& v : views_) {
     if (section_->currentIndex() > 0 && v.key == QLatin1String(kSections[section_->currentIndex()].parent))
       drawSectionLine(v);

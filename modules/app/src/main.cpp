@@ -1917,6 +1917,28 @@ int main(int argc, char** argv) {
       if (!breakOk)
         std::fprintf(stderr, "break: %g -> %g, %s | %s\n", frontWhole, frontBroken, qPrintable(dimsWhole.join(',')),
                      qPrintable(dimsBroken.join(',')));
+      // Projected views keep in line with the Front view: Top dragged sideways
+      // stays in its column, Right dragged up stays on its row, and moving
+      // the Front view carries both along.
+      bool alignOk = false;
+      {
+        const QPointF f0 = d->viewPos(QStringLiteral("front")), t0 = d->viewPos(QStringLiteral("top")),
+                      r0 = d->viewPos(QStringLiteral("right"));
+        d->moveViewForTest(QStringLiteral("top"), QPointF(30, -10));
+        d->moveViewForTest(QStringLiteral("right"), QPointF(15, 25));
+        const QPointF t1 = d->viewPos(QStringLiteral("top")), r1 = d->viewPos(QStringLiteral("right"));
+        d->moveViewForTest(QStringLiteral("front"), QPointF(8, 6));
+        const QPointF f2 = d->viewPos(QStringLiteral("front")), t2 = d->viewPos(QStringLiteral("top")),
+                      r2 = d->viewPos(QStringLiteral("right"));
+        auto same = [](QPointF a, QPointF b) { return std::abs(a.x() - b.x()) < 1e-9 && std::abs(a.y() - b.y()) < 1e-9; };
+        alignOk = same(t1, QPointF(t0.x(), t0.y() - 10)) && same(r1, QPointF(r0.x() + 15, r0.y())) &&
+                  same(f2, f0 + QPointF(8, 6)) && same(t2, t1 + QPointF(8, 6)) && same(r2, r1 + QPointF(8, 6)) &&
+                  std::abs(t2.x() - f2.x()) < 1e-9 && std::abs(r2.y() - f2.y()) < 1e-9;
+        if (!alignOk)
+          std::fprintf(stderr, "aligned views: top (%g,%g)->(%g,%g)->(%g,%g) right (%g,%g)->(%g,%g)->(%g,%g) front (%g,%g)->(%g,%g)\n",
+                       t0.x(), t0.y(), t1.x(), t1.y(), t2.x(), t2.y(), r0.x(), r0.y(), r1.x(), r1.y(), r2.x(), r2.y(),
+                       f0.x(), f0.y(), f2.x(), f2.y());
+      }
       // Auxiliary view square to a level line of the Front view: it looks
       // down on the model, as the Top view does (the same size).
       d->addSheet();
@@ -1981,7 +2003,7 @@ int main(int argc, char** argv) {
                   detail, centres, kept, parts, sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
-      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk && aux2 ? 0 : 1);
+      QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk && aux2 && alignOk ? 0 : 1);
     });
   }
   if (parser.isSet(shotOpt)) {
