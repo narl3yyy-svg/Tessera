@@ -881,6 +881,25 @@ void bindTsr(py::module_& m) {
   m.def("undo", [] { return activeSession().undo(); });
   m.def("redo", [] { return activeSession().redo(); });
   m.def("save", [](const std::string& path) { activeSession().save(path); }, py::arg("path"));
+  m.def("save_version", [](const std::string& note) {
+    if (auto err = activeSession().saveVersion(note); !err.empty()) throw std::runtime_error(err);
+    return activeSession().document().versions().back().number;
+  }, py::arg("note") = std::string(), "Save the design to its file with a version recorded; its number.");
+  m.def("versions", [] {
+    py::list out;
+    for (const auto& v : activeSession().document().versions()) {
+      py::dict d;
+      d["number"] = v.number;
+      d["note"] = v.note;
+      d["time"] = v.time;
+      d["app_version"] = v.appVersion;
+      out.append(d);
+    }
+    return out;
+  }, "The design's version history (oldest first).");
+  m.def("restore_version", [](int number) {
+    if (auto err = activeSession().restoreVersion(number); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("number"), "Make version `number` the design (unsaved; saving makes it the latest).");
   m.def("open", [](const std::string& path) { activeSession().open(path); }, py::arg("path"));
   m.def("new_document", [] { activeSession().newDocument(); });
 }

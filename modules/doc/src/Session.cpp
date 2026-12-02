@@ -122,6 +122,32 @@ void Session::open(const std::filesystem::path& path) {
   notifyChanged();
 }
 
+std::string Session::saveVersion(const std::string& note) {
+  if (!path_) return "save the design to a file first";
+  try {
+    doc_->addVersion(note);
+    doc_->save(*path_);
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  notifyChanged();
+  return {};
+}
+
+std::string Session::restoreVersion(int number) {
+  if (doc_->hasOpenTransaction()) return "finish the current command first";
+  try {
+    auto d = doc_->fromVersion(number);
+    doc_ = std::move(d);
+    doc_->setRegistry(&commands_);
+    doc_->rebuildAfterLoad(commands_);
+  } catch (const std::exception& e) {
+    return e.what();
+  }
+  notifyChanged();
+  return {};
+}
+
 void Session::save(const std::filesystem::path& path) {
   doc_->save(path);
   path_ = path;

@@ -28,6 +28,11 @@ public:
   const std::optional<std::filesystem::path>& path() const { return path_; }
   // Where Save writes (a design opened from recovery keeps its own file's path).
   void setPath(std::optional<std::filesystem::path> p) { path_ = std::move(p); }
+  // Version history: save the design with a version recorded (it must have
+  // a file already); restore a version as the design (unsaved, its history
+  // kept: saving it makes it the latest).
+  std::string saveVersion(const std::string& note);
+  std::string restoreVersion(int number);
   // A copy of the design (autosave): the path and the unsaved state stay.
   void saveCopy(const std::filesystem::path& path) { doc_->save(path, false); }
 

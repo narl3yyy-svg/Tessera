@@ -619,6 +619,13 @@ void MainWindow::buildAppBar() {
                                       });
   fileMenu->addAction(QIcon::fromTheme(QStringLiteral("document-save-as")), tr("Save &As…"), QKeySequence::SaveAs,
                       this, [this] { saveAs(); });
+  {
+    QAction* sv = fileMenu->addAction(icon(QStringLiteral("save")), tr("Save &Version…"),
+                                      QKeySequence(QStringLiteral("Ctrl+Alt+S")), this, [this] { saveVersion(); });
+    sv->setObjectName(QStringLiteral("file.saveVersion"));
+    QAction* vs = fileMenu->addAction(icon(QStringLiteral("history-marker")), tr("Versions…"), this, [this] { showVersions(); });
+    vs->setObjectName(QStringLiteral("file.versions"));
+  }
   setIcon(fileMenu->addAction(tr("Export…"), this, [this] { exportDesign(); }), QStringLiteral("export"));
   {
     // The timeline as a Python script that builds the design again.

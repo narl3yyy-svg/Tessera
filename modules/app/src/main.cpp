@@ -542,6 +542,28 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     return fail("cylinder dialog");
   }
 
+  // Version history: two versions saved, the Versions window lists them
+  // newest first, and Restore brings the first one back.
+  {
+    QTemporaryDir tmpVer;
+    s.newDocument();
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}}).empty()) return fail("version box");
+    s.save((tmpVer.filePath(QStringLiteral("v.tsr"))).toStdString());
+    if (!w.saveVersion(QStringLiteral("one block"))) return fail("save version 1");
+    if (!s.run("tsr.primitive.box", {{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 3.0}}).empty())
+      return fail("version box 2");
+    if (!w.saveVersion(QStringLiteral("two blocks"))) return fail("save version 2");
+    auto* vd = w.showVersions();
+    auto* list = vd ? vd->findChild<QTreeWidget*>(QStringLiteral("versionsList")) : nullptr;
+    if (!list || list->topLevelItemCount() != 2 || list->topLevelItem(0)->text(2) != QLatin1String("two blocks"))
+      return fail("versions window");
+    list->setCurrentItem(list->topLevelItem(1));
+    if (auto* r = vd->findChild<QPushButton*>(QStringLiteral("versionsRestore"))) r->click();
+    QApplication::processEvents();
+    if (s.document().bodies().size() != 1 || s.document().versions().size() != 2) return fail("restore version");
+    vd->close();
+    QApplication::processEvents();
+  }
   // A hidden body stays hidden when the design is saved and opened again.
   {
     QTemporaryDir tmpView;

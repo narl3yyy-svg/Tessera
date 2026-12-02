@@ -161,6 +161,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_lasting_names.py)
   add_test(NAME api_dependency_rebuild
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_dependency_rebuild.py)
+  add_test(NAME api_versions
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_versions.py)
   add_test(NAME api_timeline_scrub
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_timeline_scrub.py)
   add_test(NAME api_chamfer_types

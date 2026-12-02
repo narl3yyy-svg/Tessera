@@ -221,6 +221,21 @@ public:
   // markSaved false: a copy (autosave); the design still counts as unsaved.
   void save(const std::filesystem::path& path, bool markSaved = true);
 
+  // Version history, kept inside the .tsr file: each version a whole
+  // snapshot of the design with its note. Numbered from 1.
+  struct Version {
+    int number = 0;
+    std::string note;
+    std::string time;         // ISO 8601, local time
+    std::string appVersion;
+    std::string ocaf;         // the design's OCAF bytes then
+  };
+  const std::vector<Version>& versions() const { return versions_; }
+  // A snapshot of the design as it stands now (not yet written: save()).
+  const Version& addVersion(const std::string& note);
+  // A design made from version `number` (the history carried along).
+  std::unique_ptr<Document> fromVersion(int number) const;
+
   // CommandContext
   void openTransaction(const std::string& name) override;
   void commitTransaction() override;
@@ -457,8 +472,10 @@ public:
   std::string ocafBytes() const;
 
 private:
+  std::vector<Version> versions_;
   struct FromOcaf {};
   Document(FromOcaf, Handle(TDocStd_Document) doc);
+  static Handle(TDocStd_Document) readOcaf(const std::string& bytes, const std::string& where);
   void initLayout();
   void requireTransaction(const char* what) const;
   void reevaluateParameters();

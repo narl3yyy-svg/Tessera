@@ -33,6 +33,7 @@ add_executable(tessera
   src/TimelineBar.cpp
   src/MainWindowPrimitive.cpp
   src/MainWindowToolbox.cpp
+  src/MainWindowVersions.cpp
   src/TimelineBar.h
   src/Viewport.h
   src/DrawingWindow.cpp
