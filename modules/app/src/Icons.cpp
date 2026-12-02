@@ -25,6 +25,9 @@ QColor kAccent(246, 116, 0);
 // have; open strokes (sketch curves) use the theme's line colour, bold.
 QColor kOutline(28, 38, 50);
 QColor kPoint(34, 128, 238);
+// Fixed greys (not the theme's line colour, which is light on dark themes).
+const QColor kGreyTop(206, 211, 218), kGreyLeft(160, 167, 178), kGreyRight(128, 136, 148);
+const QColor kCavity(52, 62, 76);   // inside a hole or a hollow, in shadow
 bool gDark = false;
 QHash<QString, QIcon>& cache() {
   static QHash<QString, QIcon> c;
@@ -626,9 +629,13 @@ void cube(QPainter& p, double x, double y, double w, const QColor& top, const QC
 }
 
 void shellIcon(QPainter& p) {
+  // A box with its top taken off: thin walls round a deep cavity.
   cube(p, 6, 6, 52, kTop, kLeft, kRight);
-  // the open top shows the hollow inside
-  face(p, {QPointF(32, 13), QPointF(49, 21), QPointF(32, 29), QPointF(15, 21)}, kLine.lighter(150));
+  const QPointF t(32, 11), r(51, 20.5), b(32, 30), l(13, 20.5);   // the opening, just inside the top's edges
+  face(p, {t, r, b, l}, kCavity);                                    // the floor far below
+  face(p, {l, b, QPointF(32, 42), QPointF(13, 32.5)}, kRight.darker(115));   // the inside of the left wall
+  face(p, {b, r, QPointF(51, 32.5), QPointF(32, 42)}, kLeft.darker(105));    // the inside of the right wall
+  face(p, {t, r, b, l}, Qt::transparent);
 }
 
 void combineIcon(QPainter& p) {
@@ -699,10 +706,24 @@ void interferenceIcon(QPainter& p) {
 }
 
 void sectionIcon(QPainter& p) {
-  cube(p, 6, 8, 52, kTop, kLeft, kRight);
-  face(p, {QPointF(32, 34), QPointF(58, 21), QPointF(58, 50), QPointF(32, 62)}, QColor(214, 96, 70));
-  p.setPen(QPen(kLine, 1.2));
-  for (int i = 0; i < 4; ++i) p.drawLine(QPointF(34 + i * 6, 58 - i * 3), QPointF(38 + i * 6, 30 - i * 3));
+  // A block with its right half cut away: the cut face shows, hatched.
+  // Top corners: L left, C front; the cut runs from halfway along the back
+  // left edge (Lm) to halfway along the front right edge (Cm).
+  const double d = 28;   // height
+  const QPointF C(32, 30), L(8, 18), Lm(20, 12), Cm(44, 24);
+  auto down = [d](const QPointF& q) { return q + QPointF(0, d); };
+  face(p, {L, Lm, Cm, C}, kTop);
+  face(p, {L, C, down(C), down(L)}, kLeft);
+  face(p, {C, Cm, down(Cm), down(C)}, kRight);
+  const QPolygonF cut({Lm, Cm, down(Cm), down(Lm)});
+  face(p, cut, QColor(240, 130, 60));
+  p.save();
+  p.setClipRegion(QRegion(cut.toPolygon()));
+  p.setPen(QPen(QColor(130, 50, 20), 2));
+  for (int i = -5; i < 8; ++i) p.drawLine(QPointF(10 + i * 7, 62), QPointF(26 + i * 7, 6));
+  p.restore();
+  p.setBrush(Qt::NoBrush);
+  p.drawPolygon(cut);
 }
 
 void comIcon(QPainter& p) {
@@ -791,20 +812,22 @@ void gridIcon(QPainter& p) {
 }
 
 void filterIcon(QPainter& p, const QString& what) {
+  // Selection filters: a grey block with the kind of thing picked in orange.
+  const QColor gt = kGreyTop, gl = kGreyLeft, gr = kGreyRight;
   if (what == QLatin1String("body")) {
     cube(p, 8, 6, 48, kTop, kLeft, kRight);
   } else if (what == QLatin1String("face")) {
-    cube(p, 8, 6, 48, kLine.lighter(170), kLine.lighter(150), kLine.lighter(130));
-    face(p, {QPointF(32, 6), QPointF(56, 18), QPointF(32, 30), QPointF(8, 18)}, kAccent);
+    cube(p, 8, 6, 48, gt, gl, gr);
+    face(p, {QPointF(32, 30), QPointF(56, 18), QPointF(56, 44.4), QPointF(32, 56.4)}, kAccent);   // the right face
   } else if (what == QLatin1String("edge")) {
-    cube(p, 8, 6, 48, kLine.lighter(170), kLine.lighter(150), kLine.lighter(130));
-    p.setPen(QPen(kAccent, 5, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(QPointF(8, 18), QPointF(32, 30));
+    cube(p, 8, 6, 48, gt, gl, gr);
+    p.setPen(QPen(kAccent, 7, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(32, 31), QPointF(32, 55));   // the front edge, upright
   } else {
-    cube(p, 8, 6, 48, kLine.lighter(170), kLine.lighter(150), kLine.lighter(130));
-    p.setPen(Qt::NoPen);
+    cube(p, 8, 6, 48, gt, gl, gr);
+    p.setPen(QPen(Qt::white, 2.5));
     p.setBrush(kAccent);
-    p.drawEllipse(QPointF(32, 30), 6, 6);
+    p.drawEllipse(QPointF(32, 30), 8.5, 8.5);       // the front top corner
   }
 }
 
@@ -893,11 +916,29 @@ void curvatureIcon(QPainter& p) {
 }
 
 void zebraIcon(QPainter& p) {
-  p.setBrush(QColor(250, 250, 252));
-  p.drawEllipse(QRectF(6, 6, 52, 52));
+  // A sphere with reflection stripes bending over it.
+  QPainterPath ball;
+  ball.addEllipse(QRectF(6, 6, 52, 52));
+  p.setBrush(QColor(248, 248, 250));
+  p.drawPath(ball);
+  p.save();
+  p.setClipPath(ball);
   p.setPen(Qt::NoPen);
-  p.setBrush(kLine);
-  for (int i = 0; i < 4; ++i) p.drawRect(QRectF(10 + i * 12, 8, 6, 48));
+  p.setBrush(QColor(40, 48, 60));
+  for (int i = 0; i < 4; ++i) {
+    QPainterPath band;
+    const double x0 = 2 + i * 15;
+    band.moveTo(x0, 2);
+    band.cubicTo(x0 + 16, 22, x0 + 16, 42, x0, 62);
+    band.lineTo(x0 + 7, 62);
+    band.cubicTo(x0 + 23, 42, x0 + 23, 22, x0 + 7, 2);
+    band.closeSubpath();
+    p.drawPath(band);
+  }
+  p.restore();
+  p.setBrush(Qt::NoBrush);
+  p.setPen(QPen(kOutline, 1.6));
+  p.drawPath(ball);
 }
 
 void draftIcon(QPainter& p) {
@@ -1037,10 +1078,17 @@ void appearanceIcon(QPainter& p) {
 
 // Physical Material: a block with a weight marking.
 void materialIcon(QPainter& p) {
-  cube(p, 8, 22, 34, QColor(170, 176, 184), QColor(120, 126, 134), QColor(145, 150, 158));
-  p.setPen(QPen(kAccent, 2));
-  p.setBrush(Qt::NoBrush);
-  p.drawText(QRectF(14, 38, 30, 16), Qt::AlignCenter, QStringLiteral("kg"));
+  // A polished metal ball: light from the upper left, a sharp highlight.
+  QRadialGradient g(QPointF(24, 22), 36);
+  g.setColorAt(0, QColor(250, 250, 252));
+  g.setColorAt(0.35, QColor(176, 182, 190));
+  g.setColorAt(0.75, QColor(110, 116, 126));
+  g.setColorAt(1, QColor(70, 76, 86));
+  p.setBrush(g);
+  p.drawEllipse(QRectF(8, 8, 48, 48));
+  p.setPen(Qt::NoPen);
+  p.setBrush(QColor(255, 255, 255, 220));
+  p.drawEllipse(QRectF(19, 16, 10, 7));
 }
 
 // Accessibility: a block lit from one side (green) and shadowed (red).
@@ -1325,11 +1373,21 @@ void offsetIcon(QPainter& p) {
 }
 
 void holeIcon(QPainter& p) {
+  // A block with a counterbored hole drilled into its top.
   cube(p, 6, 10, 52, kTop, kLeft, kRight);
-  p.setBrush(kLine);
-  p.drawEllipse(QRectF(24, 17, 16, 8));
-  p.setPen(QPen(kAccent, 2, Qt::DashLine));
-  p.drawLine(QPointF(32, 4), QPointF(32, 30));
+  p.setPen(QPen(kOutline, 1.4));
+  p.setBrush(kAccent.lighter(120));
+  p.drawEllipse(QRectF(17, 15, 30, 15));            // the counterbore
+  QPainterPath bore;                                 // looking down the hole: its far wall lit, the bottom dark
+  bore.addEllipse(QRectF(23, 18.5, 18, 9));
+  p.setBrush(kCavity);
+  p.drawPath(bore);
+  p.save();
+  p.setClipPath(bore);
+  p.setPen(Qt::NoPen);
+  p.setBrush(kAccent.darker(115));
+  p.drawEllipse(QRectF(23, 14, 18, 9));
+  p.restore();
 }
 
 void patternIcon(QPainter& p, bool circular) {
