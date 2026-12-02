@@ -1825,6 +1825,13 @@ int main(int argc, char** argv) {
       }
       const int hatches = d->hatchCount();
       const int hatchDirs = d->hatchDirections();
+      // Section hatching by material family.
+      using DW = tsr::app::DrawingWindow;
+      detail = detail && DW::hatchFamily(QStringLiteral("Steel AISI 1020")) == QLatin1String("steel") &&
+               DW::hatchFamily(QStringLiteral("Cast Iron")) == QLatin1String("steel") &&
+               DW::hatchFamily(QStringLiteral("Brass")) == QLatin1String("brass") &&
+               DW::hatchFamily(QStringLiteral("ABS Plastic")) == QLatin1String("plastic") &&
+               DW::hatchFamily(QStringLiteral("Aluminum 6061")).isEmpty() && DW::hatchFamily(QString()).isEmpty();
       // Section Line: clicked 10 mm right of the Front view's middle, the
       // vertical cut moves there (and back to the middle).
       {

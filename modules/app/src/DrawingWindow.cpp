@@ -265,7 +265,7 @@ std::vector<std::vector<std::pair<double, double>>> clipToSquare(const std::vect
 // 45 degree hatch lines filling closed loops (even-odd: holes stay empty),
 // `gap` apart; everything in sheet mm.
 std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loops, double gap,
-                                               double angle = std::numbers::pi / 4) {
+                                               double angle = std::numbers::pi / 4, double shift = 0) {
   std::vector<std::pair<QPointF, QPointF>> out;
   const double c = std::cos(angle), sn = std::sin(angle);
   // Turned by -angle, the hatch lines are horizontal.
@@ -282,7 +282,7 @@ std::vector<std::pair<QPointF, QPointF>> hatch(const std::vector<QPolygonF>& loo
     }
     t.push_back(q);
   }
-  for (double y = std::floor(y0 / gap) * gap + gap / 2; y < y1; y += gap) {
+  for (double y = std::floor(y0 / gap) * gap + gap / 2 + shift; y < y1; y += gap) {
     std::vector<double> xs;
     for (const auto& q : t)
       for (int i = 0; i < q.size(); ++i) {
@@ -1078,6 +1078,22 @@ void DrawingWindow::addNote(QPointF at, const QString& text) {
   rebuild();
 }
 
+QString DrawingWindow::hatchFamily(const QString& material) {
+  const QString m = material.toLower();
+  auto any = [&](std::initializer_list<const char*> words) {
+    for (const char* w : words)
+      if (m.contains(QLatin1String(w))) return true;
+    return false;
+  };
+  if (m.isEmpty()) return {};
+  if (any({"steel", "iron"})) return QStringLiteral("steel");
+  if (any({"brass", "bronze", "copper"})) return QStringLiteral("brass");
+  if (any({"plastic", "abs", "nylon", "pla", "petg", "polycarbonate", "acrylic", "rubber", "delrin", "acetal", "pom",
+           "polyprop", "polyeth", "pvc", "ptfe", "peek"}))
+    return QStringLiteral("plastic");
+  return {};
+}
+
 int DrawingWindow::hatchCount() const {
   int n = 0;
   for (QGraphicsItem* it : scene_->items())
@@ -1484,15 +1500,31 @@ QGraphicsItemGroup* DrawingWindow::drawView(const QString& key, const kernel::Pr
     }
     const int body = fi < p.cutBodies.size() ? p.cutBodies[fi] : 0;
     const double angle = (body % 2 == 0 ? 1 : 3) * std::numbers::pi / 4, gap = (body / 2) % 2 == 0 ? 2.0 : 1.2;
-    QPainterPath lines;
-    for (const auto& [a, b] : hatch(loops, gap, angle)) {
-      lines.moveTo(a);
-      lines.lineTo(b);
+    // The pattern says what it is made of, as drawings show it: steel and
+    // iron close pairs of lines, brass and bronze solid and dashed lines in
+    // turn, plastics and rubber a crosshatch, anything else single lines.
+    const QString family = body < static_cast<int>(bodies_.size()) ? hatchFamily(bodies_[body].material) : QString();
+    QPainterPath lines, dashed;
+    auto add = [](QPainterPath& path, const std::vector<std::pair<QPointF, QPointF>>& segs) {
+      for (const auto& [a, b] : segs) {
+        path.moveTo(a);
+        path.lineTo(b);
+      }
+    };
+    if (family == QLatin1String("steel")) {
+      add(lines, hatch(loops, gap * 1.6, angle));
+      add(lines, hatch(loops, gap * 1.6, angle, 0.45));
+    } else if (family == QLatin1String("brass")) {
+      add(lines, hatch(loops, gap * 2, angle));
+      add(dashed, hatch(loops, gap * 2, angle, gap));
+    } else if (family == QLatin1String("plastic")) {
+      add(lines, hatch(loops, gap * 1.4, angle));
+      add(lines, hatch(loops, gap * 1.4, angle + std::numbers::pi / 2));
+    } else {
+      add(lines, hatch(loops, gap, angle));
     }
-    if (!lines.isEmpty()) {
-      auto* it = pathItem(nullptr, scene_, lines, pen(0.18, Qt::SolidLine, QColor(70, 70, 70)), "HATCH");
-      attach(g, it);
-    }
+    if (!lines.isEmpty()) attach(g, pathItem(nullptr, scene_, lines, pen(0.18, Qt::SolidLine, QColor(70, 70, 70)), "HATCH"));
+    if (!dashed.isEmpty()) attach(g, pathItem(nullptr, scene_, dashed, pen(0.18, Qt::DashLine, QColor(70, 70, 70)), "HATCH"));
   }
   if (hidden_->isChecked() && key != QLatin1String("section") && (key != QLatin1String("iso") || isoHidden_->isChecked()))
     draw(p.hidden, pen(0.25, Qt::DashLine, QColor(60, 60, 60)), "HIDDEN", false);

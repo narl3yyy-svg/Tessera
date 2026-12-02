@@ -60,6 +60,8 @@ public:
   // Where a view sits on the sheet (its centre), and a drag of it as the
   // mouse would (projected views keep in line with the Front view).
   QPointF viewPos(const QString& key) const;
+  // How a section shows a material: "steel", "brass", "plastic" or "" (plain lines).
+  static QString hatchFamily(const QString& material);
   void moveViewForTest(const QString& key, const QPointF& by);
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
