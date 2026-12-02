@@ -346,6 +346,7 @@ private:
   };
   std::vector<HudField> hud_;
   bool hudTool() const;
+  bool hudActive() const;   // its size boxes apply now (after the first click, or the 2-tangent circle's lines)
   void ensureHud();
   void clearHud();
   bool hudLocked(size_t i) const { return i < hud_.size() && hud_[i].locked; }

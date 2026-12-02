@@ -1595,8 +1595,8 @@ void SketchEditor::press3d(double x, double y, Qt::KeyboardModifiers mods) {
 
 void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPointF& widgetPos) {
   // Typed sizes override the cursor (the cursor still gives the direction).
-  const bool locked = hudTool() && !steps_.empty() && hudAnyLocked();
-  if (hudTool() && !steps_.empty()) {
+  const bool locked = hudActive() && hudAnyLocked();
+  if (hudActive()) {
     std::tie(x, y) = hudTarget(x, y);
     // The click lands where the preview showed it: snapped like the cursor
     // (unless a size was typed), so a circle's radius follows the grid too.
@@ -3322,6 +3322,8 @@ bool SketchEditor::hudTool() const {
     case Tool::ThreePointRectangle:
     case Tool::OverallSlot:
     case Tool::MidpointLine:
+    case Tool::ArcSlot:
+    case Tool::TwoTangentCircle:
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
@@ -3355,7 +3357,7 @@ void SketchEditor::clearHud() {
 }
 
 void SketchEditor::ensureHud() {
-  if (!view_ || !hudTool() || steps_.empty()) {
+  if (!view_ || !hudActive()) {
     if (!hud_.empty()) clearHud();
     return;
   }
@@ -3378,6 +3380,10 @@ void SketchEditor::ensureHud() {
     case Tool::TwoPointCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::ThreePointRectangle:
     case Tool::OverallSlot: fields = {{HudField::Length, tr("Length")}, {HudField::Length, tr("Width")}}; break;
+    case Tool::ArcSlot:
+      fields = {{HudField::Length, tr("Radius")}, {HudField::Angle, tr("Sweep")}, {HudField::Length, tr("Width")}};
+      break;
+    case Tool::TwoTangentCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
     case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
@@ -3442,7 +3448,29 @@ bool SketchEditor::lockField(size_t i) {
   return true;
 }
 
+bool SketchEditor::hudActive() const {
+  if (!hudTool()) return false;
+  if (tool_ == Tool::TwoTangentCircle) return tangentLines_.size() == 2;   // the lines picked: its size
+  return !steps_.empty();
+}
+
 std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
+  if (tool_ == Tool::TwoTangentCircle) {
+    // A typed diameter: the circle of that size in the cursor's corner, its
+    // centre on the corner's bisector (where the lines cross, scaled out).
+    double cx, cy, r;
+    if (!hudLocked(0) || tangentLines_.size() != 2 || !tangentCircle(x, y, cx, cy, r)) return {x, y};
+    const auto& la = sk_.entities[tangentLines_[0]];
+    const auto& lb = sk_.entities[tangentLines_[1]];
+    const auto &a1 = sk_.points[la.a], &a2 = sk_.points[la.b], &b1 = sk_.points[lb.a], &b2 = sk_.points[lb.b];
+    const double d1x = a2.x - a1.x, d1y = a2.y - a1.y, d2x = b2.x - b1.x, d2y = b2.y - b1.y;
+    const double den = d1x * d2y - d1y * d2x;
+    if (std::abs(den) < 1e-12) return {x, y};   // parallel lines: the size is theirs
+    const double t = ((b1.x - a1.x) * d2y - (b1.y - a1.y) * d2x) / den;
+    const double ox = a1.x + d1x * t, oy = a1.y + d1y * t;
+    const double k = hudValue(0) / 2 / r;
+    return {ox + (cx - ox) * k, oy + (cy - oy) * k};
+  }
   if (steps_.empty()) return {x, y};
   const Pick& a = steps_.back();
   double dx = x - a.x, dy = y - a.y;
@@ -3485,6 +3513,29 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
       const double B = hudLocked(1) ? hudValue(1) : std::abs(across);
       const double side = across < 0 ? -1 : 1;
       return {c.x + nx * B * side, c.y + ny * B * side};
+    }
+    case Tool::ArcSlot: {
+      // The radius (the start's distance from the centre), the sweep from the
+      // start, then the width (straddling the arc, the cursor's side).
+      const Pick& c = steps_.front();
+      const double dc = std::hypot(x - c.x, y - c.y);
+      const double vx = dc > 1e-12 ? (x - c.x) / dc : 1, vy = dc > 1e-12 ? (y - c.y) / dc : 0;
+      if (steps_.size() == 1) {
+        const double r = hudLocked(0) ? hudValue(0) : dc;
+        return {c.x + vx * r, c.y + vy * r};
+      }
+      const Pick& st = steps_[1];
+      const double R = std::hypot(st.x - c.x, st.y - c.y), a0 = std::atan2(st.y - c.y, st.x - c.x);
+      if (steps_.size() == 2) {
+        double sweep = std::atan2(y - c.y, x - c.x) - a0;
+        while (sweep <= 0) sweep += 2 * kPi;
+        if (hudLocked(1)) sweep = hudValue(1);
+        return {c.x + R * std::cos(a0 + sweep), c.y + R * std::sin(a0 + sweep)};
+      }
+      if (!hudLocked(2)) return {x, y};
+      const double out = dc >= R ? 1 : -1;
+      const double rr = R + out * hudValue(2) / 2;
+      return {c.x + vx * rr, c.y + vy * rr};
     }
     case Tool::Arc: {
       // First the start (at the radius from the centre), then the end (the
@@ -3590,8 +3641,8 @@ std::pair<double, double> SketchEditor::hudTarget(double x, double y) const {
 }
 
 void SketchEditor::updateHud(double x, double y) {
-  if (hud_.empty() || steps_.empty() || !view_) return;
-  const Pick& a = steps_.back();
+  if (hud_.empty() || !hudActive() || !view_) return;
+  const Pick a = steps_.empty() ? Pick{{}, x, y} : steps_.back();   // the 2-tangent circle has no clicks of its own
   const double dx = x - a.x, dy = y - a.y;
   const double dist = std::hypot(dx, dy);
   // Live values and where each box sits (sketch coordinates).
@@ -3668,6 +3719,29 @@ void SketchEditor::updateHud(double x, double y) {
         double sweep = std::atan2(y - c.y, x - c.x) - std::atan2(st.y - c.y, st.x - c.x);
         while (sweep <= 0) sweep += 2 * kPi;
         live = {{r, {(c.x + st.x) / 2, (c.y + st.y) / 2 - off}}, {sweep, {c.x - off * 3, c.y - off}}};
+      }
+      break;
+    }
+    case Tool::TwoTangentCircle: {   // the size of the circle the cursor would place
+      double cx = 0, cy = 0, r = 0;
+      if (!tangentCircle(x, y, cx, cy, r)) r = 0;
+      live = {{2 * r, {x + off * 3, y}}};
+      break;
+    }
+    case Tool::ArcSlot: {
+      const Pick& c = steps_.front();
+      const double dc = std::hypot(x - c.x, y - c.y);
+      if (steps_.size() == 1) {
+        live = {{dc, {(c.x + x) / 2, (c.y + y) / 2 + off}}, {0.0, {c.x - off * 3, c.y - off}}, {0.0, {x + off * 3, y - off * 1.6}}};
+      } else {
+        const Pick& st = steps_[1];
+        const double R = std::hypot(st.x - c.x, st.y - c.y);
+        double sweep = std::atan2((steps_.size() > 2 ? steps_[2].y : y) - c.y, (steps_.size() > 2 ? steps_[2].x : x) - c.x) -
+                       std::atan2(st.y - c.y, st.x - c.x);
+        while (sweep <= 0) sweep += 2 * kPi;
+        const double width = steps_.size() > 2 ? 2 * std::abs(dc - R) : 0.0;
+        live = {{R, {(c.x + st.x) / 2, (c.y + st.y) / 2 - off}}, {sweep, {c.x - off * 3, c.y - off}},
+                {width, {x + off * 3, y}}};
       }
       break;
     }
@@ -3979,7 +4053,7 @@ bool SketchEditor::keyPress(QKeyEvent* e) {
     return true;
   }
   // Typing while drawing goes into the first size box (like the on-canvas input).
-  if (!hudTool() || steps_.empty()) return false;
+  if (!hudActive()) return false;
   ensureHud();
   if (hud_.empty() || !hud_[0].edit) return false;
   if (e->key() == Qt::Key_Tab) {
@@ -3996,7 +4070,7 @@ bool SketchEditor::keyPress(QKeyEvent* e) {
 }
 
 bool SketchEditor::typeValue(const QString& text) {
-  if (steps_.empty() || !hudTool()) return false;
+  if (!hudActive()) return false;
   ensureHud();
   const QStringList parts = text.split(QRegularExpression(QStringLiteral("[xX*,]")), Qt::SkipEmptyParts);
   if (parts.isEmpty()) return false;
@@ -5219,8 +5293,12 @@ void SketchEditor::updatePreview(double x, double y) {
                        tool_ == Tool::TangentArc || tool_ == Tool::ControlSpline || tool_ == Tool::Conic ||
                        tool_ == Tool::OverallSlot || tool_ == Tool::ArcSlot || tool_ == Tool::Ellipse ||
                        tool_ == Tool::MidpointLine;
-  if (view_ && drawing && !(hudTool() && !steps_.empty() && hudAnyLocked())) showSnap(snapAt(x, y));
+  if (view_ && drawing && !(hudActive() && hudAnyLocked())) showSnap(snapAt(x, y));
   if (view_ && tool_ == Tool::TwoTangentCircle && tangentLines_.size() == 2) {
+    // Its size box: the circle the cursor would place, or the typed size.
+    ensureHud();
+    std::tie(x, y) = hudTarget(x, y);
+    updateHud(x, y);
     double cx, cy, r;
     if (tangentCircle(x, y, cx, cy, r)) {
       sketch::Sketch t;

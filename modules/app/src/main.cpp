@@ -204,6 +204,48 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     while (sweep <= 0) sweep += 2 * pi;
     if (std::abs(sweep - pi / 2) > 1e-9) return fail("typed arc sweep");
   }
+  // Center Point Arc Slot, typed: radius 10 mm, a quarter turn, 4 mm wide.
+  ed->setTool(Tool::ArcSlot);
+  ed->clickAt(300, 0);
+  (void)ed->typeValue(QStringLiteral("10"));
+  (void)ed->typeValue(QStringLiteral("10, 90 deg"));
+  if (!ed->typeValue(QStringLiteral("10, 90 deg, 4"))) return fail("typed arc slot");
+  {
+    const auto& ak = ed->sketch();
+    bool outer = false, inner = false, path = false;
+    for (const auto& e : ak.entities)
+      if (e.type == tsr::sketch::EntityType::Arc && std::abs(ak.points[e.center].x - 300.0) < 1e-9) {
+        path = path || std::abs(e.radius - 1.0) < 1e-9;
+        outer = outer || std::abs(e.radius - 1.2) < 1e-9;
+        inner = inner || std::abs(e.radius - 0.8) < 1e-9;
+      }
+    if (!path || !outer || !inner) {
+      for (const auto& e : ak.entities)
+        if (e.type == tsr::sketch::EntityType::Arc)
+          std::fprintf(stderr, "arc centre (%g, %g) r %g\n", ak.points[e.center].x, ak.points[e.center].y, e.radius);
+      return fail("typed arc slot sizes");
+    }
+  }
+  // 2-Tangent Circle: two lines meeting square at (400, 0) cm, then a 10 mm
+  // circle typed in the corner the cursor is in.
+  ed->setTool(Tool::Line);
+  ed->clickAt(400, 0);
+  ed->clickAt(440, 0);
+  ed->setTool(Tool::Line);
+  ed->clickAt(400, 0);
+  ed->clickAt(400, 40);
+  ed->setTool(Tool::TwoTangentCircle);
+  ed->clickAt(420, 0);
+  ed->clickAt(400, 20);
+  ed->hoverAt(415, 15);
+  if (!ed->typeValue(QStringLiteral("10"))) return fail("typed 2-tangent circle");
+  {
+    const auto& ak = ed->sketch();
+    const auto& c = ak.entities.back();
+    if (c.type != tsr::sketch::EntityType::Circle || std::abs(c.radius - 0.5) > 1e-6 ||
+        std::abs(ak.points[c.center].x - 400.5) > 1e-6 || std::abs(ak.points[c.center].y - 0.5) > 1e-6)
+      return fail("typed 2-tangent circle size");
+  }
   // 3-Point Arc: the chord, then the radius, typed.
   ed->setTool(Tool::ThreePointArc);
   ed->clickAt(100, 0);
