@@ -209,6 +209,12 @@ TopoDS_Shape sweep(const std::vector<TopoDS_Shape>& faces, const std::vector<Top
 // rail where they start).
 TopoDS_Shape sweepGuided(const std::vector<TopoDS_Shape>& faces, const std::vector<TopoDS_Shape>& pathEdges,
                          const std::vector<TopoDS_Shape>& railEdges, bool scale);
+// Loft with rails: two closed profiles (faces) joined so the sides follow the
+// rails (each a chain of edges running from the first profile to the
+// second). One rail: each step between them is scaled about its middle to
+// touch it; two rails: stretched between them. The ends are the profiles.
+TopoDS_Shape loftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
+                       const std::vector<std::vector<TopoDS_Shape>>& rails);
 // Lofts through closed sections (faces or wires), in order.
 TopoDS_Shape loft(const std::vector<TopoDS_Shape>& sections, bool ruled);
 // Loft with a centre line: the profiles (faces' outer wires, in order along

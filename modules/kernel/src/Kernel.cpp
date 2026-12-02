@@ -101,6 +101,10 @@
 #include <TopLoc_Location.hxx>
 #include <functional>
 #include <BRepAdaptor_CompCurve.hxx>
+#include <GCPnts_UniformAbscissa.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <GeomAPI_Interpolate.hxx>
+#include <TColgp_HArray1OfPnt.hxx>
 #include <BRepPrimAPI_MakeHalfSpace.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <TopoDS_Solid.hxx>
@@ -2348,6 +2352,122 @@ TopoDS_Shape loftAlong(const std::vector<TopoDS_Shape>& sections, const std::vec
     return pipe.Shape();
   });
   if (!isValid(r)) throw KernelError("Loft: the profiles could not be carried along the centre line (do they sit on it, in order?)");
+  return r;
+}
+
+namespace {
+// `n` points evenly along a closed wire (not repeating the first).
+std::vector<gp_Pnt> resample(const TopoDS_Wire& w, int n) {
+  BRepAdaptor_CompCurve c(w);
+  GCPnts_UniformAbscissa u(c, n + 1);
+  std::vector<gp_Pnt> out;
+  if (!u.IsDone()) return out;
+  for (int i = 1; i <= u.NbPoints() && static_cast<int>(out.size()) < n; ++i) out.push_back(c.Value(u.Parameter(i)));
+  return out;
+}
+gp_Pnt centre(const std::vector<gp_Pnt>& pts) {
+  gp_XYZ s(0, 0, 0);
+  for (const auto& p : pts) s += p.XYZ();
+  return gp_Pnt(s / static_cast<double>(pts.size()));
+}
+}  // namespace
+
+TopoDS_Shape loftRails(const TopoDS_Shape& first, const TopoDS_Shape& last,
+                       const std::vector<std::vector<TopoDS_Shape>>& railEdges) {
+  if (first.ShapeType() != TopAbs_FACE || last.ShapeType() != TopAbs_FACE)
+    throw KernelError("Loft: with rails both profiles must be closed shapes");
+  if (railEdges.empty() || railEdges.size() > 2) throw KernelError("Loft: one or two rails");
+  const TopoDS_Wire w0 = BRepTools::OuterWire(TopoDS::Face(first)), w1 = BRepTools::OuterWire(TopoDS::Face(last));
+  const int n = 96;
+  std::vector<gp_Pnt> p0 = resample(w0, n), p1 = resample(w1, n);
+  if (static_cast<int>(p0.size()) != n || static_cast<int>(p1.size()) != n) throw KernelError("Loft: a profile is too small");
+  const gp_Pnt c0 = centre(p0), c1 = centre(p1);
+  // Line the second profile's points up with the first's: the same way
+  // round, starting at the point most like the first's start.
+  {
+    auto cost = [&](const std::vector<gp_Pnt>& q, int shift) {
+      double s = 0;
+      for (int i = 0; i < n; i += 4)
+        s += (p0[i].XYZ() - c0.XYZ()).Subtracted(q[(i + shift) % n].XYZ() - c1.XYZ()).SquareModulus();
+      return s;
+    };
+    std::vector<gp_Pnt> rev(p1.rbegin(), p1.rend());
+    double best = 1e300;
+    std::vector<gp_Pnt> pick;
+    for (const auto* q : {&p1, &rev})
+      for (int sh = 0; sh < n; ++sh)
+        if (const double c = cost(*q, sh); c < best) {
+          best = c;
+          pick.resize(n);
+          for (int i = 0; i < n; ++i) pick[i] = (*q)[(i + sh) % n];
+        }
+    p1 = pick;
+  }
+  // The rails, each from the first profile to the second.
+  std::vector<TopoDS_Wire> rails;
+  for (const auto& edgesIn : railEdges) rails.push_back(chainFrom(edgesIn, c0, "rail"));
+  // Where each rail meets the profiles: the index of the nearest point.
+  std::vector<int> touch;
+  std::vector<BRepAdaptor_CompCurve> curves;
+  for (const auto& r : rails) {
+    curves.emplace_back(r);
+    const gp_Pnt a = curves.back().Value(curves.back().FirstParameter());
+    int bi = 0;
+    for (int i = 1; i < n; ++i)
+      if (p0[i].Distance(a) < p0[bi].Distance(a)) bi = i;
+    touch.push_back(bi);
+  }
+  auto railAt = [&](size_t k, double t) {
+    BRepAdaptor_CompCurve& c = curves[k];
+    const double len = GCPnts_AbscissaPoint::Length(c);
+    GCPnts_AbscissaPoint ap(c, t * len, c.FirstParameter());
+    return c.Value(ap.IsDone() ? ap.Parameter() : c.FirstParameter() + t * (c.LastParameter() - c.FirstParameter()));
+  };
+  TopoDS_Shape r = guarded("Loft", [&]() -> TopoDS_Shape {
+    BRepOffsetAPI_ThruSections ts(true, false, 1e-6);
+    ts.CheckCompatibility(true);
+    ts.AddWire(w0);
+    const int steps = 12;
+    for (int k = 1; k < steps; ++k) {
+      const double t = static_cast<double>(k) / steps;
+      std::vector<gp_Pnt> q(n);
+      for (int i = 0; i < n; ++i) q[i] = gp_Pnt(p0[i].XYZ() * (1 - t) + p1[i].XYZ() * t);
+      const gp_Pnt m = centre(q);
+      if (rails.size() == 1) {
+        // Scaled about its middle, so its rail point lands on the rail.
+        const gp_Pnt want = railAt(0, t);
+        const double have = m.Distance(q[touch[0]]);
+        if (have > 1e-9) {
+          const double s = m.Distance(want) / have;
+          for (auto& p : q) p = gp_Pnt(m.XYZ() + (p.XYZ() - m.XYZ()) * s);
+        }
+      } else {
+        // Stretched along the line between its two rail points, its middle on the rails' middle.
+        const gp_Pnt a = q[touch[0]], b = q[touch[1]], ra = railAt(0, t), rb = railAt(1, t);
+        const gp_Vec ab(a, b);
+        if (ab.Magnitude() > 1e-9) {
+          const gp_Dir u(ab);
+          const double s = ra.Distance(rb) / ab.Magnitude();
+          const gp_XYZ mid = (a.XYZ() + b.XYZ()) / 2, rmid = (ra.XYZ() + rb.XYZ()) / 2;
+          for (auto& p : q) {
+            const gp_XYZ d = p.XYZ() - mid;
+            const double along = d.Dot(u.XYZ());
+            p = gp_Pnt(rmid + d + u.XYZ() * (along * (s - 1)));
+          }
+        }
+      }
+      Handle(TColgp_HArray1OfPnt) arr = new TColgp_HArray1OfPnt(1, n);
+      for (int i = 0; i < n; ++i) arr->SetValue(i + 1, q[i]);
+      GeomAPI_Interpolate fit(arr, true, 1e-7);
+      fit.Perform();
+      if (!fit.IsDone()) return {};
+      ts.AddWire(BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(fit.Curve()).Edge()).Wire());
+    }
+    ts.AddWire(w1);
+    ts.Build();
+    return ts.IsDone() ? ts.Shape() : TopoDS_Shape();
+  });
+  if (!isValid(r)) throw KernelError("Loft: the profiles could not follow the rails (do the rails run from one profile to the other?)");
   return r;
 }
 

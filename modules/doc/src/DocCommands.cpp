@@ -4365,22 +4365,36 @@ public:
          .tooltip = "Sketch names in order, separated by ';' (each sketch's largest profile). Empty: every sketch.",
          .type = InputType::String, .defaultValue = std::string{}, .optional = true},
         choice("transition", "Transition", {"Smooth", "Ruled"}, "Ruled: straight sides between profiles."),
-        choice("guide", "Guide Type", {"None", "Centerline"},
-               "Centerline: the profiles are carried along a path drawn in another sketch."),
+        choice("guide", "Guide Type", {"None", "Centerline", "Rails"},
+               "Centerline: the profiles are carried along a path drawn in another sketch. Rails: the sides follow "
+               "one or two curves running from the first profile to the second."),
         {.id = "centerline", .label = "Centerline", .tooltip = "The sketch whose curves form the centre line.",
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Centerline"},
+        {.id = "rail", .label = "Rail", .tooltip = "The sketch whose curves form a rail, from the first profile to the second.",
+         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Rails"},
+        {.id = "rail2", .label = "Second rail", .tooltip = "Another rail (empty: one rail).",
+         .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Rails"},
     };
     addOperationInputs(def_);
     addParticipants(def_);
   }
   static bool centered(const Inputs& in) { return in.count("guide") && getString(in, "guide") == "Centerline"; }
+  static bool railed(const Inputs& in) { return in.count("guide") && getString(in, "guide") == "Rails"; }
+  static std::vector<std::string> railNames(const Inputs& in) {
+    std::vector<std::string> out;
+    if (!railed(in)) return out;
+    for (const char* id : {"rail", "rail2"})
+      if (in.count(id) && !getString(in, id).empty()) out.push_back(getString(in, id));
+    return out;
+  }
   const CommandDef& def() const override { return def_; }
   static std::vector<std::string> sectionNames(const Document& doc, const Inputs& in) {
     auto names = splitNames(getString(in, "sections"));
     const std::string center = centered(in) ? getString(in, "centerline") : std::string{};
+    const auto rails = railNames(in);
     if (names.empty())
       for (const auto& s : doc.sketches())
-        if (s.name != center) names.push_back(s.name);
+        if (s.name != center && std::find(rails.begin(), rails.end(), s.name) == rails.end()) names.push_back(s.name);
     return names;
   }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -4391,6 +4405,15 @@ public:
       if (!doc.sketch(c)) return "Centerline: pick the sketch with the centre line";
       if (std::find(names.begin(), names.end(), c) != names.end())
         return "Centerline: it must not be one of the profiles";
+    }
+    if (railed(in)) {
+      const auto rails = railNames(in);
+      if (rails.empty()) return "Rail: pick the sketch with the rail";
+      for (const auto& r : rails) {
+        if (!doc.sketch(r)) return "Rail: '" + r + "' is not a sketch";
+        if (std::find(names.begin(), names.end(), r) != names.end()) return "Rail: it must not be one of the profiles";
+      }
+      if (names.size() != 2) return "Profiles: a loft with rails joins two profiles";
     }
     if (names.size() < 2) return "Profiles: a loft needs at least two sketches";
     for (const auto& n : names)
@@ -4425,6 +4448,20 @@ public:
           continue;
         }
         throw CommandError(n + " has no closed profile (a point can be only the first or last profile)");
+      }
+      if (railed(in)) {
+        std::vector<std::vector<TopoDS_Shape>> rails;
+        for (const auto& rn : railNames(in)) {
+          const auto rec = doc.sketch(rn);
+          if (!rec) throw CommandError("Rail: '" + rn + "' is not a sketch");
+          const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(rec->data),
+                                                     doc.planeFrame(rec->plane, rec->offset), false);
+          rails.emplace_back();
+          for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) rails.back().push_back(it.Current());
+        }
+        if (sections.size() != 2) throw CommandError("Profiles: a loft with rails joins two profiles");
+        applyOperation(doc, in, kernel::loftRails(sections[0], sections[1], rails), "Loft");
+        return;
       }
       if (centered(in)) {
         const auto path = doc.sketch(getString(in, "centerline"));
