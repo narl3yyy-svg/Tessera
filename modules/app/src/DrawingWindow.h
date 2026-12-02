@@ -62,6 +62,8 @@ public:
   QPointF viewPos(const QString& key) const;
   // How a section shows a material: "steel", "brass", "plastic" or "" (plain lines).
   static QString hatchFamily(const QString& material);
+  void setHoleNotes(bool on);
+  QStringList holeNotes() const;   // the notes' texts on this sheet
   void moveViewForTest(const QString& key, const QPointF& by);
   int dimensionCount() const;
   // Adds a dimension between two points of a view (sheet mm), placed through `at`.
@@ -235,6 +237,7 @@ private:
   QCheckBox *front_ = nullptr, *top_ = nullptr, *right_ = nullptr, *iso_ = nullptr;
   QCheckBox* isoHidden_ = nullptr;   // hidden lines in the isometric view too
   QCheckBox *hidden_ = nullptr, *tangent_ = nullptr, *dims_ = nullptr, *centres_ = nullptr, *parts_ = nullptr;
+  QCheckBox* holeNotes_ = nullptr;   // "2× ⌀6.00" notes on the holes
   // Break: the middle of the Front and Top views left out (long parts).
   QCheckBox* break_ = nullptr;
   QSpinBox* breakKeep_ = nullptr;      // % of the length kept at the start (left)

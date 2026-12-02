@@ -384,6 +384,10 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
   tangent_ = check(tr("Tangent edges"), true);
   dims_ = check(tr("Overall dimensions"), true);
   centres_ = check(tr("Centre marks"), true);
+  holeNotes_ = check(tr("Diameter notes"), false);
+  holeNotes_->setObjectName(QStringLiteral("holeNotes"));
+  holeNotes_->setToolTip(tr("A note for each size of round edge (holes, bosses) seen square on in the Front, Top and "
+                            "Right views: \"2× ⌀6.00\" with a leader."));
   parts_ = check(tr("Parts list and balloons"), true);
   break_ = check(tr("Break long views (Front, Top)"), false);
   break_->setObjectName(QStringLiteral("breakViews"));
@@ -478,7 +482,7 @@ DrawingWindow::DrawingWindow(std::vector<Source> bodies, const QString& title, c
     if (detail_) detail_->factor = f[std::clamp(detailScale_->currentIndex(), 0, 4)];
     rebuild();
   });
-  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_})
+  for (QCheckBox* c : {front_, top_, right_, iso_, hidden_, tangent_, dims_, centres_, parts_, holeNotes_})
     connect(c, &QCheckBox::toggled, this, [this] { rebuild(); });
   connect(isoHidden_, &QCheckBox::toggled, this, [this] {
     projections_.erase(QStringLiteral("iso"));
@@ -1094,6 +1098,17 @@ QString DrawingWindow::hatchFamily(const QString& material) {
   return {};
 }
 
+void DrawingWindow::setHoleNotes(bool on) { holeNotes_->setChecked(on); }
+
+QStringList DrawingWindow::holeNotes() const {
+  QStringList out;
+  for (QGraphicsItem* it : scene_->items())
+    if (it->data(kLayer).toString() == QLatin1String("HOLENOTE"))
+      if (auto* t = dynamic_cast<QGraphicsSimpleTextItem*>(it)) out << t->text();
+  out.sort();
+  return out;
+}
+
 int DrawingWindow::hatchCount() const {
   int n = 0;
   for (QGraphicsItem* it : scene_->items())
@@ -1203,7 +1218,7 @@ QString DrawingWindow::sheetState() const {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}, {"isoHidden", isoHidden_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_}};
   for (const auto& [k, c] : checks) o[QString::fromLatin1(k)] = c->isChecked();
   o[QStringLiteral("section")] = section_->currentIndex();
   o[QStringLiteral("sectionAt")] = sectionAt_->value();
@@ -1277,7 +1292,7 @@ void DrawingWindow::restoreSheet(const QString& json) {
   const std::pair<const char*, QCheckBox*> checks[] = {{"front", front_}, {"top", top_},         {"right", right_},
                                                        {"iso", iso_},     {"hidden", hidden_},   {"tangent", tangent_},
                                                        {"dims", dims_},   {"centres", centres_}, {"parts", parts_},
-                                                       {"break", break_}, {"isoHidden", isoHidden_}};
+                                                       {"break", break_}, {"isoHidden", isoHidden_}, {"holeNotes", holeNotes_}};
   for (const auto& [k, c] : checks)
     if (o.contains(QLatin1String(k))) c->setChecked(o[QLatin1String(k)].toBool());
   if (o.contains(QLatin1String("sectionAt"))) sectionAt_->setValue(o[QLatin1String("sectionAt")].toDouble());
@@ -1777,6 +1792,59 @@ void DrawingWindow::rebuild() {
         }
       }
       if (!marks.isEmpty()) attach(v.group, pathItem(nullptr, scene_, marks, pen(0.18), "CENTER"));
+    }
+  // Hole notes: one for each size of hole in a view, "2× ⌀6.00", its leader
+  // from the first such hole up and out to the right.
+  if (holeNotes_->isChecked())
+    for (const auto& v : views_) {
+      if (v.key != QLatin1String("front") && v.key != QLatin1String("top") && v.key != QLatin1String("right")) continue;
+      std::vector<std::pair<double, std::vector<QPointF>>> sizes;   // diameter (sheet mm) -> centres
+      for (const auto& c : v.circles) {
+        if (!c.full || c.r < 0.5) continue;
+        auto it = std::find_if(sizes.begin(), sizes.end(), [&](const auto& z) { return std::abs(z.first - 2 * c.r) < 1e-3; });
+        if (it == sizes.end()) {
+          sizes.push_back({2 * c.r, {c.c}});
+        } else if (std::none_of(it->second.begin(), it->second.end(),
+                                [&](QPointF d) { return std::hypot(d.x() - c.c.x(), d.y() - c.c.y()) < 1e-6; })) {
+          it->second.push_back(c.c);   // the same hole seen twice (both ends) counts once
+        }
+      }
+      std::vector<QPointF> used;   // centres already given a note: the next concentric one fans out
+      std::vector<QRectF> placed;  // where the notes' texts are
+      for (const auto& [dia, centres] : sizes) {
+        const QPointF c = *std::max_element(centres.begin(), centres.end(),
+                                            [](QPointF a, QPointF b) { return a.x() + -a.y() < b.x() + -b.y(); });
+        const int before = static_cast<int>(std::count_if(used.begin(), used.end(), [&](QPointF d) {
+          return std::hypot(d.x() - c.x(), d.y() - c.y()) < 1e-6;
+        }));
+        used.push_back(c);
+        const double ang = (45.0 - 28.0 * before) * std::numbers::pi / 180;   // 45°, 17°, -11° ...
+        const QPointF u(std::cos(ang), -std::sin(ang));
+        const QPointF a = c + u * (dia / 2);
+        QPointF knee = c + u * (dia / 2 + 8);
+        // Clear of the notes already placed: raised a line at a time.
+        auto box = [&](QPointF k) { return QRectF(k.x(), k.y() - 5.2, 22, 5.4); };
+        for (int tries = 0; tries < 12 && std::any_of(placed.begin(), placed.end(), [&](const QRectF& r) {
+               return r.intersects(box(knee));
+             }); ++tries)
+          knee += QPointF(0, -5.6);
+        placed.push_back(box(knee));
+        const QPointF end = knee + QPointF(14, 0);
+        QPainterPath leader;
+        leader.moveTo(a);
+        leader.lineTo(knee);
+        leader.lineTo(end);
+        QPainterPath head;   // the arrow on the hole's edge
+        head.moveTo(a);
+        head.lineTo(a + u * 2.2 + QPointF(-u.y(), u.x()) * 0.7);
+        head.lineTo(a + u * 2.2 - QPointF(-u.y(), u.x()) * 0.7);
+        head.closeSubpath();
+        attach(v.group, pathItem(nullptr, scene_, leader, pen(0.25), "DIM"));
+        attach(v.group, pathItem(nullptr, scene_, head, pen(0.1), "DIM", true));
+        const QString label = (centres.size() > 1 ? QStringLiteral("%1× ").arg(centres.size()) : QString()) +
+                              QString::fromUtf8("\u2300") + formatLength(dia, v.k);
+        attach(v.group, text(nullptr, scene_, label, (knee + end) / 2 + QPointF(0, -2.4), 3.5, 0, "HOLENOTE"));
+      }
     }
   // Overall sizes on the orthographic views.
   if (dims_->isChecked())

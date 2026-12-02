@@ -1844,6 +1844,16 @@ int main(int argc, char** argv) {
         if (!detail) std::fprintf(stderr, "detail rectangle: %g / %g\n", round, square);
         d->setDetailRectangular(false);
       }
+      // Diameter notes: the two mounting holes share one note.
+      d->setHoleNotes(true);
+      const QStringList notes = d->holeNotes();
+      (void)d->grab().save(prefix + QStringLiteral("_notes.png"));
+      d->setHoleNotes(false);
+      const bool notesOk = std::any_of(notes.begin(), notes.end(), [](const QString& n) {
+        return n.startsWith(QStringLiteral("2× ")) && n.contains(QString::fromUtf8("\u23006"));
+      });
+      if (!notesOk) std::fprintf(stderr, "diameter notes: %s\n", qPrintable(notes.join(QStringLiteral(" | "))));
+      detail = detail && notesOk;
       const int hatches = d->hatchCount();
       const int hatchDirs = d->hatchDirections();
       // Section hatching by material family.
