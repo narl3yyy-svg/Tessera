@@ -192,6 +192,8 @@ public:
   bool isPreviewBody(const std::string& name) const;   // made by the open command's preview
   // The S toolbox (MainWindowToolbox.cpp): search, pinned and recent commands.
   QWidget* showToolbox();
+  void updateSelectionReadout();   // the status bar's measurement of the selection
+  QString selectionReadout() const;
   // Version history (MainWindowVersions.cpp). A null note asks for one.
   bool saveVersion(const QString& note = QString());
   QDialog* showVersions();
@@ -302,6 +304,7 @@ private:
   QTimer* playTimer_ = nullptr;
   QPointer<QWidget> toolbox_;
   QPointer<QDialog> versions_;
+  QLabel* readoutLabel_ = nullptr;
   // Hole, On Face: a placed hole dragged across its face (MainWindowPrimitive.cpp).
   bool holeDrag(QEvent* e);
   int holeDragIndex_ = -1;

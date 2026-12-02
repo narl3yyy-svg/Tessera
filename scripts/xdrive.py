@@ -48,6 +48,7 @@ Script lines (blank lines and # comments ignored):
   wpdrag X1 Y1 Z1 X2 Y2 Z2   press at one world point (mm), drag to another, release
   wmove X Y Z                move the pointer to a world point (mm)
   expecttip TEXT             wait up to 4 s for the tooltip TEXT
+  expectreadout TEXT         wait up to 3 s for the status bar's selection measurement to contain TEXT
 """
 import ctypes
 import json
@@ -318,6 +319,14 @@ def main():
             time.sleep(float(a[3]) / 1000)
             button(False)
             time.sleep(0.3)
+        elif cmd == "expectreadout":
+            # The status bar's measurement of the selection, within 3 s.
+            want = " ".join(a)
+            end = time.time() + 3
+            while want not in geometry().get("readout", ""):
+                if time.time() > end:
+                    sys.exit("xdrive: line %d: readout %r, not %r" % (n, geometry().get("readout", ""), want))
+                time.sleep(0.1)
         elif cmd == "wpdrag":
             # Press at one world point, move to another as a hand would, let go.
             x1, y1 = world_point(float(a[0]), float(a[1]), float(a[2]))

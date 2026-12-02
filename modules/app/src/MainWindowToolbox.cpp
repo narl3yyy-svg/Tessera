@@ -7,6 +7,14 @@
 #include "MainWindow.h"
 #include "SketchEditor.h"
 
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
+#include <BRep_Tool.hxx>
+#include <GProp_GProps.hxx>
+#include <TopoDS.hxx>
+
 #include <QApplication>
 #include <QCursor>
 #include <QKeyEvent>
@@ -73,6 +81,74 @@ void MainWindow::noteToolUsed(const QString& name) {
   recentTools_.prepend(name);
   while (recentTools_.size() > 8) recentTools_.removeLast();
 }
+
+// The selection measured, in the status bar's corner: an edge's length (and a
+// round one's radius), a face's area (a round one's radius too), a point's
+// position, the distance between two things, or the bodies' volume.
+void MainWindow::updateSelectionReadout() {
+  if (!readoutLabel_) return;
+  auto subs = viewport_->selectedSubShapes();
+  // A whole body picked (from the Browser) counts as a body, not a part of one.
+  std::erase_if(subs, [](const auto& s) {
+    const TopAbs_ShapeEnum t = s.second.ShapeType();
+    return t != TopAbs_FACE && t != TopAbs_EDGE && t != TopAbs_VERTEX;
+  });
+  const QStringList bodies = viewport_->selectedBodies();
+  const Unit u = lengthUnit();
+  const QString sym = QString::fromUtf8(unitSymbol(u).data(), static_cast<qsizetype>(unitSymbol(u).size()));
+  auto len = [&](double cm) { return QString::number(fromInternal(cm, u), 'f', 2) + QLatin1Char(' ') + sym; };
+  const double k = fromInternal(1.0, u);
+  QStringList parts;
+  if (subs.size() == 2) {
+    BRepExtrema_DistShapeShape d(subs[0].second, subs[1].second);
+    if (d.IsDone()) parts << tr("Distance %1").arg(len(d.Value()));
+  }
+  if (subs.size() == 1 || (subs.size() > 2)) {
+    double edgeLen = 0, area = 0;
+    int edges = 0, faces = 0;
+    for (const auto& [b, sh] : subs) {
+      GProp_GProps g;
+      if (sh.ShapeType() == TopAbs_EDGE) {
+        BRepGProp::LinearProperties(sh, g);
+        edgeLen += g.Mass();
+        ++edges;
+      } else if (sh.ShapeType() == TopAbs_FACE) {
+        BRepGProp::SurfaceProperties(sh, g);
+        area += g.Mass();
+        ++faces;
+      }
+    }
+    if (edges) parts << tr("Length %1").arg(len(edgeLen));
+    if (faces) parts << tr("Area %1 %2²").arg(QString::number(area * k * k, 'f', 2), sym);
+    if (subs.size() == 1) {
+      const TopoDS_Shape& sh = subs.front().second;
+      if (sh.ShapeType() == TopAbs_EDGE) {
+        BRepAdaptor_Curve c(TopoDS::Edge(sh));
+        if (c.GetType() == GeomAbs_Circle) parts << tr("Radius %1").arg(len(c.Circle().Radius()));
+      } else if (sh.ShapeType() == TopAbs_FACE) {
+        BRepAdaptor_Surface f(TopoDS::Face(sh));
+        if (f.GetType() == GeomAbs_Cylinder) parts << tr("Radius %1").arg(len(f.Cylinder().Radius()));
+        else if (f.GetType() == GeomAbs_Sphere) parts << tr("Radius %1").arg(len(f.Sphere().Radius()));
+      } else if (sh.ShapeType() == TopAbs_VERTEX) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(sh));
+        parts << QStringLiteral("X %1  Y %2  Z %3").arg(len(p.X()), len(p.Y()), len(p.Z()));
+      }
+    }
+  }
+  if (subs.empty() && !bodies.isEmpty()) {
+    double v = 0;
+    for (const QString& b : bodies)
+      if (const auto body = session_.document().body(b.toStdString())) {
+        GProp_GProps g;
+        BRepGProp::VolumeProperties(body->shape, g);
+        v += g.Mass();
+      }
+    parts << tr("Volume %1 %2³").arg(QString::number(v * k * k * k, 'f', 2), sym);
+  }
+  readoutLabel_->setText(parts.join(QStringLiteral("   ")));
+}
+
+QString MainWindow::selectionReadout() const { return readoutLabel_ ? readoutLabel_->text() : QString(); }
 
 QWidget* MainWindow::showToolbox() {
   if (editor_) return nullptr;   // in a sketch, S stays the sketch's

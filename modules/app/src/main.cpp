@@ -1538,6 +1538,7 @@ void writeLiveGeometry(tsr::app::MainWindow& w, const QString& file) {
       o[QStringLiteral("parameterRows")] = pd->visibleParameterRows();
     }
   o[QStringLiteral("tooltip")] = QToolTip::isVisible() ? QToolTip::text() : QString();
+  o[QStringLiteral("readout")] = w.selectionReadout();
   {
     // Timeline items by feature name (centre, global coordinates).
     QJsonObject items;

@@ -1,0 +1,15 @@
+# Live: the status bar measures what is selected, as in the familiar tool. The
+# plate's top face: its area; the front top edge: its length; the body: its
+# volume (40 x 30 x 10 mm).
+waitfor tsr.primitive.box
+wait 600
+wclick 20 15 10
+expectreadout Area 1200.00 mm²
+vclick 0.05 0.95
+wait 300
+wclick 20 0 10
+expectreadout Length 40.00 mm
+vclick 0.05 0.95
+wait 300
+bclick Body1
+expectreadout Volume 12000.00 mm³

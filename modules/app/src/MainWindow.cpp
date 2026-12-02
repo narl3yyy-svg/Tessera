@@ -195,6 +195,9 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     if (item->data(0, kUnitsRole).toBool())
       QTimer::singleShot(0, this, [this, item] { chooseUnits(QCursor::pos()); });
+    // A body: selected in the canvas too, as in the familiar Browser.
+    if (const QString body = item->data(0, kBodyRole).toString(); !body.isEmpty() && !active_ && !editor_)
+      viewport_->selectBodies({body});
   });
   connect(browser_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
     // A component: activated (the design's name: back to the design), as in the familiar Browser.
@@ -531,6 +534,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     QStringList sel = viewport_->selectedBodies();
     sel.removeDuplicates();
+    updateSelectionReadout();
     if (sel.isEmpty()) {
       statusBar()->clearMessage();
       return;
@@ -554,6 +558,11 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   buildNavBar();
   buildShortcuts();
 
+  // What is selected, measured (as the familiar status bar shows it).
+  readoutLabel_ = new QLabel;
+  readoutLabel_->setObjectName(QStringLiteral("selectionReadout"));
+  readoutLabel_->setContentsMargins(8, 0, 8, 0);
+  statusBar()->addPermanentWidget(readoutLabel_);
   unitsLabel_ = new QLabel;
   unitsLabel_->setContentsMargins(8, 0, 8, 0);
   statusBar()->addPermanentWidget(unitsLabel_);

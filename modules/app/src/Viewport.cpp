@@ -1156,6 +1156,16 @@ int Viewport::selectItems(const QStringList& bodies, const std::vector<std::pair
   return n;
 }
 
+void Viewport::selectBodies(const QStringList& names) {
+  if (context_.IsNull()) return;
+  context_->ClearSelected(false);
+  for (const auto& [name, obj] : shapes_)
+    if (names.contains(QString::fromStdString(name)) && context_->IsDisplayed(obj)) context_->AddOrRemoveSelected(obj, false);
+  refreshSelectionOverlay();
+  redrawAll();
+  emit selectionChanged();
+}
+
 void Viewport::clearSelection() {
   if (context_.IsNull()) return;
   context_->ClearSelected(false);
