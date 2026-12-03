@@ -1,0 +1,21 @@
+# Live: MODIFY > Draft, Type Parting Line: Edges; click the cut across the
+# right side (the parting line), then both halves of that side; Symmetric,
+# OK: each half tapers in away from the line.
+waitfor tsr.feature.extrude
+wait 600
+click tsr.feature.draft
+waitfor panelOk
+wait 400
+choose type 1                 # Parting Line: Edges
+wait 600
+wclick 20 10 10               # the parting edge (x = 20 mm, z = 10 mm)
+wait 400
+wclick 20 10 15               # the upper half
+wait 400
+wclick 20 10 5                # the lower half
+wait 400
+choose sides 2                # Symmetric
+wait 800
+shot /tmp/live_draft_parting.png
+click panelOk
+wait 800

@@ -300,6 +300,16 @@ TopoDS_Shape draft(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& fa
 TopoDS_Shape draftTwoSides(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, Vec3 pullDir, Vec3 planeOrigin,
                            double angle, double angle2);
 
+// Parting-line draft: each face tilts by `angle` about its own stretch of
+// the parting line (a plane through it, leaning with the line), on the pull
+// side of it; with `bothSides`, faces on the other side tilt by `angle2` the
+// other way. `parting`: edges of the body, or (with `carry`, a sketch's
+// normal) curves carried along it onto the faces, which are split there
+// first. No faces with edges: the faces along them. A face's stretch of the
+// line must lie in one plane.
+TopoDS_Shape draftPartingLine(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& parting,
+                              std::optional<Vec3> carry, Vec3 pullDir, double angle, double angle2, bool bothSides);
+
 // Thicken: faces (of any body) made into a solid wall `thickness` thick,
 // grown along the faces' normals (negative: inward), or half each way when
 // `symmetric`.

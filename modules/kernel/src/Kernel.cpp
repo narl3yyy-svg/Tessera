@@ -60,9 +60,12 @@
 #include <BRepOffsetAPI_DraftAngle.hxx>
 #include <BRepOffset_MakeOffset.hxx>
 #include <BRep_Builder.hxx>
+#include <ElSLib.hxx>
+#include <BRepLib_FindSurface.hxx>
 #include <TopoDS_Compound.hxx>
 #include <TopTools_ListOfShape.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
+#include <BRepAlgoAPI_Splitter.hxx>
 #include <BRepAlgoAPI_Defeaturing.hxx>
 #include <BRepAlgoAPI_Section.hxx>
 #include <BRepFeat_SplitShape.hxx>
@@ -3577,31 +3580,88 @@ TopoDS_Shape deleteFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shap
   return result;
 }
 
+namespace {
+// The picked faces split where `tool` (faces or a surface) crosses them. The
+// cuts come from one section of all the faces together, so cuts that meet on
+// an edge two faces share end at the same point there (cut face by face, a
+// face next to one already cut was left whole). `pieces`: what the picked
+// faces became; `cutEdges`: the new edges.
+struct FaceSplit {
+  TopoDS_Shape shape;
+  std::vector<TopoDS_Shape> pieces;
+  TopoDS_Compound cutEdges;
+  int cuts = 0;
+};
+FaceSplit splitFacesAlong(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& tool,
+                          const char* what) {
+  FaceSplit out;
+  BRep_Builder bb;
+  bb.MakeCompound(out.cutEdges);
+  out.shape = guarded(what, [&]() -> TopoDS_Shape {
+    TopoDS_Compound all;
+    bb.MakeCompound(all);
+    for (const auto& f : faces) bb.Add(all, f);
+    BRepAlgoAPI_Section sec(all, tool, false);
+    sec.Approximation(true);
+    sec.ComputePCurveOn1(true);
+    sec.Build();
+    if (!sec.IsDone()) return body;
+    BRepFeat_SplitShape split(body);
+    for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {
+      TopoDS_Shape face;
+      if (!sec.HasAncestorFaceOn1(e.Current(), face)) continue;
+      split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(face));
+      bb.Add(out.cutEdges, e.Current());
+      ++out.cuts;
+    }
+    if (out.cuts == 0) return body;
+    split.Build();
+    if (!split.IsDone()) return TopoDS_Shape();
+    for (const auto& f : faces) {
+      const TopTools_ListOfShape& now = split.Modified(f);
+      if (now.IsEmpty()) out.pieces.push_back(f);
+      for (const auto& g : now) out.pieces.push_back(g);
+    }
+    return split.Shape();
+  });
+  if (out.cuts == 0) out.pieces = faces;
+  return out;
+}
+
+// A face as big as the body (and more), on a plane.
+TopoDS_Shape planeFaceOver(const TopoDS_Shape& body, const gp_Pln& pln) {
+  Bnd_Box box;
+  BRepBndLib::Add(body, box);
+  const double r = 2 * std::sqrt(box.SquareExtent()) + 1;
+  double u, v;
+  ElSLib::Parameters(pln, gp_Pnt((gp_XYZ(box.CornerMin().XYZ()) + box.CornerMax().XYZ()) / 2), u, v);
+  return BRepBuilderAPI_MakeFace(pln, u - r, u + r, v - r, v + r).Face();
+}
+
+// Curves carried along `dir` right through the body: surfaces to split with.
+TopoDS_Shape sweptThrough(const TopoDS_Shape& body, const TopoDS_Shape& curves, const gp_Dir& dir) {
+  Bnd_Box box;
+  BRepBndLib::Add(body, box);
+  BRepBndLib::Add(curves, box);
+  const double reach = std::sqrt(box.SquareExtent()) + 1;
+  TopoDS_Compound tool;
+  BRep_Builder bb;
+  bb.MakeCompound(tool);
+  gp_Trsf back;
+  back.SetTranslation(gp_Vec(dir) * -reach);
+  for (TopExp_Explorer e(curves, TopAbs_EDGE); e.More(); e.Next())
+    bb.Add(tool, BRepPrimAPI_MakePrism(BRepBuilderAPI_Transform(e.Current(), back, true).Shape(), gp_Vec(dir) * (2 * reach)).Shape());
+  return tool;
+}
+}  // namespace
+
 TopoDS_Shape splitFaces(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, Vec3 normal, Vec3 planeOrigin) {
   if (faces.empty()) throw KernelError("Split Face: select the faces to split");
   const gp_Pln pln(gp_Pnt(planeOrigin.x, planeOrigin.y, planeOrigin.z), gp_Dir(normal.x, normal.y, normal.z));
-  int cuts = 0;
-  TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
-    BRepFeat_SplitShape split(body);
-    for (const auto& f : faces) {
-      BRepAlgoAPI_Section sec(f, pln, false);
-      sec.Approximation(true);
-      sec.ComputePCurveOn1(true);
-      sec.Build();
-      if (!sec.IsDone()) continue;
-      for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {
-        split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(f));
-        ++cuts;
-      }
-    }
-    if (cuts == 0) return body;   // reported below, plainly
-    split.Build();
-    if (!split.IsDone()) return TopoDS_Shape();
-    return split.Shape();
-  });
-  if (cuts == 0) throw KernelError("Split Face: the plane does not cross those faces");
-  if (!isValid(result)) throw KernelError("Split Face: the faces could not be split there");
-  return result;
+  const FaceSplit split = splitFacesAlong(body, faces, planeFaceOver(body, pln), "Split Face");
+  if (split.cuts == 0) throw KernelError("Split Face: the plane does not cross those faces");
+  if (!isValid(split.shape)) throw KernelError("Split Face: the faces could not be split there");
+  return split.shape;
 }
 
 TopoDS_Shape draftTwoSides(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, Vec3 pullDir, Vec3 planeOrigin,
@@ -3681,28 +3741,10 @@ TopoDS_Shape splitFacesByBody(const TopoDS_Shape& body, const std::vector<TopoDS
     }
     tool = c;
   }
-  int cuts = 0;
-  TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
-    BRepFeat_SplitShape split(body);
-    for (const auto& f : faces) {
-      BRepAlgoAPI_Section sec(f, tool, false);
-      sec.Approximation(true);
-      sec.ComputePCurveOn1(true);
-      sec.Build();
-      if (!sec.IsDone()) continue;
-      for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {
-        split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(f));
-        ++cuts;
-      }
-    }
-    if (cuts == 0) return body;
-    split.Build();
-    if (!split.IsDone()) return TopoDS_Shape();
-    return split.Shape();
-  });
-  if (cuts == 0) throw KernelError("Split Face: that body does not cross those faces");
-  if (!isValid(result)) throw KernelError("Split Face: the faces could not be split where that body crosses them");
-  return result;
+  const FaceSplit split = splitFacesAlong(body, faces, tool, "Split Face");
+  if (split.cuts == 0) throw KernelError("Split Face: that body does not cross those faces");
+  if (!isValid(split.shape)) throw KernelError("Split Face: the faces could not be split where that body crosses them");
+  return split.shape;
 }
 
 TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces, const TopoDS_Shape& curves,
@@ -3710,41 +3752,12 @@ TopoDS_Shape splitFacesByCurves(const TopoDS_Shape& body, const std::vector<Topo
   if (faces.empty()) throw KernelError("Split Face: select the faces to split");
   if (curves.IsNull() || !TopExp_Explorer(curves, TopAbs_EDGE).More())
     throw KernelError("Split Face: the sketch has no curves to split with");
-  const gp_Dir dir(dirv.x, dirv.y, dirv.z);
-  Bnd_Box box;
-  BRepBndLib::Add(body, box);
-  BRepBndLib::Add(curves, box);
-  const double reach = std::sqrt(box.SquareExtent()) + 1;
   // The curves swept through the body: the splitting surfaces.
-  TopoDS_Compound tool;
-  BRep_Builder bb;
-  bb.MakeCompound(tool);
-  gp_Trsf back;
-  back.SetTranslation(gp_Vec(dir) * -reach);
-  for (TopExp_Explorer e(curves, TopAbs_EDGE); e.More(); e.Next())
-    bb.Add(tool, BRepPrimAPI_MakePrism(BRepBuilderAPI_Transform(e.Current(), back, true).Shape(), gp_Vec(dir) * (2 * reach)).Shape());
-  int cuts = 0;
-  TopoDS_Shape result = guarded("Split Face", [&]() -> TopoDS_Shape {
-    BRepFeat_SplitShape split(body);
-    for (const auto& f : faces) {
-      BRepAlgoAPI_Section sec(f, tool, false);
-      sec.Approximation(true);
-      sec.ComputePCurveOn1(true);
-      sec.Build();
-      if (!sec.IsDone()) continue;
-      for (TopExp_Explorer e(sec.Shape(), TopAbs_EDGE); e.More(); e.Next()) {
-        split.Add(TopoDS::Edge(e.Current()), TopoDS::Face(f));
-        ++cuts;
-      }
-    }
-    if (cuts == 0) return body;
-    split.Build();
-    if (!split.IsDone()) return TopoDS_Shape();
-    return split.Shape();
-  });
-  if (cuts == 0) throw KernelError("Split Face: the sketch's curves do not cross those faces");
-  if (!isValid(result)) throw KernelError("Split Face: the faces could not be split along those curves");
-  return result;
+  const FaceSplit split =
+      splitFacesAlong(body, faces, sweptThrough(body, curves, gp_Dir(dirv.x, dirv.y, dirv.z)), "Split Face");
+  if (split.cuts == 0) throw KernelError("Split Face: the sketch's curves do not cross those faces");
+  if (!isValid(split.shape)) throw KernelError("Split Face: the faces could not be split along those curves");
+  return split.shape;
 }
 
 TopoDS_Shape splitFacesByCurvesClosest(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& faces,
@@ -3805,6 +3818,187 @@ TopoDS_Shape draft(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& fa
     return d.IsDone() ? d.Shape() : TopoDS_Shape();
   });
   if (!isValid(result)) throw KernelError("Draft: could not tilt those faces by that angle");
+  return result;
+}
+
+TopoDS_Shape draftPartingLine(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& facesIn, const TopoDS_Shape& parting,
+                              std::optional<Vec3> carry, Vec3 pullDir, double angle, double angle2, bool bothSides) {
+  if (parting.IsNull() || !TopExp_Explorer(parting, TopAbs_EDGE).More())
+    throw KernelError("Draft: pick the parting line (edges, or a sketch)");
+  for (double a : {angle, angle2}) {
+    if (std::abs(a) < 1e-9) throw KernelError("Draft: the angles must not be zero");
+    if (std::abs(a) >= 1.5) throw KernelError("Draft: the angles must be less than 85 degrees");
+  }
+  const gp_Dir dir(pullDir.x, pullDir.y, pullDir.z);
+  std::vector<TopoDS_Shape> faces = facesIn;
+  if (faces.empty()) {
+    if (carry) throw KernelError("Draft: select the faces the parting line crosses");
+    // No faces picked: the faces along the parting edges (not those square to the pull).
+    TopTools_IndexedDataMapOfShapeListOfShape owners;
+    TopExp::MapShapesAndAncestors(body, TopAbs_EDGE, TopAbs_FACE, owners);
+    TopTools_MapOfShape seen;
+    for (TopExp_Explorer e(parting, TopAbs_EDGE); e.More(); e.Next()) {
+      const int i = owners.FindIndex(e.Current());
+      if (i == 0) continue;
+      for (const auto& f : owners(i)) {
+        BRepAdaptor_Surface sa(TopoDS::Face(f));
+        if (sa.GetType() == GeomAbs_Plane && std::abs(sa.Plane().Axis().Direction().Dot(dir)) > 0.999) continue;
+        if (seen.Add(f)) faces.push_back(f);
+      }
+    }
+    if (faces.empty()) throw KernelError("Draft: the parting edges are not on this body");
+  }
+  // The parting surface, right through the body: a sketch's curves carried
+  // along its normal, or the plane the picked edges lie in.
+  TopoDS_Shape tool;
+  if (carry) {
+    tool = sweptThrough(body, parting, gp_Dir(carry->x, carry->y, carry->z));
+  } else {
+    Bnd_Box pb;
+    BRepBndLib::Add(parting, pb);
+    const double ptol = std::max(1e-6, 1e-6 * std::sqrt(pb.SquareExtent())) * 100;
+    // Edges all in one straight line lie in many planes: the one leaning
+    // with the line, as near square to the pull as it can be.
+    std::vector<gp_Pnt> pts;
+    for (TopExp_Explorer e(parting, TopAbs_EDGE); e.More(); e.Next()) {
+      BRepAdaptor_Curve c(TopoDS::Edge(e.Current()));
+      for (int k = 0; k <= 4; ++k) pts.push_back(c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 4));
+    }
+    gp_Vec span(pts.front(), pts.back());
+    for (const auto& q : pts)
+      if (gp_Vec(pts.front(), q).Magnitude() > span.Magnitude()) span = gp_Vec(pts.front(), q);
+    bool straight = span.Magnitude() > ptol;
+    for (const auto& q : pts)
+      straight = straight && gp_Vec(pts.front(), q).Crossed(span.Normalized()).Magnitude() < ptol;
+    gp_Pln pln;
+    if (straight) {
+      const gp_Vec t = span.Normalized();
+      const gp_Vec lean = gp_Vec(dir) - t * gp_Vec(dir).Dot(t);
+      if (lean.Magnitude() < 1e-6) throw KernelError("Draft: the parting line runs along the pull direction");
+      pln = gp_Pln(pts.front(), gp_Dir(lean));
+    } else {
+      BRepLib_FindSurface fs(parting, ptol, true);
+      if (!fs.Found()) throw KernelError("Draft: the parting edges must lie in one plane (or use a sketch)");
+      pln = Handle(Geom_Plane)::DownCast(fs.Surface())->Pln();
+    }
+    if (std::abs(pln.Axis().Direction().Dot(dir)) < 0.1)
+      throw KernelError("Draft: the parting edges' plane must not run along the pull direction");
+    tool = planeFaceOver(body, pln);
+  }
+  // The body cut into its parts there (a mould's halves): each face then
+  // meets the cut, not its other half, at the line (tilting one half of a
+  // flat face would tilt the other half with it).
+  TopoDS_Shape parts;
+  std::vector<TopoDS_Shape> pieces;
+  guarded("Draft", [&]() -> TopoDS_Shape {
+    BRepAlgoAPI_Splitter sp;
+    TopTools_ListOfShape args, tools;
+    args.Append(body);
+    tools.Append(tool);
+    sp.SetArguments(args);
+    sp.SetTools(tools);
+    sp.Build();
+    if (sp.HasErrors()) return TopoDS_Shape();
+    parts = sp.Shape();
+    for (const auto& f : faces) {
+      const TopTools_ListOfShape& now = sp.Modified(f);
+      if (!now.IsEmpty()) for (const auto& g : now) pieces.push_back(g);
+      else if (!sp.IsDeleted(f)) pieces.push_back(f);
+    }
+    return parts;
+  });
+  int solids = 0;
+  for (TopExp_Explorer x(parts, TopAbs_SOLID); x.More(); x.Next()) ++solids;
+  if (solids < 2) throw KernelError("Draft: the parting line does not cut the body in two");
+  Bnd_Box box;
+  BRepBndLib::Add(body, box);
+  const double tol = std::max(1e-6, 1e-6 * std::sqrt(box.SquareExtent()));
+  // A piece's stretch of the line: its edges lying on the parting surface.
+  auto onTool = [&](const TopoDS_Edge& e) {
+    BRepAdaptor_Curve c(e);
+    for (double t : {c.FirstParameter(), (c.FirstParameter() + c.LastParameter()) / 2, c.LastParameter()}) {
+      BRepExtrema_DistShapeShape d(BRepBuilderAPI_MakeVertex(c.Value(t)).Vertex(), tool);
+      if (!d.IsDone() || d.Value() > tol * 100) return false;
+    }
+    return true;
+  };
+  struct Tilt {
+    TopoDS_Face face;
+    gp_Dir dir;
+    double angle;
+    gp_Pln neutral;
+  };
+  std::vector<Tilt> tilts;
+  int above = 0;
+  for (const auto& fs : pieces) {
+    const TopoDS_Face f = TopoDS::Face(fs);
+    TopoDS_Compound own;
+    BRep_Builder bb;
+    bb.MakeCompound(own);
+    std::vector<gp_Pnt> pts;
+    for (TopExp_Explorer e(f, TopAbs_EDGE); e.More(); e.Next())
+      if (onTool(TopoDS::Edge(e.Current()))) {
+        bb.Add(own, e.Current());
+        BRepAdaptor_Curve c(TopoDS::Edge(e.Current()));
+        for (int k = 0; k <= 4; ++k) pts.push_back(c.Value(c.FirstParameter() + (c.LastParameter() - c.FirstParameter()) * k / 4));
+      }
+    if (pts.empty()) throw KernelError("Draft: a face does not meet the parting line");
+    // The plane of its stretch of the line (leaning with a straight stretch,
+    // as near square to the pull as it can be).
+    gp_Vec span(pts.front(), pts.back());
+    for (const auto& q : pts)
+      if (gp_Vec(pts.front(), q).Magnitude() > span.Magnitude()) span = gp_Vec(pts.front(), q);
+    if (span.Magnitude() < tol) throw KernelError("Draft: a face's parting line is too short");
+    const gp_Dir t(span);
+    bool straight = true;
+    for (const auto& q : pts) straight = straight && gp_Vec(pts.front(), q).Crossed(gp_Vec(t)).Magnitude() < tol * 100;
+    gp_Dir m;
+    if (straight) {
+      const gp_Vec lean = gp_Vec(dir) - gp_Vec(t) * gp_Vec(dir).Dot(gp_Vec(t));
+      if (lean.Magnitude() < 1e-6) throw KernelError("Draft: a face's parting line runs along the pull direction");
+      m = gp_Dir(lean);
+    } else {
+      BRepLib_FindSurface fs2(own, tol * 100, true);
+      if (!fs2.Found()) throw KernelError("Draft: a face's stretch of the parting line must lie in one plane");
+      m = Handle(Geom_Plane)::DownCast(fs2.Surface())->Axis().Direction();
+      if (std::abs(gp_Vec(m).Dot(gp_Vec(dir))) < 0.1)
+        throw KernelError("Draft: a face's parting line must not run along the pull direction");
+    }
+    if (gp_Vec(m).Dot(gp_Vec(dir)) < 0) m.Reverse();
+    GProp_GProps g;
+    BRepGProp::SurfaceProperties(f, g);
+    if (gp_Vec(pts.front(), g.CentreOfMass()).Dot(gp_Vec(m)) > 0) {
+      tilts.push_back({f, dir, angle, gp_Pln(pts.front(), m)});
+      ++above;
+    } else if (bothSides) {
+      tilts.push_back({f, dir.Reversed(), angle2, gp_Pln(pts.front(), m.Reversed())});
+    }
+  }
+  if (above == 0 && !bothSides) throw KernelError("Draft: no face lies on the pull side of the parting line");
+  // Each part drafted on its own, then the parts joined again.
+  TopoDS_Shape result;
+  for (TopExp_Explorer x(parts, TopAbs_SOLID); x.More(); x.Next()) {
+    const TopoDS_Shape part = x.Current();
+    TopTools_IndexedMapOfShape mine;
+    TopExp::MapShapes(part, TopAbs_FACE, mine);
+    TopoDS_Shape drafted = part;
+    if (std::any_of(tilts.begin(), tilts.end(), [&](const Tilt& t) { return mine.Contains(t.face); })) {
+      drafted = guarded("Draft", [&]() -> TopoDS_Shape {
+        BRepOffsetAPI_DraftAngle d(part);
+        for (const auto& t : tilts) {
+          if (!mine.Contains(t.face)) continue;
+          d.Add(t.face, t.dir, t.angle, t.neutral, false);
+          if (!d.AddDone()) return TopoDS_Shape();
+        }
+        d.Build();
+        return d.IsDone() ? d.Shape() : TopoDS_Shape();
+      });
+      if (drafted.IsNull() || !isValid(drafted))
+        throw KernelError("Draft: a face cannot be tilted about the parting line by that angle");
+    }
+    result = result.IsNull() ? drafted : boolean(BooleanOp::Join, result, drafted);
+  }
+  if (!isValid(result)) throw KernelError("Draft: could not tilt those faces by that angle about the parting line");
   return result;
 }
 

@@ -833,7 +833,14 @@ void CommandDialog::pickPlane(const QString& spec, const QString& label) {
   // Picked: clicks go back to the faces.
   if (planeSelect_ && planeSelect_->isChecked()) planeSelect_->setChecked(false);
 }
-bool CommandDialog::hasEdgesInput() const { return !edgesId_.empty(); }
+bool CommandDialog::hasEdgesInput() const {
+  // Only while an edges field is shown (Draft's parting line is hidden for a Fixed Plane draft).
+  for (const auto& set : edgeSets_) {
+    const InputDef* d = cmd_->def().input(set.id);
+    if (!d || isInputVisible(*d, cmd_->inputs())) return true;
+  }
+  return false;
+}
 std::string CommandDialog::verticesId() const {
   for (const auto& [id, label] : verticesInputs_) {
     const InputDef* d = cmd_->def().input(id);

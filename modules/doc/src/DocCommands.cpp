@@ -4542,12 +4542,32 @@ public:
                                         "faces it only points at.",
                              .type = InputType::Bool, .defaultValue = false, .visibleWhen = "tool=Body"});
     } else if (kind == Kind::Draft) {
-      def_.inputs.push_back(planeChoice("Pull direction (its normal) and neutral plane (where faces keep their size)."));
+      def_.inputs[1].optional = true;   // a parting line on edges: none means the faces along them
+      // The familiar Type: Fixed Plane (faces keep their size where a plane
+      // crosses them) or Parting Line (each face tilts about its own stretch
+      // of a line: body edges, or a sketch's curves carried along its normal).
+      def_.inputs.insert(def_.inputs.begin() + 1, choice("type", "Type", {"Fixed Plane", "Parting Line: Edges", "Parting Line: Sketch"},
+                                   "Fixed Plane: faces keep their size at the plane. Parting Line: each face tilts "
+                                   "about where it meets the line (picked body edges, or a sketch's curves carried "
+                                   "along the sketch's normal onto the faces, which are split there)."));
+      def_.inputs.push_back(planeChoice("Pull direction (its normal) and neutral plane (where faces keep their size; "
+                                        "with a parting line, only its direction counts)."));
+      def_.inputs.push_back({.id = "partingEdges", .label = "Parting line",
+                             .tooltip = "Click the body edges the faces tilt about. No faces picked: the faces along "
+                                        "these edges.",
+                             .type = InputType::Edges, .defaultValue = std::string{}, .optional = true,
+                             .visibleWhen = "type=Parting Line: Edges"});
+      def_.inputs.push_back({.id = "sketch", .label = "Parting sketch",
+                             .tooltip = "Its curves, carried along the sketch's normal, split the faces: the parting line.",
+                             .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true,
+                             .visibleWhen = "type=Parting Line: Sketch"});
       // The familiar Direction: One Side, Two Sides (an angle each side of
       // the neutral plane) or Symmetric (the same angle both sides).
-      def_.inputs.push_back(choice("fixed", "Fixed Edge", {"Plane", "Each face's bottom", "Each face's top"},
-                                   "Plane: faces keep their size at the plane. Each face's bottom / top: each face "
-                                   "keeps its own lowest / highest edge along the pull (faces at different heights)."));
+      InputDef fixed = choice("fixed", "Fixed Edge", {"Plane", "Each face's bottom", "Each face's top"},
+                              "Plane: faces keep their size at the plane. Each face's bottom / top: each face "
+                              "keeps its own lowest / highest edge along the pull (faces at different heights).");
+      fixed.visibleWhen = "type=Fixed Plane|";   // drafts made before Type keep it
+      def_.inputs.push_back(fixed);
       def_.inputs.push_back(choice("sides", "Direction", {"One Side", "Two Sides", "Symmetric"},
                                    "Two Sides / Symmetric: the faces are split at the neutral plane and each half tilts "
                                    "away from it."));
@@ -4565,10 +4585,22 @@ public:
     const Document& doc = docOf(ctx);
     defaultBody(in, doc);
     if (const auto b = doc.body(getString(in, "body"))) {
-      try {
-        in["faces"] = kernel::completeFaceReferences(b->shape, getString(in, "faces"));
-      } catch (const kernel::KernelError& e) {
-        throw CommandError(std::string("Faces: ") + e.what());
+      // A parting-line draft on edges may leave the faces out (those along the edges).
+      const bool facesOptional = kind_ == Kind::Draft && in.count("type") &&
+                                 getString(in, "type") == "Parting Line: Edges" && getString(in, "faces").empty();
+      if (!facesOptional) {
+        try {
+          in["faces"] = kernel::completeFaceReferences(b->shape, getString(in, "faces"));
+        } catch (const kernel::KernelError& e) {
+          throw CommandError(std::string("Faces: ") + e.what());
+        }
+      }
+      if (in.count("partingEdges") && !getString(in, "partingEdges").empty()) {
+        try {
+          in["partingEdges"] = kernel::completeEdgeReferences(b->shape, getString(in, "partingEdges"));
+        } catch (const kernel::KernelError& e) {
+          throw CommandError(std::string("Parting line: ") + e.what());
+        }
       }
     }
   }
@@ -4630,6 +4662,31 @@ public:
         if (getString(in, "flip") == "Flipped") n.Reverse();
         const gp_Pnt o = f.Location();
         const std::string sides = in.count("sides") ? getString(in, "sides") : "One Side";
+        const std::string type = in.count("type") ? getString(in, "type") : std::string("Fixed Plane");
+        if (type != "Fixed Plane") {
+          const double a = getReal(in, "angle");
+          const double a2 = sides == "Two Sides" ? getReal(in, "angle2") : a;
+          TopoDS_Shape line;
+          std::optional<kernel::Vec3> carry;
+          if (type == "Parting Line: Sketch") {
+            const auto rec = sketchFor(doc, in.count("sketch") ? getString(in, "sketch") : std::string());
+            if (!rec) throw CommandError("Parting sketch: there is no sketch to use");
+            const gp_Ax3 frame = doc.planeFrame(rec->plane, rec->offset);
+            line = sketch::curves(sketch::Sketch::fromJson(rec->data), frame);
+            carry = kernel::Vec3{frame.Direction().X(), frame.Direction().Y(), frame.Direction().Z()};
+          } else {
+            const std::string refs = in.count("partingEdges") ? getString(in, "partingEdges") : std::string();
+            if (refs.empty()) throw CommandError("Parting line: click the body edges the faces tilt about");
+            TopoDS_Compound c;
+            BRep_Builder bb;
+            bb.MakeCompound(c);
+            for (const auto& e : kernel::resolveEdges(shape, refs)) bb.Add(c, e);
+            line = c;
+          }
+          doc.replaceBody(name, kernel::draftPartingLine(shape, faces, line, carry, {n.X(), n.Y(), n.Z()}, a, a2,
+                                                         sides != "One Side"));
+          return;
+        }
         const std::string fixed = in.count("fixed") ? getString(in, "fixed") : std::string("Plane");
         const int fixedEdge = fixed == "Each face's bottom" ? 1 : fixed == "Each face's top" ? 2 : 0;
         if (fixedEdge != 0 && sides != "One Side")
