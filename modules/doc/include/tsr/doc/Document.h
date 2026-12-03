@@ -512,7 +512,9 @@ private:
       TopoDS_Shape folded;
     };
     std::vector<StepBody> bodies;
-    std::vector<SketchRecord> sketches;
+    // Shared with the step before when unchanged (a design with many sketches
+    // would otherwise keep a copy of every sketch for every step).
+    std::vector<std::shared_ptr<const SketchRecord>> sketches;
     std::vector<ConstructionPlane> planes;
     std::vector<ConstructionAxis> axes;
     std::vector<ConstructionPoint> points;
@@ -549,6 +551,9 @@ private:
   struct FaceNameEntry {
     Handle(Standard_Transient) keep;
     std::string name;
+    // The face's surface and centre, worked out once (unplaced, forward) and
+    // kept with its name: naming compares new faces with every named face.
+    std::shared_ptr<struct FaceGeometry> geometry;
   };
   std::unordered_map<const void*, FaceNameEntry> faceNames_;
   mutable std::set<std::string> fellBack_;   // names not found while the current feature ran

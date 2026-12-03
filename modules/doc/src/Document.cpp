@@ -21,6 +21,9 @@
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <chrono>
+#include <unordered_map>
+#include <mutex>
+#include <cstdio>
 #include <BRepGProp.hxx>
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
@@ -744,16 +747,39 @@ std::vector<ModelParameter> Document::modelParameters() const {
 }
 
 std::vector<ModelParameter> Document::sketchDimensions(const std::vector<SketchRecord>& sketchList) {
+  // A sketch's named dimensions, remembered by its name and data: a replay
+  // asks for every sketch's at every step, and parsing them again each time
+  // grows with sketches x features.
+  static std::mutex mutex;
+  static std::unordered_map<std::string, std::vector<ModelParameter>> memo;
   std::vector<ModelParameter> out;
   for (const auto& rec : sketchList) {
+    // The key: the name, the data's length and two independent hashes of it
+    // (not the data itself, which would keep a copy of every sketch).
+    std::uint64_t fnv = 1469598103934665603ull;
+    for (unsigned char ch : rec.data) fnv = (fnv ^ ch) * 1099511628211ull;
+    std::string key = rec.name + '\0' + std::to_string(rec.data.size()) + ':' +
+                      std::to_string(std::hash<std::string>{}(rec.data)) + ':' + std::to_string(fnv);
+    {
+      std::lock_guard lock(mutex);
+      if (const auto it = memo.find(key); it != memo.end()) {
+        out.insert(out.end(), it->second.begin(), it->second.end());
+        continue;
+      }
+    }
+    std::vector<ModelParameter> mine;
     try {
       for (const auto& c : sketch::Sketch::fromJson(rec.data).constraints)
         if (!c.name.empty() && !c.driven && sketch::isDimension(c.type)) {
           const bool angle = c.type == sketch::ConstraintType::Angle;
-          out.push_back({c.name, c.expression, rec.name, c.value, angle, angle ? Unit::Degree : Unit::Millimeter, {}, {}});
+          mine.push_back({c.name, c.expression, rec.name, c.value, angle, angle ? Unit::Degree : Unit::Millimeter, {}, {}});
         }
     } catch (const std::exception&) {
     }
+    out.insert(out.end(), mine.begin(), mine.end());
+    std::lock_guard lock(mutex);
+    if (memo.size() > 20000) memo.clear();   // a bound: old sketch versions are not kept forever
+    memo.emplace(std::move(key), std::move(mine));
   }
   return out;
 }
@@ -790,11 +816,12 @@ void Document::nameFeatureParameters(int featureId, const Command& cmd, const In
   std::vector<std::string> taken;
   for (const auto& [k, v] : names) taken.push_back(v);
   bool changed = false;
+  int next = 0;   // the number of the next free "dN", found once (it reads every sketch)
   for (const InputDef& d : cmd.def().inputs) {
     if (d.type != InputType::Real && d.type != InputType::Integer) continue;
     if (names.count(d.id) || !inputs.count(d.id) || !isInputVisible(d, inputs)) continue;
-    names[d.id] = nextDimensionName(taken);
-    taken.push_back(names[d.id]);
+    if (next == 0) next = std::stoi(nextDimensionName(taken).substr(1));
+    names[d.id] = "d" + std::to_string(next++);
     changed = true;
   }
   if (changed) nd->SetString("params", ext(joinNames(names)));
@@ -1993,12 +2020,29 @@ std::string Document::replayContext() const {
 Document::ReplayStep Document::captureStep() const {
   ReplayStep s;
   for (const auto& b : bodies()) s.bodies.push_back({b.name, b.shape, b.sheet, b.flat, b.sheetFolded});
-  s.sketches = sketches();
+  {
+    std::map<std::string, const std::shared_ptr<const SketchRecord>*> was;
+    if (!replaySteps_.empty())
+      for (const auto& r : replaySteps_.back().sketches) was[r->name] = &r;
+    for (auto& rec : sketches()) {
+      const auto it = was.find(rec.name);
+      if (it != was.end() && (*it->second)->data == rec.data && (*it->second)->plane == rec.plane &&
+          (*it->second)->offset == rec.offset)
+        s.sketches.push_back(*it->second);
+      else
+        s.sketches.push_back(std::make_shared<const SketchRecord>(std::move(rec)));
+    }
+  }
   s.planes = planes();
   s.axes = axes();
   s.points = points();
   s.components = components();
-  s.dims = sketchDimensions(s.sketches);
+  {
+    std::vector<SketchRecord> recs;
+    recs.reserve(s.sketches.size());
+    for (const auto& r : s.sketches) recs.push_back(*r);
+    s.dims = sketchDimensions(recs);
+  }
   return s;
 }
 
@@ -2023,7 +2067,12 @@ bool Document::unaffected(const Feature& f, const std::string& key, const Replay
     for (const auto& x : v) n.push_back(x.name);
     return n;
   };
-  if (names(afterThen.sketches) != names(beforeThen.sketches) || names(afterThen.planes) != names(beforeThen.planes) ||
+  auto sketchNames = [](const auto& v) {
+    std::vector<std::string> n;
+    for (const auto& x : v) n.push_back(x->name);
+    return n;
+  };
+  if (sketchNames(afterThen.sketches) != sketchNames(beforeThen.sketches) || names(afterThen.planes) != names(beforeThen.planes) ||
       names(afterThen.axes) != names(beforeThen.axes) || names(afterThen.points) != names(beforeThen.points))
     return false;
   if (afterThen.components.size() != beforeThen.components.size()) return false;
@@ -2056,9 +2105,9 @@ bool Document::unaffected(const Feature& f, const std::string& key, const Replay
         std::none_of(beforeThen.bodies.begin(), beforeThen.bodies.end(), [&](const auto& b) { return b.name == name; }))
       return false;
   for (const auto& r : beforeThen.sketches)
-    if (mentions(text, r.name)) {
-      const auto cur = sketch(r.name);
-      if (!cur || cur->data != r.data || cur->plane != r.plane || cur->offset != r.offset) return false;
+    if (mentions(text, r->name)) {
+      const auto cur = sketch(r->name);
+      if (!cur || cur->data != r->data || cur->plane != r->plane || cur->offset != r->offset) return false;
     }
   for (const auto& p : beforeThen.planes)
     if (mentions(text, p.name)) {
@@ -2091,7 +2140,7 @@ void Document::restoreStep(const ReplayStep& s) {
     addBody(b.name, b.shape);
     if (!b.sheet.empty()) setBodySheet(b.name, b.sheet, b.flat, b.folded);
   }
-  for (const auto& r : s.sketches) setSketch(r);
+  for (const auto& r : s.sketches) setSketch(*r);
   for (const auto& p : s.planes) setPlane(p);
   for (const auto& a : s.axes) setAxis(a);
   for (const auto& p : s.points) setPoint(p);
@@ -2135,35 +2184,60 @@ std::string faceKind(const TopoDS_Face& f) {
   }
 }
 
+// A face's surface, read once: its type and the few numbers that place it.
+// Comparing two of these is what sameSurface does, without building surface
+// adaptors for every pair (naming compares each new face with every named
+// face there was).
+struct SurfaceInfo {
+  GeomAbs_SurfaceType type = GeomAbs_OtherSurface;
+  gp_Ax1 axis;          // plane: its (oriented) normal through its location; others: the axis
+  gp_Pnt point;         // cone: apex; sphere, torus: centre
+  double r1 = 0, r2 = 0;   // radius / semi-angle / major, minor radius
+  gp_Pln plane;
+};
+
+SurfaceInfo surfaceInfo(const TopoDS_Face& f) {
+  BRepAdaptor_Surface s(f, true);
+  SurfaceInfo i;
+  i.type = s.GetType();
+  switch (i.type) {
+    case GeomAbs_Plane: {
+      i.plane = s.Plane();
+      gp_Dir n = i.plane.Axis().Direction();
+      if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      i.axis = gp_Ax1(i.plane.Location(), n);
+      break;
+    }
+    case GeomAbs_Cylinder: i.axis = s.Cylinder().Axis(); i.r1 = s.Cylinder().Radius(); break;
+    case GeomAbs_Cone: i.axis = s.Cone().Axis(); i.point = s.Cone().Apex(); i.r1 = s.Cone().SemiAngle(); break;
+    case GeomAbs_Sphere: i.point = s.Sphere().Location(); i.r1 = s.Sphere().Radius(); break;
+    case GeomAbs_Torus:
+      i.axis = s.Torus().Axis(); i.point = s.Torus().Location();
+      i.r1 = s.Torus().MajorRadius(); i.r2 = s.Torus().MinorRadius();
+      break;
+    default: break;
+  }
+  return i;
+}
+
 // The same surface in space (a face rebuilt on a copy of it): planes with
 // the same normal and offset, cylinders with the same axis and radius ...
-bool sameSurface(const TopoDS_Face& a, const TopoDS_Face& b) {
-  BRepAdaptor_Surface sa(a, true), sb(b, true);
-  if (sa.GetType() != sb.GetType()) return false;
+bool sameSurface(const SurfaceInfo& a, const SurfaceInfo& b) {
+  if (a.type != b.type) return false;
   const double tol = 1e-6;
   auto sameLine = [&](const gp_Ax1& x, const gp_Ax1& y) {
-    return x.Direction().IsParallel(y.Direction(), 1e-9) &&
-           gp_Lin(x).Distance(y.Location()) < tol;
+    return x.Direction().IsParallel(y.Direction(), 1e-9) && gp_Lin(x).Distance(y.Location()) < tol;
   };
-  switch (sa.GetType()) {
-    case GeomAbs_Plane: {
-      gp_Dir na = sa.Plane().Axis().Direction(), nb = sb.Plane().Axis().Direction();
-      if (a.Orientation() == TopAbs_REVERSED) na.Reverse();
-      if (b.Orientation() == TopAbs_REVERSED) nb.Reverse();
-      return na.IsEqual(nb, 1e-9) && std::abs(sa.Plane().Distance(sb.Plane().Location())) < tol;
-    }
-    case GeomAbs_Cylinder:
-      return sameLine(sa.Cylinder().Axis(), sb.Cylinder().Axis()) && std::abs(sa.Cylinder().Radius() - sb.Cylinder().Radius()) < tol;
+  switch (a.type) {
+    case GeomAbs_Plane:
+      return a.axis.Direction().IsEqual(b.axis.Direction(), 1e-9) && std::abs(a.plane.Distance(b.plane.Location())) < tol;
+    case GeomAbs_Cylinder: return sameLine(a.axis, b.axis) && std::abs(a.r1 - b.r1) < tol;
     case GeomAbs_Cone:
-      return sameLine(sa.Cone().Axis(), sb.Cone().Axis()) && sa.Cone().Apex().Distance(sb.Cone().Apex()) < tol &&
-             std::abs(sa.Cone().SemiAngle() - sb.Cone().SemiAngle()) < 1e-9;
-    case GeomAbs_Sphere:
-      return sa.Sphere().Location().Distance(sb.Sphere().Location()) < tol &&
-             std::abs(sa.Sphere().Radius() - sb.Sphere().Radius()) < tol;
+      return sameLine(a.axis, b.axis) && a.point.Distance(b.point) < tol && std::abs(a.r1 - b.r1) < 1e-9;
+    case GeomAbs_Sphere: return a.point.Distance(b.point) < tol && std::abs(a.r1 - b.r1) < tol;
     case GeomAbs_Torus:
-      return sameLine(sa.Torus().Axis(), sb.Torus().Axis()) && sa.Torus().Location().Distance(sb.Torus().Location()) < tol &&
-             std::abs(sa.Torus().MajorRadius() - sb.Torus().MajorRadius()) < tol &&
-             std::abs(sa.Torus().MinorRadius() - sb.Torus().MinorRadius()) < tol;
+      return sameLine(a.axis, b.axis) && a.point.Distance(b.point) < tol && std::abs(a.r1 - b.r1) < tol &&
+             std::abs(a.r2 - b.r2) < tol;
     default:
       return false;
   }
@@ -2182,6 +2256,32 @@ bool before3(const gp_Pnt& a, const gp_Pnt& b) {
   return r(a.Z()) < r(b.Z());
 }
 }  // namespace
+
+// A face's surface description and centre, unplaced and forward; placed()
+// gives them for the face as it sits (its location and orientation).
+struct FaceGeometry {
+  std::optional<SurfaceInfo> info;
+  std::optional<gp_Pnt> centre;
+  static TopoDS_Face base(const TopoDS_Face& f) {
+    return TopoDS::Face(f.Located(TopLoc_Location()).Oriented(TopAbs_FORWARD));
+  }
+  SurfaceInfo placedInfo(const TopoDS_Face& f) {
+    if (!info) info = surfaceInfo(base(f));
+    SurfaceInfo i = *info;
+    if (!f.Location().IsIdentity()) {
+      const gp_Trsf t = f.Location().Transformation();
+      i.axis.Transform(t);
+      i.point.Transform(t);
+      i.plane.Transform(t);
+    }
+    if (i.type == GeomAbs_Plane && f.Orientation() == TopAbs_REVERSED) i.axis.Reverse();
+    return i;
+  }
+  gp_Pnt placedCentre(const TopoDS_Face& f) {
+    if (!centre) centre = faceCentre(base(f));
+    return f.Location().IsIdentity() ? *centre : centre->Transformed(f.Location().Transformation());
+  }
+};
 
 std::string Document::faceName(const TopoDS_Shape& face) const {
   if (face.IsNull()) return {};
@@ -2202,6 +2302,17 @@ void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape
     Handle(Geom_Surface) surface;
     TopLoc_Location loc;
     std::string name;
+    FaceGeometry* geometry = nullptr;          // kept with the face's name
+    mutable std::optional<SurfaceInfo> info;   // placed, worked out when first needed
+    mutable std::optional<gp_Pnt> centre;
+    const SurfaceInfo& surfaceInfo() const {
+      if (!info) info = geometry->placedInfo(face);
+      return *info;
+    }
+    const gp_Pnt& centreOf() const {
+      if (!centre) centre = geometry->placedCentre(face);
+      return *centre;
+    }
   };
   std::vector<Old> old;
   for (const auto& [b, shape] : before) {
@@ -2209,13 +2320,26 @@ void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape
     TopExp::MapShapes(shape, TopAbs_FACE, fs);
     for (int i = 1; i <= fs.Extent(); ++i) {
       const TopoDS_Face f = TopoDS::Face(fs(i));
-      const std::string n = faceName(f);
-      if (n.empty()) continue;
-      Old o{f, nullptr, {}, n};
+      const auto e = faceNames_.find(f.TShape().get());
+      if (e == faceNames_.end() || e->second.name.empty()) continue;
+      if (!e->second.geometry) e->second.geometry = std::make_shared<FaceGeometry>();
+      Old o{f, nullptr, {}, e->second.name, e->second.geometry.get()};
       o.surface = BRep_Tool::Surface(f, o.loc);
-      old.push_back(o);
+      old.push_back(std::move(o));
     }
   }
+  // The named faces by surface type, for the copied-surface match below
+  // (made when first needed: most features never get that far).
+  std::optional<std::map<int, std::vector<const Old*>>> byType;
+  auto ofType = [&](GeomAbs_SurfaceType t) -> const std::vector<const Old*>& {
+    if (!byType) {
+      byType.emplace();
+      for (const auto& o : old) (*byType)[o.surfaceInfo().type].push_back(&o);
+    }
+    static const std::vector<const Old*> none;
+    const auto it = byType->find(t);
+    return it == byType->end() ? none : it->second;
+  };
   const std::string prefix = "f" + std::to_string(featureId) + ":";
   for (const auto& [bname, shape] : bodyShapes()) {
     TopTools_IndexedMapOfShape fs;
@@ -2245,12 +2369,18 @@ void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape
         // Rebuilt on a copy of the surface: only a face whose name is gone
         // (another face in the same plane is not this one).
         double best = 1e300;
-        const gp_Pnt c = faceCentre(f);
-        for (const auto& o : old)
-          if (!used.count(o.name) && sameSurface(f, o.face))
-            if (const double d = c.Distance(faceCentre(o.face)); d < best) {
-              best = d;
-              match = &o;
+        const SurfaceInfo mine = surfaceInfo(f);
+        std::optional<gp_Pnt> c;
+        // In the order `old` has them, as before: the first nearest wins.
+        if (mine.type == GeomAbs_Plane || mine.type == GeomAbs_Cylinder || mine.type == GeomAbs_Cone ||
+            mine.type == GeomAbs_Sphere || mine.type == GeomAbs_Torus)
+          for (const Old* o : ofType(mine.type))
+            if (sameSurface(mine, o->surfaceInfo()) && !used.count(o->name)) {
+              if (!c) c = faceCentre(f);
+              if (const double d = c->Distance(o->centreOf()); d < best) {
+                best = d;
+                match = o;
+              }
             }
       }
       if (match) inherit[match->name].push_back(f);
@@ -2261,7 +2391,14 @@ void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape
       used.insert(name);
     };
     auto byPlace = [](std::vector<TopoDS_Face>& v) {
-      std::sort(v.begin(), v.end(), [](const TopoDS_Face& a, const TopoDS_Face& b) { return before3(faceCentre(a), faceCentre(b)); });
+      if (v.size() < 2) return;
+      // Each centre once (an area integral), not once per comparison.
+      std::vector<std::pair<gp_Pnt, TopoDS_Face>> keyed;
+      keyed.reserve(v.size());
+      for (const auto& f : v) keyed.emplace_back(faceCentre(f), f);
+      // std::sort, as before: the same comparisons give the same order, so names do not change.
+      std::sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return before3(a.first, b.first); });
+      for (size_t k = 0; k < v.size(); ++k) v[k] = keyed[k].second;
     };
     for (auto& [name, faces] : inherit) {
       byPlace(faces);
@@ -2287,6 +2424,25 @@ void Document::nameFaces(int featureId, const std::map<std::string, TopoDS_Shape
 }
 
 void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
+  // TSR_PROFILE=1: where a recompute's time goes, printed to stderr.
+  const bool profile = std::getenv("TSR_PROFILE") != nullptr;
+  std::map<std::string, double> phase;
+  auto clock = [] { return std::chrono::steady_clock::now(); };
+  auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+  const auto recomputeStart = clock();
+  struct Report {
+    bool on;
+    std::map<std::string, double>& phase;
+    std::chrono::steady_clock::time_point start;
+    ~Report() {
+      if (!on) return;
+      const double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+      std::fprintf(stderr, "recompute %.1f ms:", total);
+      for (const auto& [k, v] : phase) std::fprintf(stderr, " %s %.1f", k.c_str(), v);
+      std::fprintf(stderr, "\n");
+    }
+  } report{profile, phase, recomputeStart};
+  auto t0 = clock();
   pruneFaceNames();
   requireTransaction("recompute");
   for (int tag : {kBodiesTag, kSketchesTag, kPlanesTag, kAxesTag, kPointsTag, kComponentsTag})
@@ -2324,6 +2480,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     }
   }
   replayContext_ = context;
+  if (profile) phase["prefix"] += ms(t0, clock());
   // The last replay, for features after the change that need no rebuilding.
   const bool everything = fullReplay || (full && *full && *full != '0');   // TSR_FULL_REPLAY: no reuse at all
   const std::vector<ReplayStep> previous = everything ? std::vector<ReplayStep>() : replaySteps_;
@@ -2344,8 +2501,10 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
     // Worked out now, with the sketches the features before it made.
     evaluated[i].reset();
     early[i].clear();
+    t0 = clock();
     keys[i] = replayKey(f, currentParams(), evaluated[i], early[i]);
     if (evaluated[i] && *evaluated[i] != f.inputs) nd->SetString("inputs", ext(toJson(*evaluated[i]).dump()));
+    if (profile) phase["keys"] += ms(t0, clock());
     std::string error = early[i];
     pendingTools_.clear();
     if (f.rolledBack) {   // after the history marker
@@ -2370,10 +2529,12 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
       if (stringOf(nd, "error") != "") nd->SetString("error", ext(""));
       ++skipped;
     } else {
+      t0 = clock();
       const auto before = bodyShapes();
       fellBack_.clear();
       rebuilt.insert(f.name);
       const auto started = std::chrono::steady_clock::now();
+      if (profile) phase["bodyShapes"] += ms(t0, clock());
       if (!f.suppressed && error.empty()) {
         try {
           registry.find(f.commandId)->apply(*evaluated[i], *this);
@@ -2385,22 +2546,29 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
           error = "geometry kernel failure";
         }
       }
+      if (profile) phase["apply"] += ms(started, clock());
+      t0 = clock();
       if (error.empty() && !f.suppressed) nameFaces(f.id, before);
+      if (profile) phase["nameFaces"] += ms(t0, clock());
       featureMs_[f.id] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
       {
         const std::string warning = error.empty() && !fellBack_.empty() ? kFellBackWarning : std::string();
         if (stringOf(nd, "warning") != warning) nd->SetString("warning", ext(warning));
       }
+      t0 = clock();
       if (error.empty() && !f.suppressed && !f.component.empty()) addNewBodiesTo(f.component, before);
       effects_[f.id] = error.empty() ? effectOf(before, bodyShapes()) : FeatureEffect{};
+      if (profile) phase["effect"] += ms(t0, clock());
       if (error.empty()) effects_[f.id].tools = pendingTools_;
       if (stringOf(nd, "error") != error) nd->SetString("error", ext(error));
     }
+    t0 = clock();
     ReplayStep step = captureStep();
     step.key = keys[i];
     step.effect = effects_[f.id];
     step.error = error;
     replaySteps_.push_back(std::move(step));
+    if (profile) phase["captureStep"] += ms(t0, clock());
   }
   lastReused_ = static_cast<int>(reuse);
   lastReplayed_ = static_cast<int>(fs.size() - reuse) - skipped;

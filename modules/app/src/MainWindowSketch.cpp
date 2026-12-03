@@ -57,17 +57,32 @@ QString qs(const std::string& s) { return QString::fromStdString(s); }
 bool MainWindow::sketchVisible(const std::string& name) const {
   if (auto it = sketchVisibility_.find(name); it != sketchVisibility_.end()) return it->second;
   // Default: hidden once a later feature uses it (the profile became solid).
+  if (usedSketchesNow_) return !usedSketchesNow_->count(name);
+  return !usedSketches().count(name);
+}
+
+// The sketches a working feature takes as its sketch, path or a section.
+std::set<std::string> MainWindow::usedSketches() const {
+  std::set<std::string> used;
   for (const auto& f : session_.document().features()) {
     if (!f.error.empty() || f.suppressed) continue;
     for (const char* key : {"sketch", "path"})
       if (auto it = f.inputs.find(key); it != f.inputs.end())
-        if (auto s = std::get_if<std::string>(&it->second); s && *s == name) return false;
+        if (auto s = std::get_if<std::string>(&it->second)) used.insert(*s);
     if (auto it = f.inputs.find("sections"); it != f.inputs.end())
       if (auto s = std::get_if<std::string>(&it->second))
-        for (const auto& part : QString::fromStdString(*s).split(QLatin1Char(';')))
-          if (part.toStdString() == name) return false;
+        for (const auto& part : QString::fromStdString(*s).split(QLatin1Char(';'))) used.insert(part.toStdString());
   }
-  return true;
+  return used;
+}
+
+// While one lives, sketchVisible() reads the used sketches found once, not
+// for every sketch (reading the features parses all of them).
+MainWindow::UsedSketchesScope::UsedSketchesScope(const MainWindow& w) : w_(w), outer_(w.usedSketchesNow_.has_value()) {
+  if (!outer_) w_.usedSketchesNow_ = w_.usedSketches();
+}
+MainWindow::UsedSketchesScope::~UsedSketchesScope() {
+  if (!outer_) w_.usedSketchesNow_.reset();
 }
 
 // ---------------------------------------------------------------------------

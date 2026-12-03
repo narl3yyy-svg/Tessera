@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <vector>
 
 class QTabWidget;
@@ -335,6 +336,7 @@ private:
   // Each body as it was before the open command (for an edited feature: before
   // that feature). Edge and face picks are made on these, never on the preview.
   std::map<std::string, TopoDS_Shape> shapesBeforeCommand_;
+  std::map<std::string, std::pair<TopoDS_Shape, double>> bodyVolumes_;   // Browser tooltips: shape and its volume (mm³)
   int editingFeature_ = -1;
   TopoDS_Shape originalShape(const QString& body) const;
   TopoDS_Shape toOriginal(const QString& body, const TopoDS_Shape& picked) const;
@@ -344,6 +346,17 @@ private:
   bool showingOriginal_ = false;
   std::vector<TopoDS_Shape> pickedFaces() const;   // the Real input the arrow drives, empty when none
   bool sketchVisible(const std::string& name) const;
+  std::set<std::string> usedSketches() const;
+  mutable std::optional<std::set<std::string>> usedSketchesNow_;
+  std::map<std::string, std::pair<size_t, bool>> sketchLocked_;   // Browser lock icons: sketch data hash, fully defined
+  struct UsedSketchesScope {
+    explicit UsedSketchesScope(const MainWindow& w);
+    ~UsedSketchesScope();
+    UsedSketchesScope(const UsedSketchesScope&) = delete;
+    UsedSketchesScope& operator=(const UsedSketchesScope&) = delete;
+    const MainWindow& w_;
+    bool outer_;
+  };
   bool maybeSave();
   bool saveAs();
   bool saveTo(const QString& path);

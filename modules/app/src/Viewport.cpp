@@ -36,6 +36,8 @@
 #include <HLRBRep_PolyHLRToShape.hxx>
 #include <HLRBRep_PolyAlgo.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
+#include <chrono>
+#include <cstdio>
 #include <TopLoc_Location.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
@@ -1483,78 +1485,79 @@ void Viewport::setBodyOverrides(const std::map<std::string, TopoDS_Shape>& shape
   if (!context_.IsNull()) rebuild();
 }
 
+// What a body's display object depends on besides its shape: when neither
+// changed, rebuild() keeps the object (its triangulation, presentation and
+// selection structures) instead of making it again.
+std::string Viewport::bodyLook(const doc::Body& b) const {
+  std::string k;
+  k.reserve(96);
+  k += std::to_string(static_cast<int>(style_));
+  k += ghosted_ ? 'g' : '-';
+  k += dimmed_.count(b.name) ? 'd' : '-';
+  if (auto o = opacity_.find(b.name); o != opacity_.end()) k += "o" + std::to_string(o->second);
+  if (sectionOn_ && !clip_.IsNull()) k += "c" + std::to_string(reinterpret_cast<std::uintptr_t>(clip_.get()));
+  k += "|" + b.color;
+  for (const auto& [ref, colour] : b.faceColors) k += "|" + ref + "=" + colour;
+  if (auto t = textures_.find(b.name); t != textures_.end() && !t->second.image.isNull())
+    k += "t" + std::to_string(t->second.image.cacheKey()) + ":" + std::to_string(t->second.repeat);
+  k += "e" + std::to_string(themeColors().edges.rgba()) + "w" + std::to_string(wireColour(style_).rgba());
+  return k;
+}
+
 void Viewport::rebuild() {
-  // Keep selection by name across rebuilds.
+  static const bool profile = std::getenv("TSR_PROFILE") != nullptr;
+  const auto started = std::chrono::steady_clock::now();
+  // Keep selection by name across rebuilds. Sub-shape picks are dropped, as
+  // they were when every object was made anew.
   const QStringList selected = selectedBodies();
-  for (auto& [name, shape] : shapes_) context_->Remove(shape, false);
-  shapes_.clear();
+  context_->ClearSelected(false);
   for (auto& o : edgeOverlays_) context_->Remove(o, false);
   edgeOverlays_.clear();
   clearHlr();
   texturedShown_ = 0;
 
+  // The objects of bodies gone, or whose shape or look changed, are removed;
+  // the rest are kept as they are.
+  std::map<std::string, Handle(AIS_Shape)> kept;
+  std::map<std::string, std::string> looks;
+  for (const auto& b : bodies_) {
+    const auto ov = overrides_.find(b.name);
+    const TopoDS_Shape& shown = ov != overrides_.end() ? ov->second : b.shape;
+    auto it = shapes_.find(b.name);
+    auto was = shownLooks_.find(b.name);
+    std::string look = bodyLook(b);
+    if (it != shapes_.end() && was != shownLooks_.end() && was->second.first.IsEqual(shown) &&
+        was->second.second == look && !kept.count(b.name)) {
+      kept[b.name] = it->second;
+      shapes_.erase(it);
+    }
+    looks[b.name] = std::move(look);
+  }
+  for (auto& [name, shape] : shapes_) context_->Remove(shape, false);
+  shapes_.clear();
+  shownLooks_.clear();
+
+  size_t made = 0;
   for (const auto& b : bodies_) {
     const auto ov = overrides_.find(b.name);
     const TopoDS_Shape shown = ov != overrides_.end() ? ov->second : b.shape;
-    // Bodies with coloured faces draw through AIS_ColoredShape; the rest as before.
-    Handle(AIS_ColoredShape) coloured = b.faceColors.empty() ? Handle(AIS_ColoredShape)() : new AIS_ColoredShape(shown);
-    Handle(AIS_Shape) s = coloured.IsNull() ? new AIS_Shape(shown) : Handle(AIS_Shape)(coloured);
-    s->SetMaterial(bodyMaterial());
-    if (!b.color.empty()) {
-      // Appearance: the body's own colour and finish.
-      Graphic3d_MaterialAspect m;
-      if (appearanceMaterial(b.color, m)) s->SetMaterial(m);
+    Handle(AIS_Shape) s;
+    if (auto k = kept.find(b.name); k != kept.end()) {
+      s = k->second;
+      if (auto t = textures_.find(b.name); t != textures_.end() && !t->second.image.isNull()) ++texturedShown_;
+    } else {
+      s = makeBodyObject(b, shown);
+      ++made;
     }
-    if (ghosted_) s->SetTransparency(0.78);
-    else if (dimmed_.count(b.name)) s->SetTransparency(0.7);
-    else if (auto o = opacity_.find(b.name); o != opacity_.end() && o->second < 1) s->SetTransparency(1 - o->second);
-    if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
-    applyStyle(s);
-    // A texture: the image over each face (on a white base so its colours stay true).
-    if (auto t = textures_.find(b.name); t != textures_.end() && !t->second.image.isNull()) {
-      const QImage img = t->second.image.convertToFormat(QImage::Format_RGBA8888);
-      Handle(Image_PixMap) pix = new Image_PixMap();
-      if (pix->InitTrash(Image_Format_RGBA, img.width(), img.height())) {
-        for (int y = 0; y < img.height(); ++y)
-          std::memcpy(pix->ChangeRow(y), img.constScanLine(y), static_cast<size_t>(img.width()) * 4);
-        Handle(Graphic3d_Texture2D) tex = new Graphic3d_Texture2D(pix);
-        tex->EnableModulate();
-        tex->EnableRepeat();
-        Graphic3d_MaterialAspect white = s->Attributes()->ShadingAspect()->Material();
-        white.SetColor(Quantity_NOC_WHITE);
-        s->SetMaterial(white);
-        s->Attributes()->SetupOwnShadingAspect();
-        const Handle(Graphic3d_AspectFillArea3d)& fill = s->Attributes()->ShadingAspect()->Aspect();
-        fill->SetTextureMap(tex);
-        fill->SetTextureMapOn();
-        s->SetTextureRepeatUV(gp_Pnt2d(t->second.repeat, t->second.repeat));
-        ++texturedShown_;
-      }
-    }
-    // Appearance on single faces, over the body's own (same finish, edges kept).
-    if (!coloured.IsNull())
-      for (const auto& [ref, colour] : b.faceColors) {
-        Graphic3d_MaterialAspect m;
-        if (!appearanceMaterial(colour, m)) continue;
-        const Quantity_Color base = m.DiffuseColor();
-        try {
-          for (const auto& f : kernel::resolveFaces(shown, ref)) {
-            Handle(AIS_ColoredDrawer) dr = coloured->CustomAspects(f);
-            dr->SetShadingAspect(new Prs3d_ShadingAspect());
-            dr->ShadingAspect()->SetMaterial(m);
-            dr->ShadingAspect()->SetColor(base);
-            dr->SetFaceBoundaryDraw(s->Attributes()->FaceBoundaryDraw());
-            if (s->Attributes()->HasOwnFaceBoundaryAspect()) dr->SetFaceBoundaryAspect(s->Attributes()->FaceBoundaryAspect());
-          }
-        } catch (const std::exception&) {   // the face is not there (a preview changed it)
-        }
-      }
     shapes_[b.name] = s;
+    shownLooks_[b.name] = {shown, looks[b.name]};
     // Under a surface analysis the coloured meshes stand in for the bodies.
     if (!hidden_[b.name] && (analysis_.kind == AnalysisKind::None || analysis_.kind == AnalysisKind::Isocurve)) {
-      context_->Display(s, isWireframe(style_) ? AIS_WireFrame : AIS_Shaded, 0, false);
+      if (!context_->IsDisplayed(s)) context_->Display(s, isWireframe(style_) ? AIS_WireFrame : AIS_Shaded, 0, false);
       if (selected.contains(QString::fromStdString(b.name))) context_->AddOrRemoveSelected(s, false);
-      addEdgeOverlays(ov != overrides_.end() ? ov->second : b.shape);
+      addEdgeOverlays(shown);
+    } else if (context_->IsDisplayed(s)) {
+      context_->Erase(s, false);
     }
   }
   updateHlr();
@@ -1566,6 +1569,69 @@ void Viewport::rebuild() {
     fitAll();
   }
   redrawAll();
+  if (profile)
+    std::fprintf(stderr, "viewport rebuild %.1f ms (%zu bodies, %zu made)\n",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count(),
+                 bodies_.size(), made);
+}
+
+// A body's display object: its material, appearance, transparency, section
+// clip, style, texture and face colours.
+Handle(AIS_Shape) Viewport::makeBodyObject(const doc::Body& b, const TopoDS_Shape& shown) {
+  // Bodies with coloured faces draw through AIS_ColoredShape; the rest as before.
+  Handle(AIS_ColoredShape) coloured = b.faceColors.empty() ? Handle(AIS_ColoredShape)() : new AIS_ColoredShape(shown);
+  Handle(AIS_Shape) s = coloured.IsNull() ? new AIS_Shape(shown) : Handle(AIS_Shape)(coloured);
+  s->SetMaterial(bodyMaterial());
+  if (!b.color.empty()) {
+    // Appearance: the body's own colour and finish.
+    Graphic3d_MaterialAspect m;
+    if (appearanceMaterial(b.color, m)) s->SetMaterial(m);
+  }
+  if (ghosted_) s->SetTransparency(0.78);
+  else if (dimmed_.count(b.name)) s->SetTransparency(0.7);
+  else if (auto o = opacity_.find(b.name); o != opacity_.end() && o->second < 1) s->SetTransparency(1 - o->second);
+  if (sectionOn_ && !clip_.IsNull()) s->AddClipPlane(clip_);
+  applyStyle(s);
+  // A texture: the image over each face (on a white base so its colours stay true).
+  if (auto t = textures_.find(b.name); t != textures_.end() && !t->second.image.isNull()) {
+    const QImage img = t->second.image.convertToFormat(QImage::Format_RGBA8888);
+    Handle(Image_PixMap) pix = new Image_PixMap();
+    if (pix->InitTrash(Image_Format_RGBA, img.width(), img.height())) {
+      for (int y = 0; y < img.height(); ++y)
+        std::memcpy(pix->ChangeRow(y), img.constScanLine(y), static_cast<size_t>(img.width()) * 4);
+      Handle(Graphic3d_Texture2D) tex = new Graphic3d_Texture2D(pix);
+      tex->EnableModulate();
+      tex->EnableRepeat();
+      Graphic3d_MaterialAspect white = s->Attributes()->ShadingAspect()->Material();
+      white.SetColor(Quantity_NOC_WHITE);
+      s->SetMaterial(white);
+      s->Attributes()->SetupOwnShadingAspect();
+      const Handle(Graphic3d_AspectFillArea3d)& fill = s->Attributes()->ShadingAspect()->Aspect();
+      fill->SetTextureMap(tex);
+      fill->SetTextureMapOn();
+      s->SetTextureRepeatUV(gp_Pnt2d(t->second.repeat, t->second.repeat));
+      ++texturedShown_;
+    }
+  }
+  // Appearance on single faces, over the body's own (same finish, edges kept).
+  if (!coloured.IsNull())
+    for (const auto& [ref, colour] : b.faceColors) {
+      Graphic3d_MaterialAspect m;
+      if (!appearanceMaterial(colour, m)) continue;
+      const Quantity_Color base = m.DiffuseColor();
+      try {
+        for (const auto& f : kernel::resolveFaces(shown, ref)) {
+          Handle(AIS_ColoredDrawer) dr = coloured->CustomAspects(f);
+          dr->SetShadingAspect(new Prs3d_ShadingAspect());
+          dr->ShadingAspect()->SetMaterial(m);
+          dr->ShadingAspect()->SetColor(base);
+          dr->SetFaceBoundaryDraw(s->Attributes()->FaceBoundaryDraw());
+          if (s->Attributes()->HasOwnFaceBoundaryAspect()) dr->SetFaceBoundaryAspect(s->Attributes()->FaceBoundaryAspect());
+        }
+      } catch (const std::exception&) {   // the face is not there (a preview changed it)
+      }
+    }
+  return s;
 }
 
 void Viewport::setBodyVisible(const QString& name, bool visible) {

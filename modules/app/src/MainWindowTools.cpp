@@ -1070,13 +1070,15 @@ QDialog* MainWindow::openMotionStudy() {
   }
   const Unit u = lengthUnit();
   auto isSlide = [](const doc::Feature& f) { return doc::Session::jointMotionInput(f) == "slide"; };
-  auto shown = [&](const doc::Feature& f, double internal) {
+  // By value: these are copied into the panel's callbacks, which run after
+  // this function has returned.
+  auto shown = [u, isSlide](const doc::Feature& f, double internal) {
     return isSlide(f) ? fromInternal(internal, u) : internal * 180.0 / M_PI;
   };
-  auto stored = [&](const doc::Feature& f, double display) {
+  auto stored = [u, isSlide](const doc::Feature& f, double display) {
     return isSlide(f) ? toInternal(display, u) : display * M_PI / 180.0;
   };
-  auto current = [&](const doc::Feature& f) {
+  auto current = [](const doc::Feature& f) {
     const auto it = f.inputs.find(doc::Session::jointMotionInput(f));
     return it != f.inputs.end() && std::holds_alternative<double>(it->second) ? std::get<double>(it->second) : 0.0;
   };

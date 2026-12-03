@@ -1873,6 +1873,7 @@ void MainWindow::showTimelineMenu(int index, const QPoint& globalPos) {
 
 // ---------------------------------------------------------------------------
 void MainWindow::refresh() {
+  const UsedSketchesScope usedOnce(*this);
   doc::Document& d = session_.document();
   followKeptSection();   // opened, undone: the design's own section analysis
   const QString name = session_.path() ? QFileInfo(qs(session_.path()->string())).completeBaseName() : tr("Untitled");
@@ -2451,6 +2452,7 @@ void MainWindow::toggleSelectedVisibility() {
 }
 
 void MainWindow::refreshBrowser(const QString& docName) {
+  const UsedSketchesScope usedOnce(*this);
   const QSignalBlocker block(browser_);
   doc::Document& d = session_.document();
   browser_->clear();
@@ -2511,9 +2513,17 @@ void MainWindow::refreshBrowser(const QString& docName) {
   const auto bodies = d.bodies();
   auto* bodiesItem = new QTreeWidgetItem(root, {tr("Bodies (%1)").arg(bodies.size())});
   bodiesItem->setIcon(0, icon(QStringLiteral("box")));
+  // The volumes for the tooltips, kept from the last refresh while a body's
+  // shape is the same (working them out again for every body on every change
+  // was most of the cost of an edit in a design of many bodies).
+  std::map<std::string, std::pair<TopoDS_Shape, double>> volumes;
   for (const auto& b : bodies) {
     const QString n = qs(b.name);
-    const double v = kernel::massProperties(b.shape).volume * 1000.0; // cm³ -> mm³
+    auto known = bodyVolumes_.find(b.name);
+    const double v = known != bodyVolumes_.end() && known->second.first.IsEqual(b.shape)
+                         ? known->second.second
+                         : kernel::massProperties(b.shape).volume * 1000.0; // cm³ -> mm³
+    volumes[b.name] = {b.shape, v};
     auto* it = new QTreeWidgetItem(bodiesItem, {qs(b.display)});
     it->setFlags(it->flags() | Qt::ItemIsEditable);   // click again (or F2) to rename
     it->setToolTip(0, tr("Volume %1 mm³").arg(v, 0, 'g', 6));
@@ -2521,6 +2531,7 @@ void MainWindow::refreshBrowser(const QString& docName) {
     it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
     it->setCheckState(0, viewport_->isBodyVisible(n) ? Qt::Checked : Qt::Unchecked);
   }
+  bodyVolumes_ = std::move(volumes);
 
   // What each component owns besides its bodies: the sketches and the
   // construction geometry made while it was active (as in the familiar
@@ -2538,12 +2549,19 @@ void MainWindow::refreshBrowser(const QString& docName) {
     auto* it = new QTreeWidgetItem(parent, {n});
     it->setFlags(it->flags() | Qt::ItemIsEditable);
     // Fully defined sketches show a lock, as in the familiar Browser.
+    // Solved once per version of the sketch, not on every refresh.
+    const size_t key = std::hash<std::string>{}(s.data) ^ s.data.size();
     bool locked = false;
-    try {
-      auto sketchCopy = sketch::Sketch::fromJson(s.data);
-      const auto r = sketch::solve(sketchCopy);
-      locked = r.ok && r.dof == 0 && !sketchCopy.entities.empty();
-    } catch (const std::exception&) {
+    if (auto known = sketchLocked_.find(s.name); known != sketchLocked_.end() && known->second.first == key) {
+      locked = known->second.second;
+    } else {
+      try {
+        auto sketchCopy = sketch::Sketch::fromJson(s.data);
+        const auto r = sketch::solve(sketchCopy);
+        locked = r.ok && r.dof == 0 && !sketchCopy.entities.empty();
+      } catch (const std::exception&) {
+      }
+      sketchLocked_[s.name] = {key, locked};
     }
     it->setIcon(0, icon(locked ? QStringLiteral("sketch-locked") : QStringLiteral("sketch")));
     it->setData(0, kSketchLockedRole, locked);

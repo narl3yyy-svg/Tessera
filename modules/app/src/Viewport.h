@@ -444,6 +444,10 @@ private:
   std::vector<Handle(AIS_InteractiveObject)> canvasObjects_;
   void showCanvases();
   std::map<std::string, Handle(AIS_Shape)> shapes_;
+  // What each object in shapes_ was made from: the shape and bodyLook().
+  std::map<std::string, std::pair<TopoDS_Shape, std::string>> shownLooks_;
+  std::string bodyLook(const doc::Body& b) const;
+  Handle(AIS_Shape) makeBodyObject(const doc::Body& b, const TopoDS_Shape& shown);
   std::map<std::string, bool> hidden_;
   std::map<std::string, TopoDS_Shape> overrides_;
 
