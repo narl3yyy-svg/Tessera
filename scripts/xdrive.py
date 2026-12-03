@@ -78,6 +78,16 @@ if not dpy:
 GEOM = sys.argv[1]
 
 
+def shot_path(p):
+    # Screenshots named under /tmp go to $LIVE_SHOT_DIR when it is set (the
+    # tests set it to a folder in the build), so test runs leave /tmp clean.
+    d = os.environ.get("LIVE_SHOT_DIR")
+    if d and os.path.abspath(p).startswith("/tmp/"):
+        os.makedirs(d, exist_ok=True)
+        return os.path.join(d, os.path.basename(p))
+    return os.path.abspath(p)
+
+
 def geometry(timeout=5.0):
     end = time.time() + timeout
     while True:
@@ -461,7 +471,7 @@ def main():
         elif cmd == "type":
             type_text(rest)
         elif cmd == "shot":
-            path = os.path.abspath(a[0])
+            path = shot_path(a[0])
             with open(GEOM + ".shot", "w") as f:
                 f.write(path)
             end = time.time() + 5
@@ -495,8 +505,8 @@ def main():
             vx, vy, vw, vh = g["viewport"]
             wx, wy = g["window"][0], g["window"][1]
             box = (vx - wx, vy - wy, vx - wx + vw, vy - wy + vh)
-            im1 = Image.open(a[0]).convert("RGB").crop(box)
-            im2 = Image.open(a[1]).convert("RGB").crop(box)
+            im1 = Image.open(shot_path(a[0])).convert("RGB").crop(box)
+            im2 = Image.open(shot_path(a[1])).convert("RGB").crop(box)
             diff = ImageChops.difference(im1, im2).convert("L").point(lambda v: 255 if v > 24 else 0)
             count = diff.histogram()[255]
             if count < int(a[2]):

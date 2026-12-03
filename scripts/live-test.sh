@@ -20,6 +20,7 @@ drive="$(realpath "$1")"
 setup="${2:+$(realpath "$2")}"
 check="${3:+$(realpath "$3")}"
 work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT   # the app's log is printed on failure before this
 cat > "$work/session.sh" <<INNER
 #!/bin/bash
 cd "$here"

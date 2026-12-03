@@ -564,8 +564,12 @@ endif()
 # No test reads or writes the user's own settings (~/.config) or material
 # library (~/.local/share): each runs with private ones in the build tree,
 # so it starts from the defaults.
+# Tests keep their temporary files and screenshots in the build, not /tmp.
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/test-tmp)
 get_property(_tsr_tests DIRECTORY PROPERTY TESTS)
 foreach(_t IN LISTS _tsr_tests)
+  set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "TMPDIR=${CMAKE_CURRENT_BINARY_DIR}/test-tmp")
+  set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "LIVE_SHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/live-shots")
   set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-config")
   set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT "TESSERA_MATERIALS=${CMAKE_CURRENT_BINARY_DIR}/test-materials.json")
 endforeach()
