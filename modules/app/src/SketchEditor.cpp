@@ -269,7 +269,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::MidpointLine: emit message(tr("Midpoint Line: click the middle, then one end; the line runs as far the other way.")); break;
     case Tool::ThreePointCircle: emit message(tr("3-Point Circle: click three points on the circle.")); break;
     case Tool::ThreePointArc: emit message(tr("3-Point Arc: click the start, the end, then a point the arc passes through.")); break;
-    case Tool::ControlSpline: emit message(tr("Control Point Spline: click the points of its frame; Enter or double-click finishes, Esc throws it away.")); break;
+    case Tool::ControlSpline: emit message(tr("Control Point Spline: click the points of its frame; Enter or double-click finishes, the first point again closes it, Esc throws it away.")); break;
     case Tool::Conic: emit message(tr("Conic Curve: click the start, the end, then the vertex where its end tangents meet (type a rho, 0.5 otherwise; double-click the curve to change it).")); break;
     case Tool::TangentArc: emit message(tr("Tangent Arc: click the end of a line or arc, then where the arc ends. Each arc carries on from the last.")); break;
     case Tool::TwoTangentCircle: emit message(tr("2-Tangent Circle: click two lines, then place the circle.")); break;
@@ -1964,8 +1964,7 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
     case Tool::Spline: {
       const Pick p = pickPoint(x, y);
       // Clicking the first point again closes the curve.
-      if (tool_ == Tool::Spline && steps_.size() >= 3 &&
-          std::hypot(p.x - steps_.front().x, p.y - steps_.front().y) < tolerance()) {
+      if (steps_.size() >= 3 && std::hypot(p.x - steps_.front().x, p.y - steps_.front().y) < tolerance()) {
         finishSpline(true);
         return;
       }

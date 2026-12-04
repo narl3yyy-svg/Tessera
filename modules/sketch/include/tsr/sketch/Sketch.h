@@ -236,6 +236,10 @@ struct SolveResult {
 // On failure the sketch is left unchanged and ok is false.
 SolveResult solve(Sketch& s, const std::vector<int>& locked = {});
 
+// Tests: solve every group of unknowns with dense matrices (large groups
+// normally use sparse ones), to compare the two ways.
+void setSolverDense(bool on);
+
 // An Offset constraint between a spline or an ellipse (entities[0]) and its
 // copy, a fit point spline (entities[1]): value is the distance, value2 the
 // side (+1: right of the original's direction, -1: left).

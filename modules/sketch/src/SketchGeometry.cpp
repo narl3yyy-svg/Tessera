@@ -357,6 +357,24 @@ TopoDS_Shape curve(const Sketch& s, const gp_Ax3& f, int id) {
           // control frame: it starts and ends on the frame's ends.
           std::vector<gp_Pnt> pts;
           for (int i : e.fit) pts.push_back(P(i));
+          // Closed (the frame's last point is its first): a periodic B-spline
+          // round the frame, smooth everywhere.
+          if (e.fit.size() > 3 && e.fit.front() == e.fit.back()) {
+            pts.pop_back();
+            const int n = static_cast<int>(pts.size());
+            for (int i = 0; i < n; ++i)
+              if (pts[i].Distance(pts[(i + 1) % n]) < 1e-7) return {};
+            const int deg = std::min(3, n - 1);
+            TColgp_Array1OfPnt poles(1, n);
+            for (int i = 0; i < n; ++i) poles.SetValue(i + 1, pts[i]);
+            TColStd_Array1OfReal knots(1, n + 1);
+            TColStd_Array1OfInteger mults(1, n + 1);
+            for (int i = 1; i <= n + 1; ++i) {
+              knots.SetValue(i, static_cast<double>(i - 1));
+              mults.SetValue(i, 1);
+            }
+            return BRepBuilderAPI_MakeEdge(Handle(Geom_BSplineCurve)(new Geom_BSplineCurve(poles, knots, mults, deg, true))).Edge();
+          }
           const int n = static_cast<int>(pts.size());
           if (n < 2 || (n < 4 && pts.front().Distance(pts.back()) < 1e-7)) return {};
           const int deg = std::min(3, n - 1);

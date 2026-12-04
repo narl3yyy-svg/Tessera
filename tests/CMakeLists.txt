@@ -139,6 +139,10 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_chamfer_arcs.py)
   add_test(NAME api_dimension_edit
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_dimension_edit.py)
+  add_test(NAME api_control_closed
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_control_closed.py)
+  add_test(NAME api_solver_large
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_solver_large.py)
   add_test(NAME api_point_on_spline
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_point_on_spline.py)
   add_test(NAME api_offset_curves

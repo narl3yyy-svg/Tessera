@@ -4082,7 +4082,19 @@ MassProperties massProperties(const TopoDS_Shape& s) {
     const GeomAbs_SurfaceType t = BRepAdaptor_Surface(TopoDS::Face(fx.Current()), false).GetType();
     freeForm = t == GeomAbs_BSplineSurface || t == GeomAbs_BezierSurface;
   }
+  // Edges that are free-form curves (a spline profile's sides and caps): the
+  // fixed-order integration takes each edge whole and can be 1% off; the
+  // Gauss-Kronrod one goes span by span.
+  bool splineEdges = false;
+  if (!freeForm)
+    for (TopExp_Explorer ex(s, TopAbs_EDGE); ex.More() && !splineEdges; ex.Next()) {
+      const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e)) continue;
+      const GeomAbs_CurveType t = BRepAdaptor_Curve(e).GetType();
+      splineEdges = t == GeomAbs_BSplineCurve || t == GeomAbs_BezierCurve || t == GeomAbs_OtherCurve || t == GeomAbs_OffsetCurve;
+    }
   if (freeForm) BRepGProp::VolumeProperties(s, vol, 1e-9, true);
+  else if (splineEdges) BRepGProp::VolumePropertiesGK(s, vol, 1e-10, false, true, true);   // (and the centre of mass)
   else BRepGProp::VolumeProperties(s, vol);
   m.volume = vol.Mass();
   const gp_Pnt c = vol.CentreOfMass();

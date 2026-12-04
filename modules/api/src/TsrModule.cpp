@@ -670,6 +670,29 @@ void bindTsr(py::module_& m) {
     const auto bb = kernel::boundingBox(b->shape);
     return py::make_tuple(py::make_tuple(bb.min.x, bb.min.y, bb.min.z), py::make_tuple(bb.max.x, bb.max.y, bb.max.z));
   }, py::arg("body"), "A body's bounding box ((xmin, ymin, zmin), (xmax, ymax, zmax)) in cm.");
+  m.def("sketch_solve", [](const std::string& data, const std::vector<int>& locked, bool dense) {
+    sketch::Sketch s = sketch::Sketch::fromJson(data);
+    sketch::setSolverDense(dense);
+    sketch::SolveResult r;
+    try {
+      r = sketch::solve(s, locked);
+    } catch (...) {
+      sketch::setSolverDense(false);
+      throw;
+    }
+    sketch::setSolverDense(false);
+    py::dict out;
+    out["ok"] = r.ok;
+    out["dof"] = r.dof;
+    out["iterations"] = r.iterations;
+    out["message"] = r.message;
+    out["data"] = s.toJson();
+    out["point_fixed"] = r.pointFixed;
+    out["entity_fixed"] = r.entityFixed;
+    return out;
+  }, py::arg("data"), py::arg("locked") = std::vector<int>{}, py::arg("dense") = false,
+     "Solve a sketch (JSON): ok, the degrees of freedom left, the solved sketch and which points and "
+     "entities are fully determined. locked: points held where they are. dense: use dense matrices only.");
   m.def("sketch_data", [](const std::string& name) {
     const auto rec = activeSession().document().sketch(name);
     if (!rec) throw std::runtime_error("no sketch named '" + name + "'");

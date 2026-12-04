@@ -12,6 +12,7 @@
 #include "tsr/sketch/Sketch.h"
 
 #include <Eigen/Dense>
+#include <Eigen/Sparse>
 
 #include <algorithm>
 #include <cmath>
@@ -527,6 +528,8 @@ private:
   bool space_ = false;
 };
 
+bool denseOnly = false;   // setSolverDense(): every group with dense matrices
+
 struct System {
   Sketch& s;
   Layout L;
@@ -659,6 +662,244 @@ struct System {
     planOk_ = row == m;
     return planOk_;
   }
+
+  // Geometry that no constraint ties together can be solved apart: the
+  // unknowns fall into groups that share no block, each with its own small
+  // matrix (one big matrix for a sketch of many separate shapes grows with
+  // the square of the sketch, and solving it with the cube).
+  struct Group {
+    std::vector<int> unknowns;   // global unknown of each column
+    std::vector<int> rows;       // global residual row of each row
+    std::vector<int> blocks;     // indices into blocks_
+  };
+  std::vector<Group> groups_;
+  std::vector<int> column_;      // unknown -> its column in its group (-1: in none)
+  std::vector<int> groupOf_;     // unknown -> its group (-1: in none)
+  std::vector<int> localRow_;    // residual row -> its row in its group (-1: in none)
+  bool grouped_ = false, groupsOk_ = false;
+
+  bool group(Eigen::Index m) {
+    if (grouped_) return groupsOk_;
+    grouped_ = true;
+    if (!plan(m)) return false;
+    std::vector<int> parent(L.n);
+    for (int i = 0; i < L.n; ++i) parent[i] = i;
+    auto find = [&](int x) {
+      while (parent[x] != x) x = parent[x] = parent[parent[x]];
+      return x;
+    };
+    for (const BlockPlan& b : blocks_)
+      for (size_t k = 1; k < b.unknowns.size(); ++k) parent[find(b.unknowns[k])] = find(b.unknowns[0]);
+    std::vector<bool> used(L.n, false);
+    for (const BlockPlan& b : blocks_)
+      for (int j : b.unknowns) used[j] = true;
+    std::vector<int> index(L.n, -1);
+    groupOf_.assign(L.n, -1);
+    column_.assign(L.n, -1);
+    localRow_.assign(static_cast<size_t>(m), -1);
+    for (int j = 0; j < L.n; ++j) {
+      if (!used[j]) continue;
+      const int root = find(j);
+      if (index[root] < 0) {
+        index[root] = static_cast<int>(groups_.size());
+        groups_.emplace_back();
+      }
+      Group& g = groups_[index[root]];
+      groupOf_[j] = index[root];
+      column_[j] = static_cast<int>(g.unknowns.size());
+      g.unknowns.push_back(j);
+    }
+    for (size_t bi = 0; bi < blocks_.size(); ++bi) {
+      const BlockPlan& b = blocks_[bi];
+      if (b.unknowns.empty()) continue;   // nothing in it can move
+      Group& g = groups_[groupOf_[b.unknowns[0]]];
+      g.blocks.push_back(static_cast<int>(bi));
+      for (int k = 0; k < b.rows; ++k) {
+        localRow_[b.row + k] = static_cast<int>(g.rows.size());
+        g.rows.push_back(b.row + k);
+      }
+    }
+    groupsOk_ = true;
+    return true;
+  }
+
+  // One group's matrix (central differences, block by block), entry by
+  // entry. False when a block's size changed under the probe: the caller
+  // falls back to one matrix.
+  template <typename Put>
+  bool fillGroup(const Group& g, Put&& put) {
+    const Residuals res(s, space);
+    std::vector<double> rp, rm;
+    for (int bi : g.blocks) {
+      const BlockPlan& b = blocks_[bi];
+      for (int j : b.unknowns) {
+        double& x = *slot_[j];
+        const double x0 = x, h = 1e-7 * std::max(1.0, std::abs(x0));
+        rp.clear();
+        rm.clear();
+        x = x0 + h;
+        res.evaluate(b.block, rp);
+        x = x0 - h;
+        res.evaluate(b.block, rm);
+        x = x0;
+        if (static_cast<int>(rp.size()) != b.rows || static_cast<int>(rm.size()) != b.rows) return false;
+        for (int k = 0; k < b.rows; ++k)
+          if (const double v = (rp[k] - rm[k]) / (2 * h); v != 0) put(localRow_[b.row + k], column_[j], v);
+      }
+    }
+    return true;
+  }
+  bool groupJacobian(const Group& g, Eigen::MatrixXd& J) {
+    J.setZero(static_cast<Eigen::Index>(g.rows.size()), static_cast<Eigen::Index>(g.unknowns.size()));
+    return fillGroup(g, [&](int r, int c, double v) { J(r, c) = v; });
+  }
+  using Sparse = Eigen::SparseMatrix<double>;
+  bool groupSparse(const Group& g, Sparse& J) {
+    std::vector<Eigen::Triplet<double>> t;
+    if (!fillGroup(g, [&](int r, int c, double v) { t.emplace_back(r, c, v); })) return false;
+    J.resize(static_cast<Eigen::Index>(g.rows.size()), static_cast<Eigen::Index>(g.unknowns.size()));
+    J.setFromTriplets(t.begin(), t.end());
+    return true;
+  }
+  // A group this large is solved with sparse matrices (one shape tied to the
+  // next across a whole sketch: each constraint still names only a few
+  // unknowns). TSR_SOLVER_DENSE=1 keeps every group dense (tests compare).
+  static bool large(const Group& g) {
+    static const bool dense = std::getenv("TSR_SOLVER_DENSE") != nullptr;
+    return !dense && !denseOnly && g.unknowns.size() > 300;
+  }
+  // The least-change step of a large group: J^T (J J^T)^-1 (-r), with a
+  // whisper of damping so constraints that repeat each other do not make
+  // the matrix singular. Empty when it could not be factored.
+  static Eigen::VectorXd sparseStep(const Sparse& J, const Eigen::VectorXd& r) {
+    Sparse A = J * Sparse(J.transpose());
+    double top = 0;
+    for (Eigen::Index i = 0; i < A.rows(); ++i) top = std::max(top, std::abs(A.coeff(i, i)));
+    Sparse I(A.rows(), A.cols());
+    I.setIdentity();
+    A += I * (1e-11 * std::max(top, 1.0));
+    Eigen::SimplicialLDLT<Sparse> ldlt(A);
+    if (ldlt.info() != Eigen::Success) return {};
+    const Eigen::VectorXd y = ldlt.solve(-r);
+    if (ldlt.info() != Eigen::Success || !y.allFinite()) return {};
+    return J.transpose() * y;
+  }
+
+  // The least-change step that brings the residual to zero (to first order).
+  Eigen::VectorXd step(const Eigen::VectorXd& q, const Eigen::VectorXd& r) {
+    const Eigen::Index m = r.size();
+    static const bool check = std::getenv("TSR_CHECK_JACOBIAN") != nullptr;
+    if (group(m) && (groups_.size() > 1 || (groups_.size() == 1 && large(groups_[0])))) {
+      unpack(s, L, q);
+      if (check) (void)jacobian(q, m);   // the blocks against the full matrix
+      Eigen::VectorXd out = Eigen::VectorXd::Zero(L.n);
+      Eigen::MatrixXd J;
+      Sparse Js;
+      bool ok = true;
+      for (const Group& g : groups_) {
+        Eigen::VectorXd rg(static_cast<Eigen::Index>(g.rows.size()));
+        for (size_t k = 0; k < g.rows.size(); ++k) rg[static_cast<Eigen::Index>(k)] = r[g.rows[k]];
+        if (rg.lpNorm<Eigen::Infinity>() == 0) continue;   // already met: no step
+        Eigen::VectorXd sg;
+        if (large(g)) {
+          if (!groupSparse(g, Js)) {
+            ok = false;
+            break;
+          }
+          sg = sparseStep(Js, rg);
+        }
+        if (sg.size() == 0) {
+          if (!groupJacobian(g, J)) {
+            ok = false;
+            break;
+          }
+          sg = J.completeOrthogonalDecomposition().solve(-rg);
+        }
+        for (size_t k = 0; k < g.unknowns.size(); ++k) out[g.unknowns[k]] = sg[static_cast<Eigen::Index>(k)];
+      }
+      if (ok) return out;
+    }
+    const Eigen::MatrixXd J = jacobian(q, m);
+    return J.completeOrthogonalDecomposition().solve(-r);
+  }
+
+  // Which unknowns are fully determined, and how many freedoms are left.
+  // Rank and null space from a pivoted QR of J's transpose (J^T = Q R P^T:
+  // Q's columns past the rank span J's null space). Far faster than an SVD
+  // on large sketches, with the same answer.
+  static int freedoms(const Eigen::MatrixXd& J, std::vector<bool>& free, const std::vector<int>* unknowns) {
+    Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(J.transpose());
+    qr.setThreshold(kRankTol / std::max(1.0, qr.maxPivot()));
+    const int n = static_cast<int>(J.cols()), dof = n - static_cast<int>(qr.rank());
+    if (dof == 0) return 0;
+    const Eigen::MatrixXd Q = qr.householderQ();
+    const Eigen::MatrixXd null = Q.rightCols(dof);
+    for (int j = 0; j < n; ++j)
+      if (null.row(j).norm() >= 1e-6) free[unknowns ? (*unknowns)[j] : j] = true;
+    return dof;
+  }
+  // The same for a large group, without a dense matrix: an unknown is free
+  // by as much as its own direction lies outside what the constraints span,
+  // 1 - e^T J^T (J J^T)^-1 J e (0: fully held, 1: nothing holds it). Those
+  // add up to the freedoms left. -1: could not be factored (the dense way
+  // is used).
+  static int sparseFreedoms(const Sparse& J, std::vector<bool>& free, const std::vector<int>& unknowns) {
+    Sparse A = J * Sparse(J.transpose());
+    double top = 0;
+    for (Eigen::Index i = 0; i < A.rows(); ++i) top = std::max(top, std::abs(A.coeff(i, i)));
+    Sparse I(A.rows(), A.cols());
+    I.setIdentity();
+    A += I * (1e-11 * std::max(top, 1.0));
+    Eigen::SimplicialLDLT<Sparse> ldlt(A);
+    if (ldlt.info() != Eigen::Success) return -1;
+    const int n = static_cast<int>(J.cols());
+    double total = 0;
+    Eigen::VectorXd col(J.rows());
+    for (int j = 0; j < n; ++j) {
+      col.setZero();
+      for (Sparse::InnerIterator it(J, j); it; ++it) col[it.row()] = it.value();
+      const double left = 1 - col.dot(ldlt.solve(col));
+      if (!std::isfinite(left)) return -1;
+      total += std::clamp(left, 0.0, 1.0);
+      if (left >= 1e-8) free[unknowns[j]] = true;
+    }
+    return static_cast<int>(std::lround(total));
+  }
+  int analyse(const Eigen::VectorXd& q, Eigen::Index m, std::vector<bool>& free) {
+    free.assign(L.n, false);
+    if (m > 0 && group(m) && (groups_.size() > 1 || (groups_.size() == 1 && large(groups_[0])))) {
+      unpack(s, L, q);
+      int dof = 0;
+      bool ok = true;
+      Eigen::MatrixXd J;
+      Sparse Js;
+      for (const Group& g : groups_) {
+        if (large(g) && groupSparse(g, Js)) {
+          if (const int d = sparseFreedoms(Js, free, g.unknowns); d >= 0) {
+            dof += d;
+            continue;
+          }
+        }
+        if (!groupJacobian(g, J)) {
+          ok = false;
+          break;
+        }
+        dof += freedoms(J, free, &g.unknowns);
+      }
+      if (ok) {
+        // An unknown in no block: nothing holds it.
+        for (int j = 0; j < L.n; ++j)
+          if (groupOf_[j] < 0) {
+            free[j] = true;
+            ++dof;
+          }
+        return dof;
+      }
+      free.assign(L.n, false);
+    }
+    const Eigen::MatrixXd J = m ? jacobian(q, m) : Eigen::MatrixXd::Zero(1, L.n);
+    return freedoms(J, free, nullptr);
+  }
 };
 
 } // namespace
@@ -666,6 +907,8 @@ struct System {
 namespace {
 SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList);
 }
+
+void setSolverDense(bool on) { denseOnly = on; }
 
 SolveResult solve(Sketch& s, const std::vector<int>& lockedList) {
   // Offset copies of splines and ellipses follow their originals: they are
@@ -721,8 +964,7 @@ SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList) {
 
   for (res.iterations = 0; res.iterations < 100; ++res.iterations) {
     if (m == 0 || r.lpNorm<Eigen::Infinity>() < kTol) break;
-    const Eigen::MatrixXd J = sys.jacobian(q, m);
-    const Eigen::VectorXd step = J.completeOrthogonalDecomposition().solve(-r);
+    const Eigen::VectorXd step = sys.step(q, r);
     // Backtracking: accept the first step length that reduces the residual.
     double t = 1.0;
     Eigen::VectorXd qn, rn;
@@ -752,17 +994,9 @@ SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList) {
   res.pointFixed.assign(s.points.size(), true);
   res.entityFixed.assign(s.entities.size(), true);
   if (sys.L.n == 0) return res;
-  Eigen::MatrixXd J = m ? sys.jacobian(q, m) : Eigen::MatrixXd::Zero(1, sys.L.n);
-  // Rank and null space from a pivoted QR of J's transpose (J^T = Q R P^T:
-  // Q's columns past the rank span J's null space). Far faster than an SVD
-  // on large sketches, with the same answer.
-  Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(J.transpose());
-  qr.setThreshold(kRankTol / std::max(1.0, qr.maxPivot()));
-  const int rank = static_cast<int>(qr.rank());
-  res.dof = sys.L.n - rank;
-  const Eigen::MatrixXd Q = qr.householderQ();
-  const Eigen::MatrixXd null = Q.rightCols(res.dof);
-  auto determined = [&](int param) { return param < 0 || null.row(param).norm() < 1e-6; };
+  std::vector<bool> free;
+  res.dof = sys.analyse(q, m, free);
+  auto determined = [&](int param) { return param < 0 || !free[param]; };
   for (size_t i = 0; i < s.points.size(); ++i)
     res.pointFixed[i] = determined(sys.L.px[i]) && determined(sys.L.py[i]);
   for (size_t i = 0; i < s.entities.size(); ++i) {
