@@ -1699,6 +1699,60 @@ TopoDS_Shape rib(const TopoDS_Shape& body, const std::vector<TopoDS_Shape>& wire
   return joinReaching(body, slabs, probes, "Rib");
 }
 
+namespace {
+// One closed outline lofted to itself offset by `grow` (sharp corners) a
+// signed `length` along n: the exact frustum the familiar tool makes.
+TopoDS_Shape frustum(const TopoDS_Wire& outline, const gp_Vec& n, double length, double grow) {
+  BRepBuilderAPI_MakeFace mf(outline, true);
+  if (!mf.IsDone()) return {};
+  const TopoDS_Face face = mf.Face();
+  const TopoDS_Shape grown = offsetLoop(face, grow);
+  if (grown.IsNull() || !TopExp_Explorer(grown, TopAbs_FACE).More()) return {};
+  TopoDS_Wire top = BRepTools::OuterWire(TopoDS::Face(TopExp_Explorer(grown, TopAbs_FACE).Current()));
+  if (top.IsNull()) return {};
+  gp_Trsf up;
+  up.SetTranslation(n * length);
+  top = TopoDS::Wire(BRepBuilderAPI_Transform(top, up, true).Shape());
+  BRepOffsetAPI_ThruSections loft(true, true);
+  loft.AddWire(BRepTools::OuterWire(face));
+  loft.AddWire(top);
+  loft.CheckCompatibility(false);
+  loft.Build();
+  if (!loft.IsDone() || !isValid(loft.Shape())) return {};
+  return loft.Shape();
+}
+
+// A flat face swept a signed `length` along n, its sides leaning by `taper`
+// (positive: the profile grows, so its holes close up).
+TopoDS_Shape taperedPrism(const TopoDS_Face& face, const gp_Vec& n, double length, double taper) {
+  const double grow = std::abs(length) * std::tan(taper);
+  const TopoDS_Wire outer = BRepTools::OuterWire(face);
+  TopoDS_Shape solid = frustum(outer, n, length, grow);
+  if (!solid.IsNull()) {
+    for (TopExp_Explorer w(face, TopAbs_WIRE); w.More() && !solid.IsNull(); w.Next()) {
+      if (w.Current().IsSame(outer)) continue;
+      const TopoDS_Shape hole = frustum(TopoDS::Wire(w.Current()), n, length, -grow);
+      solid = hole.IsNull() ? TopoDS_Shape() : boolean(BooleanOp::Cut, solid, hole);
+    }
+    if (!solid.IsNull() && isValid(solid)) return solid;
+  }
+  // LocOpe_DPrism sweeps along the face normal; flip for negative lengths.
+  // Its height runs along the slanted side: divide by cos so the extrude is
+  // `length` tall, measured along the profile normal.
+  gp_Dir fn = BRepAdaptor_Surface(face).Plane().Axis().Direction();
+  if (face.Orientation() == TopAbs_REVERSED) fn.Reverse();
+  const bool along = gp_Vec(fn).Dot(n * length) > 0;
+  LocOpe_DPrism dp(face, std::abs(length) / std::cos(taper), -taper);
+  TopoDS_Shape s = dp.Shape();
+  if (!along) {
+    gp_Trsf m;
+    m.SetMirror(gp_Ax2(BRepAdaptor_Surface(face).Plane().Location(), fn));
+    s = BRepBuilderAPI_Transform(s, m, true).Shape();
+  }
+  return s;
+}
+}  // namespace
+
 TopoDS_Shape extrudeEx(const std::vector<TopoDS_Shape>& faces, Vec3 dir, double forward, double back, double taper,
                        double startOffset) {
   if (faces.empty()) throw KernelError("nothing to extrude: no profile selected");
@@ -1713,45 +1767,18 @@ TopoDS_Shape extrudeEx(const std::vector<TopoDS_Shape>& faces, Vec3 dir, double 
       const TopoDS_Shape base = BRepBuilderAPI_Transform(f, t, true).Shape();
       const double length = forward + back;
       if (std::abs(taper) > 1e-9) {
-        if (back != 0) throw KernelError("taper works with one-sided extrudes only");
-        // LocOpe_DPrism sweeps along the face normal; flip for negative lengths.
-        TopoDS_Face face = TopoDS::Face(base);
-        gp_Dir fn = BRepAdaptor_Surface(face).Plane().Axis().Direction();
-        if (face.Orientation() == TopAbs_REVERSED) fn.Reverse();
-        const bool along = gp_Vec(fn).Dot(n * length) > 0;
-        // A profile without holes: the outline offset by length * tan(taper)
-        // (sharp corners) at the far end, joined by flat or ruled sides. This
-        // gives the exact frustum the familiar tool makes.
-        int wires = 0;
-        for (TopExp_Explorer w(face, TopAbs_WIRE); w.More(); w.Next()) ++wires;
-        if (wires == 1) {
-          const TopoDS_Wire outer = BRepTools::OuterWire(face);
-          const TopoDS_Shape grown = offsetLoop(face, std::abs(length) * std::tan(taper));
-          if (!grown.IsNull() && TopExp_Explorer(grown, TopAbs_FACE).More()) {
-            TopoDS_Wire top = BRepTools::OuterWire(TopoDS::Face(TopExp_Explorer(grown, TopAbs_FACE).Current()));
-            if (!top.IsNull()) {
-              gp_Trsf up;
-              up.SetTranslation(n * length);
-              top = TopoDS::Wire(BRepBuilderAPI_Transform(top, up, true).Shape());
-              BRepOffsetAPI_ThruSections loft(true, true);
-              loft.AddWire(outer);
-              loft.AddWire(top);
-              loft.CheckCompatibility(false);
-              loft.Build();
-              if (loft.IsDone() && isValid(loft.Shape())) return loft.Shape();
-            }
-          }
+        // Two sides: each side tapers away from the profile plane.
+        if (back != 0) {
+          if (!(forward > 1e-9 && back > 1e-9)) throw KernelError("taper needs both sides to leave the profile plane");
+          gp_Trsf t0;
+          t0.SetTranslation(n * startOffset);
+          const TopoDS_Face at = TopoDS::Face(BRepBuilderAPI_Transform(f, t0, true).Shape());
+          const TopoDS_Shape a = taperedPrism(at, n, forward, taper);
+          const TopoDS_Shape b2 = taperedPrism(at, n, -back, taper);
+          if (!isValid(a) || !isValid(b2)) return TopoDS_Shape();
+          return boolean(BooleanOp::Join, a, b2);
         }
-        // Its height runs along the slanted side: divide by cos so the
-        // extrude is `length` tall, measured along the profile normal.
-        LocOpe_DPrism dp(face, std::abs(length) / std::cos(taper), -taper);
-        TopoDS_Shape s = dp.Shape();
-        if (!along) {
-          gp_Trsf m;
-          m.SetMirror(gp_Ax2(BRepAdaptor_Surface(face).Plane().Location(), fn));
-          s = BRepBuilderAPI_Transform(s, m, true).Shape();
-        }
-        return s;
+        return taperedPrism(TopoDS::Face(base), n, length, taper);
       }
       BRepPrimAPI_MakePrism mk(base, n * length);
       return mk.IsDone() ? mk.Shape() : TopoDS_Shape();

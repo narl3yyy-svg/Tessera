@@ -64,7 +64,7 @@ for gone in ("Body2", "Body3"):   # stitched into Body1
         pass
 # Unstitch: six faces, six surface bodies.
 cmd("tsr.surface.unstitch", body="Body1")
-names = [n for n in ("Body1", "Body2", "Body3", "Body4", "Body5", "Body6")]
+names = [n for n in ("Body1", "Body4", "Body5", "Body6", "Body7", "Body8")]   # used names are not given again
 total = 0.0
 for n in names:
     m = mp(n)

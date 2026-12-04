@@ -123,5 +123,5 @@ cmd("tsr.surface.patch", source="Edges", body="Body1", edges="2,0,1;4,1.5,1;2,3,
 cells = tsr.boundary_fill_cells("Body1;Body2;Body3", "")
 assert len(cells) == 1 and abs(cells[0]["volume"] - 12.0) < 1e-6, cells
 cmd("tsr.feature.boundaryFill", tools="Body1;Body2;Body3", cells=cells[0]["ref"], operation="New Body")
-assert abs(tsr.mass_properties("Body1")["volume"] - 12.0) < 1e-6
+assert abs(tsr.mass_properties("Body4")["volume"] - 12.0) < 1e-6   # a new body: the tools' names are not used again
 print("boundary fill: OK")

@@ -110,6 +110,7 @@ SketchEditor* MainWindow::startSketch(const QString& planeSpec) {
   }
   viewport_->setPlanePicking(false);
   const QString name = qs(session_.document().nextSketchName());
+  rememberViewBeforeSketch();
   editor_ = new SketchEditor(session_, viewport_, name, planeSpec, 0.0, -1, sketch::Sketch(), this);
   enterSketchMode();
   return editor_;
@@ -138,6 +139,7 @@ SketchEditor* MainWindow::editSketch(int featureId) {
     s = sketch::Sketch::fromJson(rec ? rec->data : str("data"));
     // Where the last recompute put it (a sketch on a face follows the face).
     const QString plane = rec ? qs(rec->plane) : qs(str("plane"));
+    rememberViewBeforeSketch();
     editor_ = new SketchEditor(session_, viewport_, qs(f->name), plane, offset, featureId, s, this);
   } catch (const sketch::SketchError& e) {
     QMessageBox::warning(this, tr("Edit Sketch"), qs(e.what()));
@@ -145,6 +147,15 @@ SketchEditor* MainWindow::editSketch(int featureId) {
   }
   enterSketchMode();
   return editor_;
+}
+
+void MainWindow::rememberViewBeforeSketch() {
+  const Viewport::ViewCamera c = viewport_->camera();
+  const gp_Vec out(c.target, c.eye);
+  viewBeforeSketch_.reset();
+  if (out.Magnitude() < 1e-9) return;
+  const gp_Dir d(out);
+  viewBeforeSketch_ = {d.X(), d.Y(), d.Z(), c.up.X(), c.up.Y(), c.up.Z()};
 }
 
 void MainWindow::enterSketchMode() {
@@ -223,6 +234,16 @@ void MainWindow::exitSketchMode() {
   delete editor_;   // restores the view's grid and mouse handling
   editor_ = nullptr;
   refresh();
+  // Back to the way the design was looked at before the sketch (as the
+  // familiar tool turns back), still centred on where the sketch was.
+  if (viewBeforeSketch_) {
+    const auto& w = *viewBeforeSketch_;
+    Viewport::ViewCamera back = viewport_->camera();
+    back.eye = back.target.Translated(gp_Vec(w[0], w[1], w[2]) * back.eye.Distance(back.target));
+    back.up = gp_Dir(w[3], w[4], w[5]);
+    viewport_->glideTo(back);
+    viewBeforeSketch_.reset();
+  }
 }
 
 bool MainWindow::finishSketch() {

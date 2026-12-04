@@ -508,6 +508,27 @@ def main():
         elif cmd == "expect":
             if a[0] not in geometry()["widgets"]:
                 sys.exit("xdrive: line %d: expected '%s' to be visible" % (n, a[0]))
+        elif cmd == "expectbrowser":
+            # The Browser shows an item with this text (`_` for a space).
+            text = a[0].replace("_", " ")
+            end = time.time() + 3
+            while text not in geometry().get("browser", {}):
+                if time.time() > end:
+                    sys.exit("xdrive: line %d: no Browser item %r (has %s)" % (n, text, sorted(geometry().get("browser", {}))))
+                time.sleep(0.1)
+        elif cmd == "expectaxis":
+            # A world axis (x, y or z) is at least N pixels long per 10 mm on
+            # screen: the view is not looking along it.
+            w = geometry()["world"]
+            end = time.time() + 3
+            while True:
+                w = geometry()["world"]
+                length = math.hypot(w[a[0]][0] - w["o"][0], w[a[0]][1] - w["o"][1])
+                if length >= float(a[1]):
+                    break
+                if time.time() > end:
+                    sys.exit("xdrive: line %d: the %s axis is %.1f px per 10 mm on screen, expected at least %s" % (n, a[0], length, a[1]))
+                time.sleep(0.1)
         elif cmd == "expectheight":
             # A widget is at least N pixels tall (not squashed by its panel).
             r = geometry()["widgets"].get(a[0])

@@ -333,7 +333,9 @@ public:
   void addBody(const std::string& name, const TopoDS_Shape& shape);
   void replaceBody(const std::string& name, const TopoDS_Shape& shape);
   void removeBody(const std::string& name);
-  std::string nextBodyName() const;   // "Body<n>", n above every existing number
+  // "Body<n>": the name the feature being replayed gave last time, else one
+  // above every number in use or kept by a feature.
+  std::string nextBodyName();
   // Sheet metal state of a body (Body::sheet, Body::flat); empty json clears it.
   void setBodySheet(const std::string& name, const std::string& json, const TopoDS_Shape& flat,
                     const TopoDS_Shape& folded = {});
@@ -572,6 +574,8 @@ private:
   std::vector<FeatureEffect::Tool> pendingTools_;    // tools noted by the command applying now
   const CommandRegistry* registry_ = nullptr;
   bool replaying_ = false;
+  int namingFeature_ = 0;       // the feature being replayed: its bodies take the names it made before
+  bool namingLegacy_ = false;   // it has no names kept yet (an older design): named as then
 };
 
 } // namespace tsr::doc

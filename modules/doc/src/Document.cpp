@@ -171,6 +171,14 @@ int bodyNumber(const std::string& name) {
   return std::stoi(name.substr(4));
 }
 
+std::vector<std::string> splitNames(const std::string& text) {
+  std::vector<std::string> out;
+  std::stringstream ss(text);
+  for (std::string n; std::getline(ss, n, ';');)
+    if (!n.empty()) out.push_back(n);
+  return out;
+}
+
 Handle(TDataStd_NamedData) featureData(const Handle(TDocStd_Document)& doc, int id) {
   const TDF_Label l = doc->Main().FindChild(kFeaturesTag, false).FindChild(id, false);
   Handle(TDataStd_NamedData) nd;
@@ -1399,10 +1407,36 @@ void Document::setBodySheet(const std::string& name, const std::string& json, co
   if (!folded.IsNull()) TNaming_Builder(c.FindChild(1, true)).Generated(folded);
 }
 
-std::string Document::nextBodyName() const {
-  int n = 0;
-  for (const auto& b : bodies()) n = std::max(n, bodyNumber(b.name));
-  return "Body" + std::to_string(n + 1);
+// Names a feature made are kept with it ("made"), so a body keeps its name
+// however the timeline is replayed: with features before it suppressed,
+// rolled back, reordered or edited. A name once given is not given to another
+// feature's body, even after its body is consumed (as in the familiar tool).
+std::string Document::nextBodyName() {
+  int top = 0;
+  std::set<std::string> live;
+  for (const auto& b : bodies()) {
+    top = std::max(top, bodyNumber(b.name));
+    live.insert(b.name);
+  }
+  Handle(TDataStd_NamedData) mine;
+  if (namingFeature_ > 0) {
+    mine = featureData(doc_, namingFeature_);
+    for (const auto& n : splitNames(stringOf(mine, "made")))
+      if (!live.count(n)) return n;
+  }
+  // Designs from before names were kept: as they were named then.
+  if (!(namingFeature_ > 0 && namingLegacy_))
+    for (TDF_ChildIterator it(doc_->Main().FindChild(kFeaturesTag, false)); it.More(); it.Next()) {
+      Handle(TDataStd_NamedData) nd;
+      if (!it.Value().FindAttribute(TDataStd_NamedData::GetID(), nd)) continue;
+      for (const auto& n : splitNames(stringOf(nd, "made"))) top = std::max(top, bodyNumber(n));
+    }
+  const std::string name = "Body" + std::to_string(top + 1);
+  if (!mine.IsNull()) {
+    const std::string was = stringOf(mine, "made");
+    mine->SetString("made", ext(was.empty() ? name : was + ';' + name));
+  }
+  return name;
 }
 
 std::string Document::lengthUnit() const {
@@ -1868,6 +1902,18 @@ void Document::recordFeature(const Command& cmd, const Inputs& inputs) {
   if (const std::string ac = activeComponent(); !ac.empty() && component(ac) && d.id != std::string("tsr.assemble.newComponent")) {
     nd->SetString("component", ext(ac));
     addNewBodiesTo(ac, txnBodies_);
+  }
+  {
+    // The bodies it made, in the order they were named.
+    std::vector<std::string> made;
+    for (const auto& b : bodies())
+      if (!txnBodies_.count(b.name)) made.push_back(b.name);
+    std::sort(made.begin(), made.end(), [](const std::string& a, const std::string& b) {
+      return std::make_pair(bodyNumber(a), a) < std::make_pair(bodyNumber(b), b);
+    });
+    std::string text;
+    for (const auto& n : made) text += (text.empty() ? "" : ";") + n;
+    nd->SetString("made", ext(text));
   }
   nameFeatureParameters(l.Tag(), cmd, inputs);
   nameFaces(l.Tag(), txnBodies_);
@@ -2516,6 +2562,9 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
       // Nothing it reads changed since last time: what it made then is what
       // it makes now (only bodies; dependency-aware recompute).
       const ReplayStep& was = previous[i];
+      // Made in a component: its bodies belong there again (the component may
+      // have been made anew by this pass).
+      const auto before = f.component.empty() ? std::map<std::string, TopoDS_Shape>() : bodyShapes();
       for (const auto& [name, change] : was.effect.bodies) {
         if (change.second.IsNull()) {
           removeBody(name);
@@ -2526,6 +2575,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
         for (const auto& b : was.bodies)
           if (b.name == name && !b.sheet.empty()) setBodySheet(b.name, b.sheet, b.flat, b.folded);
       }
+      if (!f.component.empty()) addNewBodiesTo(f.component, before);
       effects_[f.id] = was.effect;
       pendingTools_ = was.effect.tools;
       if (stringOf(nd, "error") != "") nd->SetString("error", ext(""));
@@ -2538,6 +2588,12 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
       const auto started = std::chrono::steady_clock::now();
       if (profile) phase["bodyShapes"] += ms(t0, clock());
       if (!f.suppressed && error.empty()) {
+        namingFeature_ = f.id;
+        namingLegacy_ = !nd->HasString("made");
+        struct Named {
+          int& id;
+          ~Named() { id = 0; }
+        } named{namingFeature_};
         try {
           registry.find(f.commandId)->apply(*evaluated[i], *this);
         } catch (const std::exception& e) {
@@ -2562,6 +2618,7 @@ void Document::recompute(const CommandRegistry& registry, bool fullReplay) {
       effects_[f.id] = error.empty() ? effectOf(before, bodyShapes()) : FeatureEffect{};
       if (profile) phase["effect"] += ms(t0, clock());
       if (error.empty()) effects_[f.id].tools = pendingTools_;
+      if (error.empty() && !f.suppressed && !nd->HasString("made")) nd->SetString("made", ext(""));
       if (stringOf(nd, "error") != error) nd->SetString("error", ext(error));
     }
     t0 = clock();

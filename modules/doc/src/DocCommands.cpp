@@ -997,8 +997,8 @@ public:
          .type = InputType::Real, .defaultValue = 1.0, .unit = Unit::Millimeter, .visibleWhen = "extent=Distance"},
         {.id = "distance2", .label = "Distance (side 2)", .tooltip = "Two Sides only.", .type = InputType::Real,
          .defaultValue = 1.0, .unit = Unit::Millimeter, .visibleWhen = "direction=Two Sides"},
-        {.id = "taper", .label = "Taper Angle", .tooltip = "One side only. Positive widens.", .type = InputType::Real,
-         .defaultValue = 0.0, .unit = Unit::Degree, .min = -1.5, .max = 1.5, .visibleWhen = "direction=One Side"},
+        {.id = "taper", .label = "Taper Angle", .tooltip = "Positive widens the profile away from its plane.", .type = InputType::Real,
+         .defaultValue = 0.0, .unit = Unit::Degree, .min = -1.5, .max = 1.5},
         // Thin Extrude, as in the familiar tool: a wall along the profile's outline.
         {.id = "thin", .label = "Thin Extrude", .tooltip = "A wall of the given thickness along the profile's outline.",
          .type = InputType::Bool, .defaultValue = false},
@@ -1041,8 +1041,6 @@ public:
       if (it == in.end() || getString(in, "toObject").empty()) return "Object: click the face or plane to extrude up to";
       if (getString(in, "direction") != "One Side") return "Direction: To Object extrudes one side";
     }
-    if (std::abs(getReal(in, "taper")) > 1e-9 && getString(in, "direction") != "One Side")
-      return "Taper Angle: only with Direction One Side";
     return validateOperation(in, doc);
   }
 
@@ -1299,7 +1297,8 @@ public:
     try {
       tool = kernel::extrudeEx(faces, {n.X(), n.Y(), n.Z()}, d1, back, real("taper", 0.0), start);
     } catch (const kernel::KernelError& e) {
-      throw CommandError("Extrude: " + std::string(e.what()));
+      const std::string what = e.what();
+      throw CommandError(what.rfind("Extrude: ", 0) == 0 ? what : "Extrude: " + what);
     }
     applyOperation(doc, in, tool, "Extrude");
   }
@@ -5209,12 +5208,12 @@ private:
 class NewComponent final : public Command {
 public:
   NewComponent() {
-    commonDef(def_, kCmdNewComponent, "New Component", "Groups bodies into a component that joints can move.", "component",
-              "Assemble");
+    commonDef(def_, kCmdNewComponent, "New Component", "A new component: empty, to build in, or made of the bodies clicked.",
+              "component", "Assemble");
     def_.nameInput = "name";
     def_.inputs = {{.id = "name", .label = "Name", .tooltip = "Empty: Component<n>.", .type = InputType::String,
                     .defaultValue = std::string{}, .optional = true},
-                   {.id = "bodies", .label = "Bodies", .tooltip = "Click the bodies that make up the component.",
+                   {.id = "bodies", .label = "Bodies", .tooltip = "Bodies to move into the component. None: an empty component.",
                     .type = InputType::Bodies, .defaultValue = std::string{}, .optional = true}};
   }
   const CommandDef& def() const override { return def_; }
@@ -5229,7 +5228,6 @@ public:
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
     const auto bodies = split(getString(in, "bodies"));
-    if (bodies.empty() && doc.bodies().empty()) return "Bodies: there is no body to put in a component";
     for (const auto& b : bodies)
       if (!doc.body(b)) return "Bodies: '" + b + "' does not exist";
     const std::string name = getString(in, "name");
@@ -5239,7 +5237,6 @@ public:
   void prepare(Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
     if (getString(in, "name").empty()) in["name"] = doc.nextComponentName();
-    if (getString(in, "bodies").empty() && !doc.bodies().empty()) in["bodies"] = doc.bodies().back().name;
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);

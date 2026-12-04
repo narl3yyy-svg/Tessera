@@ -2776,8 +2776,12 @@ void MainWindow::refreshBrowser(const QString& docName) {
     }
   }
 
+  // The design's own bodies: one in a component is listed under it, not here
+  // too (as in the familiar Browser).
   const auto bodies = d.bodies();
-  auto* bodiesItem = new QTreeWidgetItem(root, {tr("Bodies (%1)").arg(bodies.size())});
+  const auto rootBodies = std::count_if(bodies.begin(), bodies.end(),
+                                        [&](const auto& b) { return !d.componentOfBody(b.name); });
+  auto* bodiesItem = new QTreeWidgetItem(root, {tr("Bodies (%1)").arg(rootBodies)});
   bodiesItem->setIcon(0, icon(QStringLiteral("box")));
   // The volumes for the tooltips, kept from the last refresh while a body's
   // shape is the same (working them out again for every body on every change
@@ -2790,6 +2794,7 @@ void MainWindow::refreshBrowser(const QString& docName) {
                          ? known->second.second
                          : kernel::massProperties(b.shape).volume * 1000.0; // cm³ -> mm³
     volumes[b.name] = {b.shape, v};
+    if (d.componentOfBody(b.name)) continue;
     auto* it = new QTreeWidgetItem(bodiesItem, {qs(b.display)});
     it->setFlags(it->flags() | Qt::ItemIsEditable);   // click again (or F2) to rename
     it->setToolTip(0, tr("Volume %1 mm³").arg(v, 0, 'g', 6));

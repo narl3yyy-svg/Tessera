@@ -442,7 +442,13 @@ std::string Session::historyScript() const {
     o << "cmd(\"" << kCmdAddUserParameter << "\", name=" << str(p.name) << ", expression=" << str(p.expression)
       << ", unit=" << str(p.unit) << ", comment=" << str(p.comment) << ")\n";
   std::vector<std::string> suppressed;
+  std::string active;   // the component the script has active
   for (const auto& f : doc_->features()) {
+    // Made with a component active: made there again.
+    if (f.component != active) {
+      active = f.component;
+      o << "tsr.activate_component(" << str(active) << ")\n";
+    }
     // Inputs as a dict (an input's id may be a Python keyword).
     o << "cmd(" << str(f.commandId) << ", **{";
     bool first = true;
@@ -459,6 +465,7 @@ std::string Session::historyScript() const {
     o << "})   # " << f.name << "\n";
     if (f.suppressed) suppressed.push_back(f.name);
   }
+  if (!active.empty()) o << "tsr.activate_component(\"\")\n";
   for (const auto& n : suppressed)
     o << "tsr.suppress_feature([f[\"id\"] for f in tsr.features() if f[\"name\"] == " << str(n) << "][0], True)\n";
   return o.str();

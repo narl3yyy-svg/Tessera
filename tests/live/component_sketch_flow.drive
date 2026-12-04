@@ -1,0 +1,36 @@
+# Live: in an empty design, New Component (no bodies: an empty component),
+# activated by a double-click; a sketched rectangle is extruded in it. The
+# body is listed under the component only (the design's own Bodies stay at
+# 0), and the view turns back from the sketch plane when the sketch is
+# finished.
+waitfor tsr.assemble.newComponent
+wait 800
+click tsr.assemble.newComponent
+waitfor panelOk
+wait 400
+click panelOk
+wait 800
+expectbrowser Component1
+bdclick Component1
+wait 500
+expectaxis z 5            # the home view: Z is seen
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-rectangle sketch.rectangle
+sclick 0 0
+sclick 40 30
+key Escape
+wait 300
+click palette.finish
+wait 900
+expectaxis z 5            # turned back: not left looking down on the plane
+click tsr.feature.extrude
+waitfor panelOk
+wait 600
+click panelOk
+wait 900
+expectbrowser Bodies_(0)
+expectbrowser Body1
+shot /tmp/live_component_sketch_flow.png

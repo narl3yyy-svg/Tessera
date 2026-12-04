@@ -293,6 +293,7 @@ private:
   void checkInterference();
   Unit lengthUnit() const;
   QString formatLength(double cm) const;
+  void rememberViewBeforeSketch();
   void enterSketchMode();
   void exitSketchMode();
   QWidget* buildSketchTab();
@@ -304,6 +305,7 @@ private:
   void clearPreSelection();
   void applyPreSelection(CommandDialog* dlg, const QString& sketch, const QStringList& profiles,
                          const std::vector<std::pair<QString, TopoDS_Shape>>& subs, const QStringList& bodies);
+  std::optional<std::array<double, 6>> viewBeforeSketch_;   // the view when the sketch was opened: towards the eye, up
   QString preSketch_;          // profiles clicked with no command running
   QStringList preProfiles_;    // their inside points "x,y" (sketch cm)
   bool skipAutoProfile_ = false;
