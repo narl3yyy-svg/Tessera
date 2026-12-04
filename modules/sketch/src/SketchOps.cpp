@@ -578,6 +578,7 @@ std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>
     const double r = c.radius + distance;
     if (r <= 1e-9) return "Offset: the distance is larger than the circle";
     made.push_back(s.addCircleAt(c.center, r, c.construction));
+    s.addConstraint({ConstraintType::Offset, {}, {chain[0].entity, made.back()}, std::abs(distance)});
   } else {
     // Each segment in traversal order: start, end, and its offset copy.
     struct Seg {
@@ -655,24 +656,25 @@ std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>
       joins[n] = s.addPoint(segs[n - 1].q2.x, segs[n - 1].q2.y);
     }
     const bool construction = s.entities[entity].construction;
-    bool dimensioned = false;
+    // One offset constraint holds every copy at the distance from its
+    // original (as the familiar tool's offset constraint does): changing the
+    // dimension moves the whole copy, and it follows the originals.
+    Constraint offset{ConstraintType::Offset, {}, {}, std::abs(distance)};
     for (size_t i = 0; i < n; ++i) {
       const Seg& g = segs[i];
       const int a = joins[i], b = joins[i + 1];
+      int made1;
       if (g.line) {
-        const int l = s.addLine(a, b, construction);
-        made.push_back(l);
-        s.addConstraint({ConstraintType::Parallel, {}, {g.e, l}});
-        if (!dimensioned) {   // one offset distance; the rest follows through the shared corners
-          s.addConstraint({ConstraintType::Distance, {a}, {g.e}, std::abs(distance)});
-          dimensioned = true;
-        }
+        made1 = s.addLine(a, b, construction);
       } else {
-        const int arc = s.addArc(s.entities[g.e].center, g.forward ? a : b, g.forward ? b : a, construction);
-        s.entities[arc].radius = g.r2;
-        made.push_back(arc);
+        made1 = s.addArc(s.entities[g.e].center, g.forward ? a : b, g.forward ? b : a, construction);
+        s.entities[made1].radius = g.r2;
       }
+      made.push_back(made1);
+      offset.entities.push_back(g.e);
+      offset.entities.push_back(made1);
     }
+    s.addConstraint(offset);
   }
   const SolveResult r = solve(s);
   if (!r.ok) {
@@ -717,7 +719,7 @@ bool orientationRelation(ConstraintType t) {
 }
 bool sizeDimension(ConstraintType t) {
   return t == ConstraintType::Distance || t == ConstraintType::Radius || t == ConstraintType::Diameter ||
-         t == ConstraintType::HorizontalDistance || t == ConstraintType::VerticalDistance;
+         t == ConstraintType::Offset || t == ConstraintType::HorizontalDistance || t == ConstraintType::VerticalDistance;
 }
 
 std::set<int> pointsOf(const Sketch& s, const std::vector<int>& entities) {

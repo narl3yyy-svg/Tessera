@@ -1,0 +1,28 @@
+# Live: Offset a rectangle 10 mm outward, then double-click its one offset
+# dimension and type 15: the whole copy moves out, every side at 15 mm.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-rectangle sketch.rectangle
+sclick 0 0
+sclick 40 30
+key Escape
+key o
+sclick 20 30              # the top side: the whole rectangle is its chain
+smove 20 42
+wait 200
+type 10
+key Return
+wait 300
+key Escape
+shot /tmp/live_sketch_offset.png
+sdclick 21 36             # the offset dimension, between the top sides
+wait 300
+type 15
+key Return
+wait 300
+shot /tmp/live_sketch_offset_edit.png
+click palette.finish
+wait 600

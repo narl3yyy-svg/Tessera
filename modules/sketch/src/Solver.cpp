@@ -396,6 +396,21 @@ private:
         r.push_back(wrapAngle(std::atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2) - c.value));
         return;
       }
+      case ConstraintType::Offset: {
+        if (e.size() < 2 || e.size() % 2) bad();
+        for (size_t k = 0; k + 1 < e.size(); k += 2) {
+          const int o = e[k], cp = e[k + 1];
+          if (!isRound(o) && !isRound(cp)) {
+            r.push_back(std::abs(pointLineDistance(E(cp).a, o)) - c.value);
+            r.push_back(std::abs(pointLineDistance(E(cp).b, o)) - c.value);
+          } else if (isRound(o) && isRound(cp)) {
+            r.push_back(std::abs(E(cp).radius - E(o).radius) - c.value);
+          } else {
+            bad();
+          }
+        }
+        return;
+      }
     }
     bad();
   }

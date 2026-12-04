@@ -3208,6 +3208,35 @@ void SketchEditor::dimensionPick(double x, double y, const QPointF& widgetPos) {
   askValue(*c, widgetPos);
 }
 
+namespace {
+// An offset dimension is shown on its first pair (original, copy): for lines
+// from the copy's middle square to the original, for circles and arcs along
+// the radius between them. Returns the two ends of that measurement.
+bool offsetEnds(const sketch::Sketch& sk, const Constraint& c, double towardX, double towardY, double& x1, double& y1,
+                double& x2, double& y2) {
+  if (c.entities.size() < 2) return false;
+  const auto& P = sk.points;
+  const auto& o = sk.entities[c.entities[0]];
+  const auto& cp = sk.entities[c.entities[1]];
+  if (o.type == EntityType::Line && cp.type == EntityType::Line) {
+    x1 = (P[cp.a].x + P[cp.b].x) / 2, y1 = (P[cp.a].y + P[cp.b].y) / 2;
+    const double dx = P[o.b].x - P[o.a].x, dy = P[o.b].y - P[o.a].y;
+    const double t = ((x1 - P[o.a].x) * dx + (y1 - P[o.a].y) * dy) / std::max(dx * dx + dy * dy, 1e-24);
+    x2 = P[o.a].x + t * dx, y2 = P[o.a].y + t * dy;
+    return true;
+  }
+  if (!sketch::isRound(o.type) || !sketch::isRound(cp.type)) return false;
+  const double cx = P[o.center].x, cy = P[o.center].y;
+  double ux = towardX - cx, uy = towardY - cy;
+  const double n = std::hypot(ux, uy);
+  if (n < 1e-12) ux = 0.7071, uy = 0.7071;
+  else ux /= n, uy /= n;
+  x1 = cx + ux * cp.radius, y1 = cy + uy * cp.radius;
+  x2 = cx + ux * o.radius, y2 = cy + uy * o.radius;
+  return true;
+}
+} // namespace
+
 double SketchEditor::currentValue(const Constraint& c) const {
   const auto& P = sk_.points;
   auto len = [&](int l) {
@@ -3228,6 +3257,11 @@ double SketchEditor::currentValue(const Constraint& c) const {
     case ConstraintType::VerticalDistance: return P[c.points[1]].y - P[c.points[0]].y;
     case ConstraintType::Radius: return sk_.entities[c.entities[0]].radius;
     case ConstraintType::Diameter: return 2 * sk_.entities[c.entities[0]].radius;
+    case ConstraintType::Offset: {
+      double x1, y1, x2, y2;
+      if (!offsetEnds(sk_, c, 1e9, 1e9, x1, y1, x2, y2)) return c.value;
+      return std::hypot(x2 - x1, y2 - y1);
+    }
     case ConstraintType::Angle: {
       const auto& e1 = sk_.entities[c.entities[0]];
       const auto& e2 = sk_.entities[c.entities[1]];
@@ -3287,7 +3321,15 @@ void SketchEditor::askValue(const Constraint& c, const QPointF& widgetPos, int e
       sk_.constraints[editIndex].value = *value;
       sk_.constraints[editIndex].expression = expression;
       refreshLocalExpressions();   // dimensions that use this one follow
-      const auto r = sketch::solve(sk_);
+      // A new offset moves the copy, not the curves it was made from (they
+      // give way only when nothing else can).
+      std::vector<int> keep;
+      if (base.type == ConstraintType::Offset)
+        for (size_t k = 0; k < base.entities.size(); k += 2)
+          for (int pt : sk_.entityPoints(base.entities[k]))
+            if (pt > 0) keep.push_back(pt);
+      auto r = keep.empty() ? sketch::SolveResult{} : sketch::solve(sk_, keep);
+      if (!r.ok) r = sketch::solve(sk_);
       if (!r.ok) {
         sk_ = undo_.back();
         undo_.pop_back();
@@ -4594,6 +4636,10 @@ std::optional<std::pair<double, double>> SketchEditor::labelAnchor(int ci) const
       lineMid(c.entities[1], 0, x2, y2);
       return std::make_pair((x + x2) / 2 + 10 * px, (y + y2) / 2 + 10 * px);
     }
+    case ConstraintType::Offset: {
+      const auto [bx, by] = dimensionBase(c);
+      return std::make_pair(bx + 10 * px, by + 10 * px);
+    }
     case ConstraintType::Midpoint:
       return std::make_pair(P[c.points[0]].x + 9 * px, P[c.points[0]].y - 9 * px);
     case ConstraintType::Polygon:
@@ -4659,6 +4705,11 @@ std::pair<double, double> SketchEditor::dimensionBase(const Constraint& c) const
       // Where the two lines (extended) cross.
       const double t = ((P[e2.a].x - P[e1.a].x) * by - (P[e2.a].y - P[e1.a].y) * bx) / den;
       return {P[e1.a].x + t * ax, P[e1.a].y + t * ay};
+    }
+    case ConstraintType::Offset: {
+      double x1, y1, x2, y2;
+      if (!offsetEnds(sk_, c, 1e9, 1e9, x1, y1, x2, y2)) return {0, 0};
+      return mid(sketch::Point{x1, y1}, sketch::Point{x2, y2});
     }
     default:
       return {0, 0};
@@ -4794,6 +4845,19 @@ void SketchEditor::addDimensionGraphics(const Constraint& c, double lx, double l
       }
       arrow(ox + rho * std::cos(lo), oy + rho * std::sin(lo), std::sin(lo), -std::cos(lo));
       arrow(ox + rho * std::cos(hi), oy + rho * std::sin(hi), -std::sin(hi), std::cos(hi));
+      break;
+    }
+    case ConstraintType::Offset: {
+      double x1, y1, x2, y2;
+      if (!offsetEnds(sk_, c, lx, ly, x1, y1, x2, y2)) break;
+      const double d = std::hypot(x2 - x1, y2 - y1);
+      if (d < 1e-12) break;
+      const double ux = (x2 - x1) / d, uy = (y2 - y1) / d;
+      seg(x1, y1, x2, y2);
+      arrow(x2, y2, ux, uy);
+      arrow(x1, y1, -ux, -uy);
+      const double mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      if (std::hypot(lx - mx, ly - my) > 10 * px) seg(mx, my, lx, ly);   // leader out to the value
       break;
     }
     default:
@@ -4965,6 +5029,7 @@ QString SketchEditor::labelText(const Constraint& c) const {
     case ConstraintType::Distance:
     case ConstraintType::HorizontalDistance:
     case ConstraintType::VerticalDistance:
+    case ConstraintType::Offset:
       return QString::number(fromInternal(std::abs(c.value), unit_), 'f', unit_ == Unit::Inch ? 3 : 2);
     case ConstraintType::Radius:
       return QStringLiteral("R") + QString::number(fromInternal(c.value, unit_), 'f', unit_ == Unit::Inch ? 3 : 2);

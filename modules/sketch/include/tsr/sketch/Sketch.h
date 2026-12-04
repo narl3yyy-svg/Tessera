@@ -96,6 +96,9 @@ enum class ConstraintType {
   Radius,             // entities[0]
   Diameter,           // entities[0]
   Angle,              // entities[0] -> entities[1], counter-clockwise, radians
+  Offset,             // entities in pairs (original, copy): each copy line's ends at the distance
+                      // from its original line, each copy circle/arc's radius the distance from
+                      // its original's (one dimension for a whole offset chain)
 };
 
 struct Constraint {

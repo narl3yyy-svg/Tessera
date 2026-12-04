@@ -39,6 +39,7 @@ constexpr TypeName kTypeNames[] = {
     {ConstraintType::Radius, "radius"},
     {ConstraintType::Diameter, "diameter"},
     {ConstraintType::Angle, "angle"},
+    {ConstraintType::Offset, "offset"},
 };
 
 const char* entityTypeName(EntityType t) {
@@ -71,6 +72,7 @@ bool isDimension(ConstraintType t) {
     case ConstraintType::Radius:
     case ConstraintType::Diameter:
     case ConstraintType::Angle:
+    case ConstraintType::Offset:
       return true;
     default:
       return false;

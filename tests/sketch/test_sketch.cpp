@@ -285,11 +285,57 @@ TEST(sketch_offset_chain) {
   CHECK_EQ(ps.size(), size_t(2));   // the ring and the inner rectangle
   CHECK_NEAR(ps[0].area + ps[1].area, 6 * 5, 1e-6);
   CHECK_EQ(offsetChain(s, r.l[0], -1.0, &made), std::string());   // inward
+  // One offset constraint holds the whole copy: it adds no freedom of its
+  // own, its value moves every side, and the copy follows the original.
+  {
+    Sketch t;
+    const Rect o = rect(t, 0, 0, 4, 3);
+    for (int i = 0; i < 4; ++i)
+      t.addConstraint({i % 2 ? ConstraintType::Vertical : ConstraintType::Horizontal, {}, {o.l[i]}});
+    t.addConstraint({ConstraintType::Fix, {o.p[0]}, {}, 0, 0});
+    t.addConstraint({ConstraintType::Distance, {}, {o.l[1]}, 3.0});
+    const int width = static_cast<int>(t.constraints.size());
+    t.addConstraint({ConstraintType::Distance, {}, {o.l[0]}, 4.0});
+    const int dof0 = solve(t).dof;
+    std::vector<int> copy;
+    CHECK_EQ(offsetChain(t, o.l[2], 1.0, &copy), std::string());
+    int offsets = 0, k = -1;
+    for (int i = 0; i < static_cast<int>(t.constraints.size()); ++i)
+      if (t.constraints[i].type == ConstraintType::Offset) ++offsets, k = i;
+    CHECK_EQ(offsets, 1);
+    CHECK_EQ(t.constraints[k].entities.size(), size_t(8));
+    CHECK_EQ(solve(t).dof, dof0);
+    auto outer = [&] {
+      double lo = 1e9, hi = -1e9, bot = 1e9, top = -1e9;
+      for (int e : copy) {
+        for (int p : {t.entities[e].a, t.entities[e].b}) {
+          lo = std::min(lo, t.points[p].x), hi = std::max(hi, t.points[p].x);
+          bot = std::min(bot, t.points[p].y), top = std::max(top, t.points[p].y);
+        }
+      }
+      return std::make_pair(hi - lo, top - bot);
+    };
+    CHECK_NEAR(outer().first, 6, 1e-9);
+    t.constraints[k].value = 2.0;
+    CHECK(solve(t).ok);
+    CHECK_NEAR(outer().first, 8, 1e-7);
+    CHECK_NEAR(outer().second, 7, 1e-7);
+    CHECK_EQ(dof0, 0);
+    t.constraints[width].value = 10.0;   // the original grows
+    CHECK(solve(t).ok);
+    CHECK_NEAR(outer().first, 14, 1e-7);
+    CHECK_NEAR(outer().second, 7, 1e-7);
+  }
   // A circle grows concentrically.
   Sketch c;
   const int circle = c.addCircle(1, 1, 2);
   CHECK_EQ(offsetChain(c, circle, 0.5, &made), std::string());
   CHECK_NEAR(c.entities[made[0]].radius, 2.5, 1e-9);
+  CHECK(c.constraints.back().type == ConstraintType::Offset);
+  c.constraints.back().value = 1.0;   // the circle's offset dimension
+  c.addConstraint({ConstraintType::Radius, {}, {circle}, 2.0});
+  CHECK(solve(c).ok);
+  CHECK_NEAR(c.entities[made[0]].radius, 3.0, 1e-9);
   CHECK(!offsetChain(c, circle, -3, &made).empty());
 }
 
