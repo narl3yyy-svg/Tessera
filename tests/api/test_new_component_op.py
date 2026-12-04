@@ -35,4 +35,15 @@ comps = {c["name"]: c["bodies"] for c in tsr.components()}
 assert comps == {"Component1": ["Body2"]}, comps
 tsr.undo()
 assert len(tsr.components()) == 2
+
+# With a component active, the New Component body is its own component's
+# only, not the active one's as well.
+tsr.activate_component("Component1")
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=12.0, operation="New Component")
+cmd("tsr.primitive.box", length=1.0, width=1.0, height=1.0, x=14.0)
+tsr.activate_component("")
+comps = {c["name"]: c["bodies"] for c in tsr.components()}
+assert comps == {"Component1": ["Body2", "Body5"], "Component2": ["Body3"], "Component3": ["Body4"]}, comps
+tsr.edit_feature(tsr.features()[0]["id"], height=1.5)          # and the same after a replay
+assert {c["name"]: c["bodies"] for c in tsr.components()} == comps, tsr.components()
 print("new component operation: OK")

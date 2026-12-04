@@ -327,20 +327,25 @@ void applyToParticipants(Document& doc, const std::string& op, const std::vector
   }
 }
 
+// Operation: New Component: a new body (or bodies, when it falls apart) in a
+// component of its own.
+static void storeAsNewComponent(Document& doc, const TopoDS_Shape& tool) {
+  std::vector<std::string> before;
+  for (const auto& b : doc.bodies()) before.push_back(b.name);
+  doc.noteTool(tool, "new", "");
+  storeBodies(doc, doc.nextBodyName(), tool, true);
+  Component c;
+  c.name = doc.nextComponentName();
+  for (const auto& b : doc.bodies())
+    if (std::find(before.begin(), before.end(), b.name) == before.end()) c.bodies.push_back(b.name);
+  if (!c.bodies.empty()) doc.setComponent(c);
+}
+
 void applyOperation(Document& doc, const Inputs& in, const TopoDS_Shape& tool, const std::string& what) {
   if (!kernel::isValid(tool)) throw CommandError(what + ": kernel produced an invalid body");
   const std::string op = getString(in, "operation");
   if (op == "New Component") {
-    // A new body (or bodies, when it falls apart) in a component of its own.
-    std::vector<std::string> before;
-    for (const auto& b : doc.bodies()) before.push_back(b.name);
-    doc.noteTool(tool, "new", "");
-    storeBodies(doc, doc.nextBodyName(), tool, true);
-    Component c;
-    c.name = doc.nextComponentName();
-    for (const auto& b : doc.bodies())
-      if (std::find(before.begin(), before.end(), b.name) == before.end()) c.bodies.push_back(b.name);
-    if (!c.bodies.empty()) doc.setComponent(c);
+    storeAsNewComponent(doc, tool);
     return;
   }
   if (op != "New Body" && in.count("participants")) {
@@ -2620,9 +2625,10 @@ void placeCopies(Document& doc, const std::string& name, const std::vector<TopoD
 using CopyFn = std::function<TopoDS_Shape(const TopoDS_Shape&)>;
 
 InputDef patternTypeInput() {
-  return choice("patternType", "Pattern Type", {"Features", "Bodies", "Faces"},
+  return choice("patternType", "Pattern Type", {"Features", "Bodies", "Faces", "Components"},
                 "Features: copy what the picked features added or removed. Bodies: copy a whole body. Faces: copy "
-                "the boss, pocket or hole the picked faces make.");
+                "the boss, pocket or hole the picked faces make. Components: copy the body's whole component; "
+                "every copy is a component of its own.");
 }
 InputDef patternFacesInput() {
   return InputDef{.id = "faces", .label = "Faces", .tooltip = "Click every face of the boss, pocket or hole to copy.",
@@ -2643,6 +2649,13 @@ InputDef featuresInput() {
 std::string checkPattern(const Inputs& in, Document& doc) {
   const std::string type = stringOr(in, "patternType", "Bodies");
   if (type == "Bodies") return checkBody(in, doc);
+  if (type == "Components") {
+    if (auto err = checkBody(in, doc); !err.empty()) return err;
+    const std::string body = stringOr(in, "body", "");
+    if (!body.empty() && doc.body(body) && !doc.componentOfBody(body))
+      return "Body: '" + body + "' is in no component (pattern it as a body, or make a component of it first)";
+    return {};
+  }
   if (type == "Faces") {
     if (auto err = checkBody(in, doc); !err.empty()) return err;
     return stringOr(in, "faces", "").empty() ? "Faces: click the faces of the boss, pocket or hole to copy" : "";
@@ -2787,6 +2800,25 @@ InputDef suppressInput() {
                   .type = InputType::String, .defaultValue = std::string{}, .optional = true};
 }
 
+// A whole component copied: every copy's bodies become a component of their
+// own (the bodies as the component has them now, so one added later is
+// copied on the next replay too).
+void copyComponents(Document& doc, const std::string& body, const std::vector<CopyFn>& copies) {
+  if (!doc.componentOfBody(body)) throw CommandError("Body: '" + body + "' is in no component");
+  const auto names = withComponents(doc, {body});
+  std::vector<TopoDS_Shape> shapes;
+  for (const auto& n : names) shapes.push_back(doc.body(n)->shape);
+  for (const auto& c : copies) {
+    std::vector<std::pair<std::string, std::string>> made;
+    for (size_t i = 0; i < names.size(); ++i) {
+      const std::string copy = doc.nextBodyName();
+      doc.addBody(copy, c(shapes[i]));
+      made.push_back({names[i], copy});
+    }
+    groupCopies(doc, made);
+  }
+}
+
 void runPattern(Document& doc, const Inputs& in, const std::vector<CopyFn>& all) {
   const bool join = getString(in, "result") == "Join";
   std::vector<CopyFn> copies;
@@ -2813,6 +2845,10 @@ void runPattern(Document& doc, const Inputs& in, const std::vector<CopyFn>& all)
       patternFeatures(doc, in, copies, join);
       return;
     }
+    if (stringOr(in, "patternType", "Bodies") == "Components") {
+      copyComponents(doc, bodyName(in, doc), copies);
+      return;
+    }
     const std::string name = bodyName(in, doc);
     const TopoDS_Shape s = doc.body(name)->shape;
     std::vector<TopoDS_Shape> made;
@@ -2829,12 +2865,13 @@ class Mirror final : public Command {
 public:
   Mirror() {
     commonDef(def_, kCmdMirror, "Mirror", "Mirrors features or a body across a plane.", "mirror", "Create");
-    InputDef type = choice("patternType", "Object Type", {"Bodies", "Features", "Faces"},
+    InputDef type = choice("patternType", "Object Type", {"Bodies", "Features", "Faces", "Components"},
                            "Bodies: the whole body. Features: what the picked features made, mirrored onto the body. "
-                           "Faces: the boss, pocket or hole the picked faces make.");
+                           "Faces: the boss, pocket or hole the picked faces make. Components: the body's whole "
+                           "component, mirrored into a component of its own.");
     InputDef feats = featuresInput();
     InputDef body = bodyInput();
-    body.visibleWhen = "patternType=Bodies|Faces";
+    body.visibleWhen = "patternType=Bodies|Faces|Components";
     InputDef op = choice("operation", "Operation", {"New Body", "Join"}, "Join merges the mirror image with the original.");
     op.visibleWhen = "patternType=Bodies";
     def_.inputs = {type, feats, patternFacesInput(), patternFaceChainInput(), body, planeChoice("Mirror plane (origin plane, moved by Offset)."),
@@ -2855,6 +2892,10 @@ public:
       }
       if (stringOr(in, "patternType", "Bodies") == "Faces") {
         patternFaces(doc, in, {[o, n](const TopoDS_Shape& s) { return kernel::mirrored(s, o, n); }});
+        return;
+      }
+      if (stringOr(in, "patternType", "Bodies") == "Components") {
+        copyComponents(doc, bodyName(in, doc), {[o, n](const TopoDS_Shape& s) { return kernel::mirrored(s, o, n); }});
         return;
       }
       const std::string name = bodyName(in, doc);
@@ -2890,7 +2931,7 @@ public:
                       .type = InputType::Axis, .defaultValue = std::string(v)};
     };
     InputDef body = bodyInput();
-    body.visibleWhen = "patternType=Bodies|Faces";
+    body.visibleWhen = "patternType=Bodies|Faces|Components";
     def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    direction("direction1", "Direction 1", "X"),
                    choice("distanceType", "Distance Type", {"Extent", "Spacing"},
@@ -2941,7 +2982,7 @@ public:
     commonDef(def_, kCmdCircPattern, "Circular Pattern", "Copies features or a body around a world or construction axis.",
               "pattern-circ", "Create");
     InputDef body = bodyInput();
-    body.visibleWhen = "patternType=Bodies|Faces";
+    body.visibleWhen = "patternType=Bodies|Faces|Components";
     def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    InputDef{.id = "axis", .label = "Axis", .tooltip = "A world axis (through the origin) or a construction axis.",
                             .type = InputType::Axis, .defaultValue = std::string("Z")},
@@ -2994,7 +3035,7 @@ public:
               "Copies features or a body along a sketch path (its open curves), measured along the path.",
               "pattern-path", "Create");
     InputDef body = bodyInput();
-    body.visibleWhen = "patternType=Bodies|Faces";
+    body.visibleWhen = "patternType=Bodies|Faces|Components";
     def_.inputs = {patternTypeInput(), featuresInput(), patternFacesInput(), patternFaceChainInput(), body,
                    InputDef{.id = "path", .label = "Path", .tooltip = "A sketch whose open curves form the path.",
                             .type = InputType::Sketch, .defaultValue = std::string{}},
@@ -4167,9 +4208,9 @@ public:
          .defaultValue = std::string{}},
         {.id = "removeTools", .label = "Remove Tools", .tooltip = "Remove the tool bodies afterwards (New Body), or the "
          "tools other than the first (Join, Cut).", .type = InputType::Bool, .defaultValue = true},
-        choice("operation", "Operation", {"New Body", "Join", "Cut", "Intersect"},
+        choice("operation", "Operation", {"New Body", "Join", "Cut", "Intersect", "New Component"},
                "New Body: the cells become a body. Join / Cut / Intersect: joined to, cut from, or kept of the "
-               "first tool body.")};
+               "first tool body. New Component: a body in a component of its own.")};
   }
   const CommandDef& def() const override { return def_; }
   // Only input checks here: the tools are found in apply(), where (on
@@ -4207,9 +4248,13 @@ public:
     const auto tools = splitNames(getString(in, "tools"));
     const std::string op = getString(in, "operation");
     const bool remove = !in.count("removeTools") || getBool(in, "removeTools");
-    if (op == "New Body") {
+    if (op == "New Body" || op == "New Component") {
       if (remove)
         for (const auto& t : tools) doc.removeBody(t);
+      if (op == "New Component") {
+        storeAsNewComponent(doc, fill);
+        return;
+      }
       doc.noteTool(fill, "new", "");
       storeBodies(doc, doc.nextBodyName(), fill, true);
       return;

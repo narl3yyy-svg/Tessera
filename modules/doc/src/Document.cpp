@@ -1762,7 +1762,9 @@ void Document::addNewBodiesTo(const std::string& name, const std::map<std::strin
   if (!c || c->rigid) return;
   bool changed = false;
   for (const auto& b : bodies())
-    if (!before.count(b.name) && std::find(c->bodies.begin(), c->bodies.end(), b.name) == c->bodies.end()) {
+    // Not one its feature put in a component of its own (Operation: New Component).
+    if (!before.count(b.name) && std::find(c->bodies.begin(), c->bodies.end(), b.name) == c->bodies.end() &&
+        !componentOfBody(b.name)) {
       c->bodies.push_back(b.name);
       changed = true;
     }

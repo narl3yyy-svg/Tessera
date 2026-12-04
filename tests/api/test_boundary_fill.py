@@ -66,6 +66,12 @@ filled = [n for n in ("Body2", "Body3", "Body4", "Body5") if exists(n) and n not
 assert len(filled) == 1, filled
 near(vol(filled[0]), 2 * math.pi)
 assert exists("Body1") and exists(plate) and exists(lid)
+# As a New Component: the same body, in a component of its own; and back.
+tsr.edit_feature(f["id"], operation="New Component")
+assert [c["bodies"] for c in tsr.components()] == [[filled[0]]], tsr.components()
+near(vol(filled[0]), 2 * math.pi)
+tsr.edit_feature(f["id"], operation="New Body")
+assert tsr.components() == [], tsr.components()
 
 # Remove Tools: only the filled body is left.
 tsr.edit_feature(f["id"], removeTools=True)

@@ -1,0 +1,23 @@
+# Live: an origin axis clicked in the Browser fills a command's axis field.
+# Move/Copy (M), Move Type Rotate; Origin opened in the Browser, X clicked;
+# 90 degrees: the box turns about the X axis.
+waitfor tsr.feature.extrude
+wait 600
+vclick 0.05 0.95
+key m
+waitfor panelOk
+wait 400
+expect moveObject
+choose moveType 2             # Rotate
+wait 300
+bdclick Origin
+wait 400
+bclick X
+wait 300
+click rotAngle
+key ctrl+a
+type 90
+wait 500
+shot /tmp/live_browser_axis.png
+click panelOk
+wait 800

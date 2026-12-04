@@ -95,7 +95,8 @@ constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
 constexpr int kSelectionSetRole = Qt::UserRole + 17;  // a selection set in the Browser: its name
-constexpr int kDrawingRole = Qt::UserRole + 18;       // a drawing in the Browser: its name
+constexpr int kDrawingRole = Qt::UserRole + 18;
+constexpr int kOriginAxisRole = Qt::UserRole + 19;    // an origin axis in the Browser: "X", "Y" or "Z"       // a drawing in the Browser: its name
 
 QString qs(const std::string& s) { return QString::fromStdString(s); }
 
@@ -196,6 +197,26 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     if (item->data(0, kUnitsRole).toBool())
       QTimer::singleShot(0, this, [this, item] { chooseUnits(QCursor::pos()); });
+    // Origin and construction geometry clicked while a command asks for an
+    // axis, a plane or a point: it fills that field, as a click in the canvas.
+    // (A pick may rebuild the Browser, and the item with it: everything is
+    // read from the item first, and nothing after the pick.)
+    if (active_ && !editor_) {
+      const auto& d = session_.document();
+      const QString con = item->data(0, kPlaneRole).toString();
+      const QString ax = item->data(0, kOriginAxisRole).toString();
+      const QString pl = item->data(0, kOriginRole).toString();
+      if (!ax.isEmpty() && active_->hasAxisInput()) {
+        active_->pickAxis(ax);
+      } else if (!pl.isEmpty() && active_->planeInputShown()) {
+        active_->pickPlane(pl, pl);
+      } else if (!con.isEmpty()) {
+        if (d.axis(con.toStdString()) && active_->hasAxisInput()) active_->pickAxis(con);
+        else if (d.plane(con.toStdString()) && active_->planeInputShown()) active_->pickPlane(con, con);
+        else if (d.point(con.toStdString()) && active_->hasVerticesInput()) active_->pickPoint(con);
+      }
+      return;
+    }
     // A body: selected in the canvas too, as in the familiar Browser.
     if (const QString body = item->data(0, kBodyRole).toString(); !body.isEmpty() && !active_ && !editor_)
       viewport_->selectBodies({body});
@@ -2528,6 +2549,10 @@ void MainWindow::refreshBrowser(const QString& docName) {
       it->setToolTip(0, tr("Right-click > Create Sketch"));
     } else {
       it->setIcon(0, icon(std::strlen(o) == 1 && o[0] == 'O' ? QStringLiteral("point") : QStringLiteral("axis")));
+      if (o[0] != 'O') {
+        it->setData(0, kOriginAxisRole, QString::fromLatin1(o));
+        it->setToolTip(0, tr("Click while a command asks for an axis"));
+      }
     }
   }
 
