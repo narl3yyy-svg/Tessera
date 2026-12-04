@@ -25,9 +25,15 @@ std::optional<std::pair<int, int>> cornerAt(const Sketch& s, int point);
 // Splines (fit, control point and conics) and elliptical arcs round too:
 // they are cut back to the touch points (splines become fit point splines
 // that keep their shape; see trimCurve) and the arc stays tangent to them.
-std::string filletCorner(Sketch& s, int lineA, int lineB, double radius, int* arcOut = nullptr);
+// Curves that do not share an end are rounded where they cross (lines are
+// carried on to reach): each keeps the side of the crossing it was picked on
+// (`pickA`, `pickB`; without them the longer side) and is trimmed or
+// extended to the arc.
+std::string filletCorner(Sketch& s, int lineA, int lineB, double radius, int* arcOut = nullptr,
+                         const Point* pickA = nullptr, const Point* pickB = nullptr);
 // filletCorner for any two curves with ends (found numerically).
-std::string filletCurves(Sketch& s, int curveA, int curveB, double radius, int* arcOut = nullptr);
+std::string filletCurves(Sketch& s, int curveA, int curveB, double radius, int* arcOut = nullptr,
+                         const Point* pickA = nullptr, const Point* pickB = nullptr);
 
 // The connected chain of lines and arcs through `entity` (ends joined by
 // shared or coincident points), in order. A circle is a chain of one.

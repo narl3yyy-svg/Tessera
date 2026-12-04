@@ -75,6 +75,7 @@ assert out["entities"][1]["type"] == "spline" and out["entities"][1]["fit"][0] =
 perimeter = math.pi * (3 * (A + B) - math.sqrt((3 * A + B) * (A + 3 * B)))
 only = dict(out)
 only["entities"] = out["entities"][1:]
+only["constraints"] = []          # the copy alone: its link to the ellipse goes with the ellipse
 tsr.run_command("tsr.sketch.create", plane="XZ", data=json.dumps(only))
 tsr.run_command("tsr.feature.extrude", distance=1.0)
 expect = math.pi * A * B + perimeter * d + math.pi * d * d

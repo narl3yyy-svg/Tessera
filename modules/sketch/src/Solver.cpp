@@ -245,6 +245,9 @@ private:
       r.push_back(P(p[0]).y - P(p[1]).y);
       return;
     }
+    // An offset copy of a spline or an ellipse is rebuilt from its original
+    // after each solve (refreshCurveOffsets); its points are held meanwhile.
+    if (c.type == ConstraintType::Offset && e.size() == 2 && isCurveOffset(s_, c)) return;
     // Tangent where a fit point spline or an elliptical arc ends on another
     // curve. A spline is built to leave the joint in the other curve's
     // direction (SketchGeometry), so the solver only keeps the ends shared;
@@ -518,7 +521,46 @@ struct System {
 
 } // namespace
 
+namespace {
+SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList);
+}
+
 SolveResult solve(Sketch& s, const std::vector<int>& lockedList) {
+  // Offset copies of splines and ellipses follow their originals: they are
+  // rebuilt, the rest solved with them held, and again if the originals moved.
+  std::vector<int> locked = lockedList;
+  bool any = false;
+  for (const auto& c : s.constraints)
+    if (c.type == ConstraintType::Offset && !c.driven && isCurveOffset(s, c)) {
+      any = true;
+      for (int p : s.entities[c.entities[1]].fit) locked.push_back(p);
+    }
+  if (!any) return solveOnce(s, lockedList);
+  const Sketch original = s;
+  SolveResult res;
+  for (int pass = 0; pass < 4; ++pass) {
+    refreshCurveOffsets(s);
+    res = solveOnce(s, locked);
+    if (!res.ok) {
+      s = original;
+      return res;
+    }
+    if (!refreshCurveOffsets(s)) break;
+  }
+  // A copy is as determined as the curve it follows.
+  for (const auto& c : s.constraints)
+    if (c.type == ConstraintType::Offset && !c.driven && isCurveOffset(s, c)) {
+      const size_t o = static_cast<size_t>(c.entities[0]), cp = static_cast<size_t>(c.entities[1]);
+      if (o >= res.entityFixed.size() || cp >= res.entityFixed.size()) continue;
+      res.entityFixed[cp] = res.entityFixed[o];
+      for (int p : s.entities[cp].fit)
+        if (static_cast<size_t>(p) < res.pointFixed.size()) res.pointFixed[p] = res.entityFixed[o];
+    }
+  return res;
+}
+
+namespace {
+SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList) {
   SolveResult res;
   s.checkIndices();
   const Sketch original = s;
@@ -588,6 +630,7 @@ SolveResult solve(Sketch& s, const std::vector<int>& lockedList) {
   }
   return res;
 }
+} // namespace
 
 std::string addConstraintChecked(Sketch& s, const Constraint& c) {
   if (c.driven) {   // constrains nothing: always fits

@@ -20,6 +20,7 @@
 #include <Geom2dAPI_InterCurveCurve.hxx>
 #include <Geom2dAPI_ProjectPointOnCurve.hxx>
 #include <Geom2d_Curve.hxx>
+#include <Geom2d_Line.hxx>
 #include <Geom2d_TrimmedCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <Standard_Failure.hxx>
@@ -259,15 +260,14 @@ std::string trimCurve(Sketch& s, int entity, double x, double y, bool breakOnly)
   return {};
 }
 
-std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) {
+std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut, const Point* pickA, const Point* pickB) {
   const int ne = static_cast<int>(s.entities.size());
   if (la < 0 || lb < 0 || la >= ne || lb >= ne || la == lb) return "Fillet: pick two curves that meet at a corner";
   if (!(radius > 0)) return "Fillet: the radius must be greater than zero";
   const Entity A = s.entities[la], B = s.entities[lb];
   for (const Entity* e : {&A, &B}) {
     if (e->type == EntityType::Circle || e->ends().first < 0) return "Fillet: pick curves with ends (not closed curves)";
-    if (e->projected && (e->type == EntityType::Spline || e->type == EntityType::Ellipse))
-      return "Fillet: projected geometry cannot be cut";
+    if (e->projected) return "Fillet: projected geometry cannot be cut";
   }
   // The corner: an end of each at the same place.
   int ea = -1, eb = -1;
@@ -277,11 +277,91 @@ std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) 
         ea = pa;
         eb = pb;
       }
-  if (ea < 0) return "Fillet: the two curves do not meet at a corner";
-  const gp_Pnt2d corner(s.points[ea].x, s.points[ea].y);
+  const bool shared = ea >= 0;
   const Sketch flat = flattened(s);
-  const auto ca = curve2d(flat, la), cb = curve2d(flat, lb);
+  auto ca = curve2d(flat, la), cb = curve2d(flat, lb);
   if (!ca || !cb || ca->periodic || cb->periodic) return "Fillet: those curves have no shape to round";
+  gp_Pnt2d corner;
+  // Which part of each curve stays: from the corner towards its higher
+  // parameters, or its lower ones; and the corner's parameter on it.
+  bool keepHighA = true, keepHighB = true;
+  double ucA = 0, ucB = 0;
+  if (shared) {
+    corner = gp_Pnt2d(s.points[ea].x, s.points[ea].y);
+    keepHighA = ca->c->Value(ca->t0).Distance(corner) < ca->c->Value(ca->t1).Distance(corner);
+    keepHighB = cb->c->Value(cb->t0).Distance(corner) < cb->c->Value(cb->t1).Distance(corner);
+    ucA = keepHighA ? ca->t0 : ca->t1;
+    ucB = keepHighB ? cb->t0 : cb->t1;
+  } else {
+    // No shared end: the corner is where the curves cross, lines carried on
+    // past their ends to reach (the fillet then trims or extends them). Of
+    // several crossings, the one nearest the picks.
+    double reach = 1;
+    for (const auto& q : s.points) reach = std::max({reach, std::abs(q.x), std::abs(q.y)});
+    reach *= 4;
+    struct LineInfo {
+      bool is = false;
+      gp_Pnt2d a;
+      gp_Dir2d d;
+      double len = 0;
+    };
+    auto lineOf = [&](const Entity& e) {
+      LineInfo li;
+      if (e.type != EntityType::Line) return li;
+      const Point &p = s.points[e.a], &q = s.points[e.b];
+      li.len = std::hypot(q.x - p.x, q.y - p.y);
+      if (li.len < 1e-9) return li;
+      li.is = true;
+      li.a = gp_Pnt2d(p.x, p.y);
+      li.d = gp_Dir2d(q.x - p.x, q.y - p.y);
+      return li;
+    };
+    const LineInfo lA = lineOf(A), lB = lineOf(B);
+    auto spanned = [&](const LineInfo& li, double lo, double hi) {
+      Curve2d c;
+      c.c = new Geom2d_TrimmedCurve(new Geom2d_Line(li.a, li.d), lo, hi);
+      c.t0 = lo;
+      c.t1 = hi;
+      return c;
+    };
+    const Curve2d xa = lA.is ? spanned(lA, -reach, lA.len + reach) : *ca;
+    const Curve2d xb = lB.is ? spanned(lB, -reach, lB.len + reach) : *cb;
+    double bestD = 1e300;
+    try {
+      Geom2dAPI_InterCurveCurve inter(xa.c, xb.c, 1e-9);
+      for (int k = 1; k <= inter.NbPoints(); ++k) {
+        const gp_Pnt2d q = inter.Point(k);
+        double d = 0;
+        if (pickA) d += q.Distance(gp_Pnt2d(pickA->x, pickA->y));
+        if (pickB) d += q.Distance(gp_Pnt2d(pickB->x, pickB->y));
+        if (!pickA && !pickB)   // nearest the curves as drawn
+          d = std::min(q.Distance(ca->c->Value(ca->t0)), q.Distance(ca->c->Value(ca->t1))) +
+              std::min(q.Distance(cb->c->Value(cb->t0)), q.Distance(cb->c->Value(cb->t1)));
+        if (d < bestD) {
+          bestD = d;
+          corner = q;
+        }
+      }
+    } catch (const Standard_Failure&) {
+    }
+    if (bestD > 1e299) return "Fillet: the two curves do not meet or cross";
+    // Each curve from its far end to the corner (a line reaching it if short).
+    auto settle = [&](const LineInfo& li, std::optional<Curve2d>& c, const Point* pick, bool& keepHigh, double& uc) {
+      double lo = c->t0, hi = c->t1;
+      if (li.is) {
+        uc = gp_Vec2d(li.a, corner).Dot(gp_Vec2d(li.d));
+        lo = 0;
+        hi = li.len;
+        c = spanned(li, std::min(0.0, uc), std::max(li.len, uc));
+      } else {
+        uc = paramOf(*c, corner.X(), corner.Y());
+      }
+      if (pick) keepHigh = paramOf(*c, pick->x, pick->y) > uc;
+      else keepHigh = hi - uc >= uc - lo;   // the longer side stays
+    };
+    settle(lA, ca, pickA, keepHighA, ucA);
+    settle(lB, cb, pickB, keepHighB, ucB);
+  }
 
   // The fillet's centre is where the curves' offsets (moved `radius` to one
   // side or the other) cross. Each offset is followed as a polyline first,
@@ -348,7 +428,9 @@ std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) 
           if (!ok) continue;
           // Both touch points inside their curves, off the corner.
           const double ma = 1e-7 * (ca->t1 - ca->t0), mb = 1e-7 * (cb->t1 - cb->t0);
-          if (u <= ca->t0 + ma || u >= ca->t1 - ma || v <= cb->t0 + mb || v >= cb->t1 - mb) continue;
+          if (u <= (keepHighA ? ucA : ca->t0) + ma || u >= (keepHighA ? ca->t1 : ucA) - ma ||
+              v <= (keepHighB ? ucB : cb->t0) + mb || v >= (keepHighB ? cb->t1 : ucB) - mb)
+            continue;
           gp_Pnt2d cen;
           offsetAt(*ca, u, sa, cen);
           const gp_Pnt2d ta2 = ca->c->Value(u), tb2 = cb->c->Value(v);
@@ -362,22 +444,28 @@ std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) 
   const Sketch backup = s;
   // Each curve keeps the part from its touch point to its far end.
   std::vector<int> replaced;
-  auto cut = [&](int id, const Entity& e, const Curve2d& c, int cornerPt, double u, const gp_Pnt2d& t) {
-    const bool cornerAtStart = c.c->Value(c.t0).Distance(corner) < c.c->Value(c.t1).Distance(corner);
+  auto cut = [&](int id, const Entity& e, const Curve2d& c, bool keepHigh, double u, const gp_Pnt2d& t) {
+    const auto [startPt, endPt] = e.ends();
     if (e.type == EntityType::Line || e.type == EntityType::Arc) {
-      if (ea == eb) {   // one shared point: this curve gets its own end at the touch point
+      // The end on the corner's side moves to the touch point (a line is
+      // trimmed or extended to it); an end other curves use is left to them.
+      const int moved = keepHigh ? startPt : endPt;
+      bool usedElsewhere = false;
+      for (int i = 0; i < static_cast<int>(s.entities.size()); ++i)
+        if (i != id)
+          for (int q : s.entityPoints(i)) usedElsewhere = usedElsewhere || q == moved;
+      if (usedElsewhere) {
         const int np = newPoint(s, t);
         Entity& r = s.entities[id];
-        (r.a == cornerPt ? r.a : r.b) = np;
+        (r.a == moved ? r.a : r.b) = np;
         return std::make_pair(id, np);
       }
-      s.points[cornerPt].x = t.X();
-      s.points[cornerPt].y = t.Y();
-      return std::make_pair(id, cornerPt);
+      s.points[moved].x = t.X();
+      s.points[moved].y = t.Y();
+      return std::make_pair(id, moved);
     }
-    const auto [startPt, endPt] = e.ends();
     const int np = newPoint(s, t);
-    const int piece = cornerAtStart ? makePiece(s, e, c, u, c.t1, np, endPt) : makePiece(s, e, c, c.t0, u, startPt, np);
+    const int piece = keepHigh ? makePiece(s, e, c, u, c.t1, np, endPt) : makePiece(s, e, c, c.t0, u, startPt, np);
     // What held the old curve now holds the piece (the corner's own ties go below).
     for (auto& k : s.constraints)
       for (int& x : k.entities)
@@ -385,19 +473,19 @@ std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) 
     replaced.push_back(id);
     return std::make_pair(piece, np);
   };
-  const auto [na, pt1] = cut(la, A, *ca, ea, best.ua, best.ta);
-  const auto [nb, pt2] = cut(lb, B, *cb, eb, best.ub, best.tb);
+  const auto [na, pt1] = cut(la, A, *ca, keepHighA, best.ua, best.ta);
+  const auto [nb, pt2] = cut(lb, B, *cb, keepHighB, best.ub, best.tb);
   // The corner no longer exists: drop what tied the two ends together there,
   // and the lines' length dimensions, which measured to it.
   std::vector<Constraint> kept;
   for (const auto& k : s.constraints) {
-    const bool joinsEnds = k.type == ConstraintType::Coincident && k.points.size() == 2 &&
+    const bool joinsEnds = shared && k.type == ConstraintType::Coincident && k.points.size() == 2 &&
                            ((k.points[0] == ea && k.points[1] == eb) || (k.points[0] == eb && k.points[1] == ea));
     const bool lengthDim = (k.type == ConstraintType::Distance || k.type == ConstraintType::HorizontalDistance ||
                             k.type == ConstraintType::VerticalDistance) &&
                            k.points.empty() && k.entities.size() == 1 && (k.entities[0] == na || k.entities[0] == nb) &&
                            s.entities[k.entities[0]].type == EntityType::Line;
-    const bool atCorner = k.type == ConstraintType::Curvature && k.points.size() == 2 &&
+    const bool atCorner = shared && k.type == ConstraintType::Curvature && k.points.size() == 2 &&
                           (k.points[0] == ea || k.points[0] == eb || k.points[1] == ea || k.points[1] == eb);
     if (!joinsEnds && !lengthDim && !atCorner) kept.push_back(k);
   }
@@ -418,7 +506,7 @@ std::string filletCurves(Sketch& s, int la, int lb, double radius, int* arcOut) 
   }
   // A corner point nothing uses any more goes too.
   bool used = false;
-  if (ea < static_cast<int>(s.points.size())) {
+  if (shared && ea < static_cast<int>(s.points.size())) {
     for (int i = 0; i < static_cast<int>(s.entities.size()); ++i)
       for (int q : s.entityPoints(i)) used = used || q == ea;
     if (!used && ea > 0 && ea == eb && replaced.empty()) s.removePoints({ea});
@@ -493,6 +581,10 @@ std::string offsetCurve(Sketch& s, int entity, double distance, std::vector<int>
     s = backup;
     return "Offset: the offset curve cannot be made at that distance";
   }
+  // The copy follows the original from now on, the distance a dimension.
+  Constraint link{ConstraintType::Offset, {}, {entity, id}, std::abs(d)};
+  link.value2 = d > 0 ? 1 : -1;
+  s.addConstraint(link);
   const SolveResult r = solve(s);
   if (!r.ok) {
     s = backup;
@@ -500,6 +592,47 @@ std::string offsetCurve(Sketch& s, int entity, double distance, std::vector<int>
   }
   if (created) *created = {id};
   return {};
+}
+
+bool isCurveOffset(const Sketch& s, const Constraint& c) {
+  if (c.type != ConstraintType::Offset || c.entities.size() != 2) return false;
+  const int n = static_cast<int>(s.entities.size());
+  if (c.entities[0] < 0 || c.entities[1] < 0 || c.entities[0] >= n || c.entities[1] >= n) return false;
+  const Entity &o = s.entities[c.entities[0]], &cp = s.entities[c.entities[1]];
+  return (o.type == EntityType::Spline || o.type == EntityType::Ellipse) && cp.type == EntityType::Spline &&
+         cp.kind == SplineKind::Fit && cp.fit.size() >= 2;
+}
+
+bool refreshCurveOffsets(Sketch& s) {
+  bool changed = false;
+  std::optional<Sketch> flat;
+  for (const auto& k : s.constraints) {
+    if (k.driven || !isCurveOffset(s, k)) continue;
+    if (!flat) flat = flattened(s);
+    const auto c = curve2d(*flat, k.entities[0]);
+    if (!c) continue;
+    Entity& cp = s.entities[k.entities[1]];
+    const bool closed = cp.fit.size() > 2 && cp.fit.front() == cp.fit.back();
+    if (closed != c->periodic) continue;
+    const int count = static_cast<int>(cp.fit.size()) - (closed ? 1 : 0), n = closed ? count : count - 1;
+    if (n < 1) continue;
+    const double d = std::abs(k.value) * (k.value2 < 0 ? -1 : 1);
+    if (!closed) cp.handles.assign(cp.fit.size(), Point{0, 0});
+    for (int i = 0; i < count; ++i) {
+      gp_Pnt2d p;
+      gp_Vec2d t;
+      c->c->D1(c->t0 + (c->t1 - c->t0) * i / n, p, t);
+      if (t.Magnitude() < 1e-12) continue;
+      t /= t.Magnitude();
+      const double x = p.X() + t.Y() * d, y = p.Y() - t.X() * d;
+      Point& q = s.points[cp.fit[i]];
+      if (std::hypot(q.x - x, q.y - y) > 1e-10) changed = true;
+      q.x = x;
+      q.y = y;
+      if (!closed && (i == 0 || i == count - 1)) cp.handles[i] = {t.X(), t.Y()};
+    }
+  }
+  return changed;
 }
 
 std::string setSplineHandle(Sketch& s, int spline, int index, double tx, double ty) {

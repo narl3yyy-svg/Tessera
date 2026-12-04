@@ -348,7 +348,7 @@ private:
   // dimensions on the new geometry.
   struct HudField {
     QPointer<QLineEdit> edit;
-    enum Kind { Length, Angle, Count } kind = Length;
+    enum Kind { Length, Angle, Count, Number } kind = Length;   // Number: a plain value (a conic's rho)
     bool locked = false;
     bool editing = false;
     double value = 0;
@@ -379,6 +379,10 @@ private:
   double offsetAt(double x, double y, double magnitude) const;   // signed: the side of the cursor
   std::pair<int, int> filletLines_{-1, -1};
   int firstFilletLine_ = -1;
+  // Fillet on two picked curves: where each was clicked (the side that stays
+  // when they cross rather than meet at an end).
+  sketch::Point filletPickA_, filletPickB_;
+  bool filletPicked_ = false;
   ChamferType chamferType_ = ChamferType::Equal;
   bool chamferFlip_ = false;
   // The chamfer at the cursor: its two curves (first one cut back d1) and

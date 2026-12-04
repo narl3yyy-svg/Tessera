@@ -1,0 +1,40 @@
+# Live: a Conic Curve with its rho typed in the box by the cursor (0.7), and
+# Fillet on two lines that cross: the sides clicked stay, the rest is
+# trimmed off at the arc (5 mm).
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.panel-create sketch.menu-conic
+sclick 0 0
+sclick 40 0
+smove 20 20
+wait 200
+type 0.7
+wait 200
+shot /tmp/live_conic_rho_box.png
+key Return                    # the vertex at the cursor, rho as typed
+wait 300
+key Escape
+key l
+sclick 60 -10
+sclick 60 30
+key Escape
+key l
+sclick 50 10
+sclick 90 10
+key Escape
+click sketch.sketch-fillet
+sclick 60 25                  # the upright line, above the crossing
+sclick 80 10                  # the level line, right of it
+wait 200
+type 5
+wait 200
+shot /tmp/live_sketch_fillet_cross_preview.png
+key Return
+wait 300
+key Escape
+shot /tmp/live_sketch_fillet_cross.png
+click palette.finish
+wait 600

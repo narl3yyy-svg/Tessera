@@ -270,7 +270,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::ThreePointCircle: emit message(tr("3-Point Circle: click three points on the circle.")); break;
     case Tool::ThreePointArc: emit message(tr("3-Point Arc: click the start, the end, then a point the arc passes through.")); break;
     case Tool::ControlSpline: emit message(tr("Control Point Spline: click the points of its frame; Enter or double-click finishes, Esc throws it away.")); break;
-    case Tool::Conic: emit message(tr("Conic Curve: click the start, the end, then the vertex where its end tangents meet (rho 0.5; double-click the curve to change it).")); break;
+    case Tool::Conic: emit message(tr("Conic Curve: click the start, the end, then the vertex where its end tangents meet (type a rho, 0.5 otherwise; double-click the curve to change it).")); break;
     case Tool::TangentArc: emit message(tr("Tangent Arc: click the end of a line or arc, then where the arc ends. Each arc carries on from the last.")); break;
     case Tool::TwoTangentCircle: emit message(tr("2-Tangent Circle: click two lines, then place the circle.")); break;
     case Tool::ThreeTangentCircle: emit message(tr("3-Tangent Circle: click three lines.")); break;
@@ -346,6 +346,7 @@ void SketchEditor::resetSteps() {
   chainStart_ = -1;
   filletLines_ = {-1, -1};
   firstFilletLine_ = -1;
+  filletPicked_ = false;
   offsetEntity_ = -1;
   mirrorLineStage_ = false;
   xformPointStage_ = false;
@@ -1914,7 +1915,7 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       }
       checkpoint();
       const int ps = materialize(s), pe = materialize(e), pv = materialize(v);
-      sk_.addConic(ps, pv, pe, 0.5, construction_);
+      sk_.addConic(ps, pv, pe, hudLocked(0) ? hudValue(0) : 0.5, construction_);
       resetSteps();
       solveAndShow();
       if (!res_.ok) undo();
@@ -1963,10 +1964,13 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
                      sk_.entities[h.index].ends().first >= 0))) {
           if (firstFilletLine_ < 0 || firstFilletLine_ == h.index) {
             firstFilletLine_ = h.index;
+            filletPickA_ = {x, y};
             emit message(tool_ == Tool::Fillet ? tr("Fillet: click the second curve.") : tr("Chamfer: click the second line or arc."));
             return;
           }
           corner = std::make_pair(firstFilletLine_, h.index);
+          filletPickB_ = {x, y};
+          filletPicked_ = true;
         }
         if (!corner) {
           emit message(tool_ == Tool::Fillet ? tr("Fillet: click a corner where two curves meet, or the two curves.")
@@ -1982,11 +1986,41 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
             if (cp < 0 && pa >= 0 && pb >= 0 &&
                 std::hypot(sk_.points[pa].x - sk_.points[pb].x, sk_.points[pa].y - sk_.points[pb].y) < 1e-6)
               cp = pa;
+        if (cp < 0 && tool_ == Tool::Fillet && filletPicked_) {
+          // No shared end: Fillet rounds where the curves cross or would
+          // meet, trimming or extending them. The corner is found by a trial.
+          sketch::Sketch trial = sk_;
+          int arc = -1;
+          const double span = std::hypot(filletPickA_.x - filletPickB_.x, filletPickA_.y - filletPickB_.y);
+          std::string err = "none";
+          for (double r : {span / 4, span / 16, span / 64, tolerance() / 4}) {
+            trial = sk_;
+            err = r > 0 ? sketch::filletCorner(trial, corner->first, corner->second, r, &arc, &filletPickA_, &filletPickB_) : err;
+            if (err.empty()) break;
+          }
+          if (!err.empty()) {
+            firstFilletLine_ = -1;
+            filletPicked_ = false;
+            emit message(tr("Fillet: those curves do not meet or cross."));
+            return;
+          }
+          // The corner lies beyond the arc's middle, on the far side from its centre.
+          const auto& a = trial.entities[arc];
+          const auto &c = trial.points[a.center], &p0 = trial.points[a.a], &p1 = trial.points[a.b];
+          const double mx = (p0.x + p1.x) / 2 - c.x, my = (p0.y + p1.y) / 2 - c.y, ml = std::hypot(mx, my);
+          const double k = ml > 1e-12 ? a.radius * a.radius / (ml * ml) : 1;   // centre -> corner along the bisector
+          filletLines_ = *corner;
+          steps_.push_back(Pick{{Hit::None, -1}, c.x + mx * k, c.y + my * k});
+          updatePreview(x, y);
+          return;
+        }
         if (cp < 0) {
           firstFilletLine_ = -1;
+          filletPicked_ = false;
           emit message(tr("Fillet: those curves do not meet at a corner."));
           return;
         }
+        filletPicked_ = false;   // a shared corner: the picks do not matter
         filletLines_ = *corner;
         steps_.push_back(Pick{{Hit::Point, cp}, sk_.points[cp].x, sk_.points[cp].y});
         updatePreview(x, y);
@@ -2002,7 +2036,9 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       }
       checkpoint();
       err = tool_ == Tool::Chamfer ? sketch::chamferCorner(sk_, ca, cb, d1, nullptr, d2)
-                                   : sketch::filletCorner(sk_, filletLines_.first, filletLines_.second, r);
+                                   : sketch::filletCorner(sk_, filletLines_.first, filletLines_.second, r, nullptr,
+                                                          filletPicked_ ? &filletPickA_ : nullptr,
+                                                          filletPicked_ ? &filletPickB_ : nullptr);
       resetSteps();
       if (!err.empty()) {
         undo_.pop_back();
@@ -3293,6 +3329,22 @@ bool offsetEnds(const sketch::Sketch& sk, const Constraint& c, double towardX, d
     x2 = P[o.a].x + t * dx, y2 = P[o.a].y + t * dy;
     return true;
   }
+  if (sketch::isCurveOffset(sk, c)) {
+    // A spline's or an ellipse's copy: from a point half way along the copy
+    // to the original's point it was made from.
+    const bool closed = cp.fit.size() > 2 && cp.fit.front() == cp.fit.back();
+    const int count = static_cast<int>(cp.fit.size()) - (closed ? 1 : 0), n = closed ? count : count - 1;
+    const int k = count / 2;
+    if (n < 1) return false;
+    const gp_Ax3 xy(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+    const TopoDS_Shape sh = sketch::curve(sk, xy, c.entities[0]);
+    if (sh.IsNull()) return false;
+    BRepAdaptor_Curve bc(TopoDS::Edge(sh));
+    const gp_Pnt q = bc.Value(bc.FirstParameter() + (bc.LastParameter() - bc.FirstParameter()) * k / n);
+    x1 = P[cp.fit[k]].x, y1 = P[cp.fit[k]].y;
+    x2 = q.X(), y2 = q.Y();
+    return true;
+  }
   if (!sketch::isRound(o.type) || !sketch::isRound(cp.type)) return false;
   const double cx = P[o.center].x, cy = P[o.center].y;
   double ux = towardX - cx, uy = towardY - cy;
@@ -3449,6 +3501,7 @@ bool SketchEditor::hudTool() const {
     case Tool::Fillet:
     case Tool::Chamfer:
     case Tool::Offset:
+    case Tool::Conic:
       return true;
     default:
       return false;
@@ -3457,7 +3510,7 @@ bool SketchEditor::hudTool() const {
 
 bool SketchEditor::hudAnyLocked() const {
   for (size_t i = 0; i < hud_.size(); ++i)
-    if (hud_[i].locked && hud_[i].kind != HudField::Count) return true;
+    if (hud_[i].locked && hud_[i].kind != HudField::Count && hud_[i].kind != HudField::Number) return true;
   return false;
 }
 
@@ -3514,6 +3567,7 @@ void SketchEditor::ensureHud() {
       else fields = {{HudField::Length, tr("Distance")}};
       break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
+    case Tool::Conic: fields = {{HudField::Number, tr("Rho")}}; break;
     default: return;
   }
   for (const auto& [kind, name] : fields) {
@@ -3524,7 +3578,7 @@ void SketchEditor::ensureHud() {
     ParameterCompleter::attach(e, [this] { return parameterNames(); });
     e->setToolTip(tr("%1: type a value, Tab for the next box, Enter to create").arg(name));
     e->setAlignment(Qt::AlignCenter);
-    e->setFixedWidth(kind == HudField::Count ? 60 : 110);
+    e->setFixedWidth(kind == HudField::Count || kind == HudField::Number ? 60 : 110);
     e->setStyleSheet(QStringLiteral("QLineEdit { background: rgba(30,34,40,215); color: #f0f2f5; border: 1px solid #5b6472;"
                                     " border-radius: 3px; padding: 2px; }"
                                     "QLineEdit:focus { border: 1px solid #5b6472; border-bottom: 2px solid #3d8ee8; }"
@@ -3556,11 +3610,13 @@ bool SketchEditor::lockField(size_t i) {
     }
   } else {
     try {
-      v = session_.document().evaluate(text, f.kind == HudField::Angle ? Unit::Degree : Unit::Millimeter);
+      v = session_.document().evaluate(text, f.kind == HudField::Angle ? Unit::Degree
+                                              : f.kind == HudField::Number ? Unit::None : Unit::Millimeter);
     } catch (const std::exception&) {
     }
   }
   f.editing = false;
+  if (v && tool_ == Tool::Conic && f.kind == HudField::Number && !(*v > 0 && *v < 1)) v.reset();   // rho: between 0 and 1
   if (!v || (f.kind != HudField::Angle && *v <= 0)) {
     emit message(tr("'%1' is not a valid value.").arg(f.edit->text()));
     f.locked = false;
@@ -3578,6 +3634,7 @@ bool SketchEditor::lockField(size_t i) {
 bool SketchEditor::hudActive() const {
   if (!hudTool()) return false;
   if (tool_ == Tool::TwoTangentCircle) return tangentLines_.size() == 2;   // the lines picked: its size
+  if (tool_ == Tool::Conic) return steps_.size() == 2;                     // the ends placed: its rho
   return !steps_.empty();
 }
 
@@ -3918,6 +3975,9 @@ void SketchEditor::updateHud(double x, double y) {
     case Tool::Offset:
       live = {{std::abs(offsetAt(x, y, 0)), {x + off * 3, y - off}}};
       break;
+    case Tool::Conic:
+      live = {{0.5, {x + off * 3, y - off}}};
+      break;
     default:
       return;
   }
@@ -3929,6 +3989,8 @@ void SketchEditor::updateHud(double x, double y) {
         f.edit->setText(QStringLiteral("%1 deg").arg(live[i].first * 180.0 / kPi, 0, 'f', 1));
       else if (f.kind == HudField::Count)
         f.edit->setText(QString::number(static_cast<int>(live[i].first)));
+      else if (f.kind == HudField::Number)
+        f.edit->setText(QString::number(live[i].first));
       else
         f.edit->setText(lengthText(live[i].first));
       // The focused box keeps its text selected so typing replaces it.
@@ -5523,7 +5585,7 @@ void SketchEditor::updatePreview(double x, double y) {
       const int ps = tmp.addPoint(a.x, a.y), pe = tmp.addPoint(steps_[1].x, steps_[1].y), pv = tmp.addPoint(x, y);
       const double cross = (steps_[1].x - a.x) * (y - a.y) - (steps_[1].y - a.y) * (x - a.x);
       if (std::abs(cross) > 1e-9) {
-        tmp.addConic(ps, pv, pe, 0.5);
+        tmp.addConic(ps, pv, pe, hudLocked(0) ? hudValue(0) : 0.5);
         tmp.entities.push_back(lineEntity(ps, pv));
         tmp.entities.push_back(lineEntity(pv, pe));
       } else {
@@ -5535,7 +5597,10 @@ void SketchEditor::updatePreview(double x, double y) {
       sketch::Sketch trial = sk_;
       int arc = -1;
       const double r = hudLocked(0) ? hudValue(0) : filletRadiusAt(x, y);
-      if (filletLines_.first >= 0 && sketch::filletCorner(trial, filletLines_.first, filletLines_.second, r, &arc).empty()) {
+      if (filletLines_.first >= 0 &&
+          sketch::filletCorner(trial, filletLines_.first, filletLines_.second, r, &arc, filletPicked_ ? &filletPickA_ : nullptr,
+                               filletPicked_ ? &filletPickB_ : nullptr)
+              .empty()) {
         // The arc and the curves it is tangent to (cut splines are new entities).
         std::vector<int> show = {arc};
         for (const auto& k : trial.constraints)

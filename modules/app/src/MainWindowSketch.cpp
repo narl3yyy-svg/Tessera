@@ -485,9 +485,14 @@ SketchPalette* MainWindow::sketchPalette() const { return palette_; }
 void MainWindow::syncSketchTools() {
   if (!editor_) return;
   if (palette_) palette_->sync();
+  // The buttons share an exclusive group, which never lets the last checked
+  // one go: a tool with no button (in a menu only) must leave none lit.
+  QButtonGroup* group = toolButtons_.empty() ? nullptr : toolButtons_.front().second->group();
+  if (group) group->setExclusive(false);
   for (auto& [tool, button] : toolButtons_) button->setChecked(false);
   for (auto& [tool, button] : toolButtons_)
     if (tool == static_cast<int>(editor_->tool())) button->setChecked(true);
+  if (group) group->setExclusive(true);
   if (constructionButton_) constructionButton_->setChecked(editor_->construction());
 }
 

@@ -213,12 +213,23 @@ std::string filletWithArc(Sketch& s, int la, int lb, double radius, int* arcOut)
 
 } // namespace
 
-std::string filletCorner(Sketch& s, int la, int lb, double radius, int* arcOut) {
+std::string filletCorner(Sketch& s, int la, int lb, double radius, int* arcOut, const Point* pickA, const Point* pickB) {
   const auto curvy = [&](int e) {
     return e >= 0 && e < static_cast<int>(s.entities.size()) &&
            (s.entities[e].type == EntityType::Spline || s.entities[e].type == EntityType::Ellipse);
   };
-  if (curvy(la) || curvy(lb)) return filletCurves(s, la, lb, radius, arcOut);
+  if (curvy(la) || curvy(lb)) return filletCurves(s, la, lb, radius, arcOut, pickA, pickB);
+  // Lines and arcs that share no end: rounded where they cross or would meet.
+  const int count = static_cast<int>(s.entities.size());
+  if (la >= 0 && lb >= 0 && la < count && lb < count && la != lb && radius > 0 && s.entities[la].ends().first >= 0 &&
+      s.entities[lb].ends().first >= 0 && s.entities[la].type != EntityType::Circle &&
+      s.entities[lb].type != EntityType::Circle) {
+    Joints jt(s);
+    bool meet = false;
+    for (int pa : {s.entities[la].a, s.entities[la].b})
+      for (int pb : {s.entities[lb].a, s.entities[lb].b}) meet = meet || jt.same(pa, pb);
+    if (!meet) return filletCurves(s, la, lb, radius, arcOut, pickA, pickB);
+  }
   const auto isArc = [&](int e) { return e >= 0 && e < static_cast<int>(s.entities.size()) && s.entities[e].type == EntityType::Arc; };
   if (la != lb && radius > 0 && ((isArc(la) && (isArc(lb) || isLine(s, lb))) || (isLine(s, la) && isArc(lb))))
     return filletWithArc(s, la, lb, radius, arcOut);

@@ -198,6 +198,10 @@ void bindTsr(py::module_& m) {
   m.def("rename_parameter", [](const std::string& name, const std::string& newName) {
     if (auto err = activeSession().renameParameter(name, newName); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), py::arg("new_name"), "Rename a user or model parameter; expressions that use it follow.");
+  m.def("set_sketch_dimension", [](const std::string& name, const std::string& expression) {
+    if (auto err = activeSession().setSketchDimension(name, expression); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("name"), py::arg("expression"),
+     "Give a sketch dimension (d1 ...) a new value or expression ('25 mm', 'width / 2'); the design rebuilds.");
   m.def("set_favorite", [](const std::string& name, bool favorite) {
     if (auto err = activeSession().setParameterFavorite(name, favorite); !err.empty()) throw std::runtime_error(err);
   }, py::arg("name"), py::arg("favorite") = true, "Star a parameter in Change Parameters.");
@@ -439,12 +443,21 @@ void bindTsr(py::module_& m) {
      "Evaluate an expression as an input in `unit` would (internal units out; lengths use the document unit).");
 
   // Sketch editing operations on sketch JSON (as passed to tsr.sketch.create).
-  m.def("sketch_fillet", [](const std::string& data, int lineA, int lineB, double radius) {
+  m.def("sketch_fillet", [](const std::string& data, int lineA, int lineB, double radius,
+                            std::optional<std::pair<double, double>> pickA, std::optional<std::pair<double, double>> pickB) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);
-    if (auto err = sketch::filletCorner(s, lineA, lineB, radius); !err.empty()) throw std::runtime_error(err);
+    sketch::Point a, b;
+    if (pickA) a = {pickA->first, pickA->second};
+    if (pickB) b = {pickB->first, pickB->second};
+    if (auto err = sketch::filletCorner(s, lineA, lineB, radius, nullptr, pickA ? &a : nullptr, pickB ? &b : nullptr);
+        !err.empty())
+      throw std::runtime_error(err);
     return s.toJson();
-  }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("radius"),
-     "Round the corner where two curves meet (lines, arcs, splines, elliptical arcs; cm); returns the new sketch JSON.");
+  }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("radius"), py::arg("pick_a") = py::none(),
+     py::arg("pick_b") = py::none(),
+     "Round the corner where two curves meet (lines, arcs, splines, elliptical arcs; cm); returns the new sketch JSON. "
+     "Curves that cross, or lines that stop short, are trimmed or extended: pick_a / pick_b (x, y) say which side of "
+     "each stays (default: the longer).");
   m.def("sketch_chamfer", [](const std::string& data, int lineA, int lineB, double distance, double distance2,
                              std::optional<double> angle) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);

@@ -84,6 +84,9 @@ public:
   std::string deleteParameter(const std::string& name);
   // Any parameter, user or model (d1 ... or a feature's value); expressions follow.
   std::string renameParameter(const std::string& name, const std::string& newName);
+  // Gives a sketch dimension (d1, d2 ...) a new value or expression, as
+  // typing it in the sketch would; the sketch and what follows rebuild.
+  std::string setSketchDimension(const std::string& name, const std::string& expression);
   std::string setParameterFavorite(const std::string& name, bool favorite);
 
   // Named views: one undo step each, no replay (a view is not history).

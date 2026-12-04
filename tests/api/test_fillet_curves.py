@@ -105,16 +105,59 @@ cn = {"points": [[0, 0], [0, 0], [2, 0], [2, 2], [4, 2]],
 data = tsr.sketch_fillet(json.dumps(cn), 0, 1, 0.25)
 out, arc = check_arc(data, 0.25)
 
+# Two lines that cross (an X at (2, 2)): the sides picked stay, the rest of
+# each line is trimmed off at the arc.
+xs = {"points": [[0, 0], [0, 2], [5, 2], [2, 0], [2, 5]],
+      "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [3, 4]}], "constraints": []}
+data = tsr.sketch_fillet(json.dumps(xs), 0, 1, 0.5, pick_a=(4, 2), pick_b=(2, 4))
+out, arc = check_arc(data, 0.5)
+P, ents = out["points"], out["entities"]
+assert dist(P[ents[arc]["c"]], [2.5, 2.5]) < 1e-7, P[ents[arc]["c"]]
+h = sorted(P[k][0] for k in ents[0]["p"])
+v = sorted(P[k][1] for k in ents[1]["p"])
+assert abs(h[0] - 2.5) < 1e-7 and abs(h[1] - 5) < 1e-7 and abs(v[0] - 2.5) < 1e-7 and abs(v[1] - 5) < 1e-7, (h, v)
+# The other sides picked: the arc sits in the opposite quarter.
+data = tsr.sketch_fillet(json.dumps(xs), 0, 1, 0.5, pick_a=(0.5, 2), pick_b=(2, 0.5))
+out, arc = check_arc(data, 0.5)
+assert dist(out["points"][out["entities"][arc]["c"]], [1.5, 1.5]) < 1e-7
+
+# Two lines that stop short of their corner at (4, 0): both are extended to the arc.
+gap = {"points": [[0, 0], [0, 0], [3, 0], [4, 1], [4, 4]],
+       "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [3, 4]}], "constraints": []}
+data = tsr.sketch_fillet(json.dumps(gap), 0, 1, 0.4)
+out, arc = check_arc(data, 0.4)
+P, ents = out["points"], out["entities"]
+assert dist(P[ents[arc]["c"]], [3.6, 0.4]) < 1e-7, P[ents[arc]["c"]]
+assert abs(max(P[k][0] for k in ents[0]["p"]) - 3.6) < 1e-7 and abs(min(P[k][1] for k in ents[1]["p"]) - 0.4) < 1e-7
+# Parallel lines never meet.
+par = {"points": [[0, 0], [0, 0], [3, 0], [0, 1], [3, 1]],
+       "entities": [{"type": "line", "p": [1, 2]}, {"type": "line", "p": [3, 4]}], "constraints": []}
+try:
+    tsr.sketch_fillet(json.dumps(par), 0, 1, 0.2)
+    raise AssertionError("parallel lines were filleted")
+except RuntimeError as e:
+    assert "do not meet" in str(e), e
+
+# A line crossing a spline: the spline's picked side stays, cut at the arc.
+ls = {"points": [[0, 0], [0, 1], [6, 1], [1, -1], [3, 2], [5, 5]],
+      "entities": [{"type": "line", "p": [1, 2]}, {"type": "spline", "fit": [3, 4, 5]}], "constraints": []}
+data = tsr.sketch_fillet(json.dumps(ls), 0, 1, 0.3, pick_a=(5.5, 1), pick_b=(4.5, 4.2))
+out, arc = check_arc(data, 0.3)
+P, ents = out["points"], out["entities"]
+spl = ents[of_type(out, "spline")[0]]
+assert P[spl["fit"][-1]] == [5, 5] and min(P[k][1] for k in spl["fit"]) > 1, spl     # only the part above the line
+assert abs(P[ents[arc]["c"]][1] - 1.3) < 1e-7, P[ents[arc]["c"]]
+
 # Refused: a radius too large, a closed curve, curves that do not meet.
 for bad, msg in ((lambda: tsr.sketch_fillet(json.dumps(sk), 0, 1, 50.0), "does not fit"),
                  (lambda: tsr.sketch_fillet(json.dumps({"points": [[0, 0], [0, 0], [2, 0], [5, 0]],
                                                         "entities": [{"type": "ellipse", "c": 1, "p": [2, -1], "r": 1.0},
                                                                      {"type": "line", "p": [2, 3]}]}), 0, 1, 0.2),
                   "closed"),
-                 (lambda: tsr.sketch_fillet(json.dumps({"points": [[0, 0], [0, 0], [1, 0], [3, 0], [4, 1], [5, 3]],
+                 (lambda: tsr.sketch_fillet(json.dumps({"points": [[0, 0], [0, -5], [1, -5], [3, 0], [4, 1], [5, 3]],
                                                         "entities": [{"type": "line", "p": [1, 2]},
                                                                      {"type": "spline", "fit": [3, 4, 5]}]}), 0, 1, 0.2),
-                  "do not meet")):
+                  "do not meet or cross")):
     try:
         bad()
         raise AssertionError("accepted: " + msg)

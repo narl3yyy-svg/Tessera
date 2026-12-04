@@ -236,6 +236,14 @@ struct SolveResult {
 // On failure the sketch is left unchanged and ok is false.
 SolveResult solve(Sketch& s, const std::vector<int>& locked = {});
 
+// An Offset constraint between a spline or an ellipse (entities[0]) and its
+// copy, a fit point spline (entities[1]): value is the distance, value2 the
+// side (+1: right of the original's direction, -1: left).
+bool isCurveOffset(const Sketch& s, const Constraint& c);
+// Rebuilds every such copy from its original (points along it, moved the
+// distance sideways). solve() calls it; true when a copy moved.
+bool refreshCurveOffsets(Sketch& s);
+
 // Adds a constraint only if the sketch stays solvable and the constraint
 // actually removes a degree of freedom. Returns empty on success, else why not.
 std::string addConstraintChecked(Sketch& s, const Constraint& c);

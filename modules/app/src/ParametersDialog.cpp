@@ -181,7 +181,7 @@ void ParametersDialog::rebuild() {
       const QString expr = m.expression.empty() ? value : qs(m.expression);
       if (m.input.empty())
         rows.push_back({QStringLiteral("dimension"), tr("Dimension"), qs(m.name), unit, expr, value, QString(), qs(m.name),
-                        QString(), tr("Sketch dimension: change its value in the sketch; rename it here."), QVariant()});
+                        QString(), tr("Sketch dimension: change its value or name here, or in the sketch."), QVariant()});
       else
         rows.push_back({QStringLiteral("model"), qs(m.label), qs(m.name), unit, expr, value, QString(),
                         qs(f.name + "." + m.input), qs(m.input), QString(), f.id});
@@ -296,6 +296,10 @@ void ParametersDialog::onItemChanged(QTreeWidgetItem* item, int column) {
     err = session_.editFeature(item->data(kName, kKeyRole).toInt(),
                                {{item->data(kName, kInputRole).toString().toStdString(),
                                  item->text(kExpression).trimmed().toStdString()}});
+  } else if (kind == QLatin1String("dimension")) {
+    if (column != kExpression) return;
+    err = session_.setSketchDimension(item->data(kName, kNameRole).toString().toStdString(),
+                                      item->text(kExpression).trimmed().toStdString());
   } else {
     return;
   }

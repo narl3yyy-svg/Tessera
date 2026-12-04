@@ -947,6 +947,50 @@ std::string Session::renameParameter(const std::string& name, const std::string&
   return err;
 }
 
+std::string Session::setSketchDimension(const std::string& name, const std::string& expression) {
+  if (expression.empty()) return "type a value or an expression";
+  if (doc_->hasOpenTransaction()) return "finish the current command first";
+  // The sketch that owns the dimension.
+  int id = -1;
+  Inputs in;
+  for (const auto& f : doc_->features()) {
+    const auto it = f.inputs.find("data");
+    if (it == f.inputs.end() || !std::holds_alternative<std::string>(it->second)) continue;
+    try {
+      auto data = nlohmann::json::parse(std::get<std::string>(it->second));
+      if (!data.contains("constraints")) continue;
+      bool found = false;
+      for (auto& jc : data["constraints"])
+        if (jc.value("name", std::string()) == name && !jc.value("driven", false)) {
+          jc["expr"] = expression;   // evaluated as the sketch replays
+          found = true;
+        }
+      if (!found) continue;
+      id = f.id;
+      in = f.inputs;
+      in["data"] = data.dump();
+      break;
+    } catch (const std::exception&) {
+    }
+  }
+  if (id < 0) return "there is no sketch dimension named '" + name + "'";
+  doc_->openTransaction("Change dimension");
+  try {
+    doc_->setFeatureInputs(id, in);
+    doc_->recompute(commands_);
+    if (const auto f = doc_->feature(id); f && !f->error.empty()) throw DocumentError(f->error);
+  } catch (const std::exception& e) {
+    doc_->abortTransaction();
+    return e.what();
+  } catch (...) {
+    doc_->abortTransaction();
+    return "Change dimension: the geometry kernel failed";
+  }
+  doc_->commitTransaction();
+  notifyChanged();
+  return {};
+}
+
 std::string Session::setParameterFavorite(const std::string& name, bool favorite) {
   auto err = plainEdit(*doc_, "Favorite", [&] { doc_->setParameterFavorite(name, favorite); });
   if (err.empty()) notifyChanged();
