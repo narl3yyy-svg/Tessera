@@ -42,4 +42,64 @@ near(tsr.mass_properties("Body2")["volume"], math.pi * 0.25 * 0.5)
 tsr.edit_feature(tsr.features()[1]["id"], diameter=2.0)
 # Same point reference: the hole's top edge now passes through (3, 2, 1).
 near(tsr.mass_properties("Body2")["volume"], math.pi * 1.0 * 0.5, 1e-5)
+
+# A projected edge that is neither straight nor a circle (an elliptical
+# cylinder's top edge) is kept as a spline through points along it: those
+# points follow the edge too. The copy starts on the wrong size on purpose.
+tsr.new_document()
+ell = {"points": [[0, 0], [0, 0], [3, 0]],
+       "entities": [{"type": "ellipse", "c": 1, "p": [2, -1], "r": 2.0}],
+       "constraints": [{"type": "fix", "p": [1], "v": 0.0, "v2": 0.0}, {"type": "fix", "p": [2], "v": 3.0, "v2": 0.0},
+                       {"type": "radius", "e": [0], "v": 2.0, "name": "d1"}]}
+cmd("tsr.sketch.create", plane="XY", data=json.dumps(ell))
+cmd("tsr.feature.extrude", distance=1.0)
+n = 32
+pts = [[0, 0]] + [[math.cos(2 * math.pi * k / n), 0.5 * math.sin(2 * math.pi * k / n)] for k in range(n)]
+fit = list(range(1, n + 1)) + [1]
+copy = {"points": pts,
+        "entities": [{"type": "spline", "fit": fit, "projected": True, "source": "Body1|0,2,1"}],
+        "constraints": [{"type": "fix", "p": [k], "v": pts[k][0], "v2": pts[k][1]} for k in range(1, n + 1)]}
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(copy))
+cmd("tsr.feature.extrude", sketch="Sketch2", distance=0.5, operation="New Body")
+assert tsr.features()[-1]["error"] == "", tsr.features()[-1]
+# (a spline through 32 points: within 1 % of the ellipse's area)
+near(tsr.mass_properties("Body2")["volume"], math.pi * 3 * 2 * 0.5, 0.1)        # laid onto the edge as it is
+# The same edge projected as an ellipse (what Project makes now): exact.
+exact = {"points": [[0, 0], [0, 0], [1, 0]],
+         "entities": [{"type": "ellipse", "c": 1, "p": [2, -1], "r": 0.5, "projected": True, "source": "Body1|0,2,1"}],
+         "constraints": [{"type": "fix", "p": [1], "v": 0.0, "v2": 0.0}, {"type": "fix", "p": [2], "v": 1.0, "v2": 0.0},
+                         {"type": "radius", "e": [0], "v": 0.5}]}
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(exact))
+cmd("tsr.feature.extrude", sketch="Sketch3", distance=0.5, operation="New Body")
+near(tsr.mass_properties("Body3")["volume"], math.pi * 3 * 2 * 0.5)
+tsr.set_sketch_dimension("d1", "15 mm")
+near(tsr.mass_properties("Body2")["volume"], math.pi * 3 * 1.5 * 0.5, 0.1)      # the spline follows
+near(tsr.mass_properties("Body3")["volume"], math.pi * 3 * 1.5 * 0.5)           # the ellipse follows exactly
+tsr.set_sketch_dimension("d1", "40 mm")                                          # now the long axis is the other one
+near(tsr.mass_properties("Body3")["volume"], math.pi * 3 * 4 * 0.5)
+
+# A circle seen at a tilt is an ellipse: a cylinder's rim seen from a plane
+# turned 60 degrees about X shows half its width one way.
+tsr.new_document()
+cmd("tsr.primitive.cylinder", diameter=2.0, height=1.0)
+el = tsr.sketch_projected_ellipse("Body1", [1, 0, 1], "custom:0,0,0,0,%r,%r,1,0,0" % (-math.sin(math.radians(60)), math.cos(math.radians(60))))
+near(math.hypot(el["ax"] - el["cx"], el["ay"] - el["cy"]), 1.0)
+near(el["minor"], 0.5)
+assert el["full"]
+
+# Include 3D Geometry: included edges remember their body edge and follow it
+# in space (the box made taller: the top edges rise).
+tsr.new_document()
+cmd("tsr.primitive.box", length=2.0, width=2.0, height=1.0)
+data = tsr.sketch_include(json.dumps({"points": [[0, 0]], "entities": [], "constraints": []}), "XY", "Body1")
+inc = json.loads(data)
+assert all(e.get("source", "").startswith("Body1|") for e in inc["entities"]), inc["entities"]
+assert max(p[2] if len(p) > 2 else 0 for p in inc["points"]) == 1.0
+cmd("tsr.sketch.create", plane="XY", data=data)
+name = tsr.features()[-1]["name"]
+tsr.edit_feature(tsr.features()[0]["id"], height=3.0, length=4.0)
+after = json.loads(tsr.sketch_data(name))
+near(max(p[2] if len(p) > 2 else 0 for p in after["points"]), 3.0)
+near(max(p[0] for p in after["points"]), 4.0)
+assert len(after["entities"]) == 12, after["entities"]
 print("projection follow: OK")

@@ -457,7 +457,8 @@ private:
 // ---------------------------------------------------------------------------
 // Sketch: a feature that stores solved 2D geometry on a plane. The GUI edits
 // it in sketch mode; scripts pass the geometry as JSON (tsr::sketch format).
-// Projected lines, circles and arcs that remember their body edge are laid
+// Projected and included lines, circles, arcs and other edges (kept as
+// splines through points along them) that remember their body edge are laid
 // onto it again as the body stands now (their fixed points and radius moved
 // with it); the solve that follows carries what is tied to them along. An
 // edge that cannot be found, or is no longer the same kind of curve seen
@@ -468,18 +469,34 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
       if (c.type == sketch::ConstraintType::Fix && c.points.size() == 1 && c.points[0] == point) return &c;
     return nullptr;
   };
-  auto place = [&](int point, double x, double y) {
+  // A point's place in the sketch; included geometry keeps its height too.
+  struct At {
+    double x = 0, y = 0, z = 0;
+  };
+  auto at = [&](const gp_Pnt& p, bool space) {
+    At q;
+    sketch::toSketch(frame, p, q.x, q.y);
+    if (space) q.z = gp_Vec(frame.Location(), p).Dot(gp_Vec(frame.Direction()));
+    return q;
+  };
+  auto place = [&](int point, const At& q) {
     if (point < 0 || point >= static_cast<int>(s.points.size())) return;
-    s.points[point].x = x;
-    s.points[point].y = y;
+    s.points[point].x = q.x;
+    s.points[point].y = q.y;
+    s.points[point].z = q.z;
     if (auto* f = fixOf(point)) {
-      f->value = x;
-      f->value2 = y;
+      f->value = q.x;
+      f->value2 = q.y;
     }
+  };
+  auto gap = [&](int point, const At& q) {
+    const auto& p = s.points[point];
+    return std::hypot(p.x - q.x, p.y - q.y, p.z - q.z);
   };
   for (int i = 0; i < static_cast<int>(s.entities.size()); ++i) {
     sketch::Entity& e = s.entities[i];
-    if (!e.projected || e.included || e.source.empty()) continue;
+    if (!e.projected || e.source.empty()) continue;
+    const bool space = e.included;   // Include 3D Geometry: as the edge is in space
     const auto bar = e.source.find('|');
     if (bar == std::string::npos) continue;
     const auto body = doc.body(e.source.substr(0, bar));
@@ -494,21 +511,16 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
     }
     BRepAdaptor_Curve c(edge);
     const double t0 = c.FirstParameter(), t1 = c.LastParameter();
-    double x0, y0, x1, y1;
-    sketch::toSketch(frame, c.Value(t0), x0, y0);
-    sketch::toSketch(frame, c.Value(t1), x1, y1);
+    const At p0 = at(c.Value(t0), space), p1 = at(c.Value(t1), space);
     if (e.type == sketch::EntityType::Line && c.GetType() == GeomAbs_Line) {
       // Keep each end on the nearer new end.
-      const auto& a = s.points[e.a];
-      const bool swap = std::hypot(a.x - x0, a.y - y0) > std::hypot(a.x - x1, a.y - y1);
-      place(e.a, swap ? x1 : x0, swap ? y1 : y0);
-      place(e.b, swap ? x0 : x1, swap ? y0 : y1);
+      const bool swap = gap(e.a, p0) > gap(e.a, p1);
+      place(e.a, swap ? p1 : p0);
+      place(e.b, swap ? p0 : p1);
     } else if (sketch::isRound(e.type) && c.GetType() == GeomAbs_Circle) {
       const gp_Circ circ = c.Circle();
       if (std::abs(std::abs(circ.Axis().Direction().Dot(frame.Direction())) - 1) > 1e-9) continue;
-      double cx, cy;
-      sketch::toSketch(frame, circ.Location(), cx, cy);
-      place(e.center, cx, cy);
+      place(e.center, at(circ.Location(), space));
       e.radius = circ.Radius();
       for (auto& k : s.constraints)
         if ((k.type == sketch::ConstraintType::Radius || k.type == sketch::ConstraintType::Diameter) &&
@@ -516,11 +528,46 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
           k.value = k.type == sketch::ConstraintType::Radius ? circ.Radius() : 2 * circ.Radius();
       if (e.type == sketch::EntityType::Arc) {
         // Its ends: each onto the nearer end of the edge.
-        const auto& a = s.points[e.a];
-        const bool swap = std::hypot(a.x - x0, a.y - y0) > std::hypot(a.x - x1, a.y - y1);
-        place(e.a, swap ? x1 : x0, swap ? y1 : y0);
-        place(e.b, swap ? x0 : x1, swap ? y0 : y1);
+        const bool swap = gap(e.a, p0) > gap(e.a, p1);
+        place(e.a, swap ? p1 : p0);
+        place(e.b, swap ? p0 : p1);
       }
+    } else if (e.type == sketch::EntityType::Ellipse && !space) {
+      // An ellipse, or a circle seen at a tilt: the exact ellipse it shows now.
+      const auto el = sketch::projectedEllipse(edge, frame);
+      if (!el || el->full != e.fit.empty()) continue;
+      place(e.center, At{el->cx, el->cy, 0});
+      // The long axis end on the side it was (either end is the same ellipse).
+      const At far{el->ax, el->ay, 0}, near{2 * el->cx - el->ax, 2 * el->cy - el->ay, 0};
+      place(e.a, gap(e.a, far) <= gap(e.a, near) ? far : near);
+      e.radius = el->minor;
+      for (auto& k : s.constraints)
+        if (k.type == sketch::ConstraintType::Radius && k.entities.size() == 1 && k.entities[0] == i && k.expression.empty())
+          k.value = el->minor;
+      if (!el->full) {
+        place(e.fit[0], At{el->sx, el->sy, 0});
+        place(e.fit[1], At{el->ex, el->ey, 0});
+      }
+    } else if (e.type == sketch::EntityType::Spline && e.kind == sketch::SplineKind::Fit && e.fit.size() >= 2) {
+      // Any other edge was copied as a spline through points along it: the
+      // same points along the edge as it is now (when it still gives as many).
+      const int n = 32;
+      std::vector<At> pts;
+      for (int k = 0; k <= n; ++k) {
+        const At q = at(c.Value(t0 + (t1 - t0) * k / n), space);
+        if (!space && !pts.empty() && std::hypot(q.x - pts.back().x, q.y - pts.back().y) < 1e-7) continue;
+        pts.push_back(q);
+      }
+      if (pts.size() < 2) continue;
+      const bool closed = std::hypot(pts.front().x - pts.back().x, pts.front().y - pts.back().y,
+                                     pts.front().z - pts.back().z) < 1e-7 && pts.size() > 3;
+      const bool wasClosed = e.fit.size() > 2 && e.fit.front() == e.fit.back();
+      if (closed != wasClosed) continue;
+      if (closed) pts.pop_back();
+      const size_t own = e.fit.size() - (closed ? 1 : 0);
+      if (pts.size() != own) continue;
+      if (!closed && gap(e.fit.front(), pts.front()) > gap(e.fit.front(), pts.back())) std::reverse(pts.begin(), pts.end());
+      for (size_t k = 0; k < own; ++k) place(e.fit[k], pts[k]);
     }
   }
 }

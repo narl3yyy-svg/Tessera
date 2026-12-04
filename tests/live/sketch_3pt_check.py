@@ -17,9 +17,9 @@ assert abs(math.hypot(*vec(lines[0])) - math.hypot(3, 1)) < 1e-9, vec(lines[0])
 assert any(abs(p[0] - 2) < 1e-9 and abs(p[1] - 6) < 1e-9 for p in P), P
 circles = sorted([e for e in ents if e["type"] == "circle"], key=lambda e: P[e["c"]][0])
 assert len(circles) == 2, ents
-c2, c3 = circles
+c3, c2 = circles
 assert abs(P[c2["c"]][0] - 7) < 1e-9 and abs(P[c2["c"]][1] - 2) < 1e-9 and abs(c2["r"] - 1) < 1e-9, (P[c2["c"]], c2)
-assert abs(P[c3["c"]][0] - 11) < 1e-9 and abs(P[c3["c"]][1] - 2) < 1e-9 and abs(c3["r"] - 1) < 1e-9, (P[c3["c"]], c3)
+assert abs(P[c3["c"]][0] - 5) < 1e-9 and abs(P[c3["c"]][1] + 4) < 1e-9 and abs(c3["r"] - 1) < 1e-9, (P[c3["c"]], c3)
 arcs = [e for e in ents if e["type"] == "arc"]
 assert len(arcs) == 1, ents
 a = arcs[0]

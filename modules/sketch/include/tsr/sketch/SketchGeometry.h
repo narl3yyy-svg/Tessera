@@ -9,6 +9,7 @@
 #include <gp_Ax3.hxx>
 #include <gp_Pnt.hxx>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,7 +61,23 @@ std::vector<SplineHandle> splineHandles(const Sketch& s, int entity);
 // projected + included. Lines and circles / arcs parallel to the plane stay
 // exact; other curves become fit point splines through points along them.
 // Returns how many curves were added.
-int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>& edges);
+// A body edge that is an ellipse, or a circle seen at a tilt, as it looks
+// along the sketch normal: an exact ellipse (or elliptical arc) in sketch
+// coordinates. Nothing for other edges, circles seen square on (they stay
+// circles) or edge on (a line).
+struct ProjectedEllipse {
+  double cx = 0, cy = 0;     // centre
+  double ax = 0, ay = 0;     // the end of the long half axis
+  double minor = 0;          // the other half axis
+  bool full = true;
+  double sx = 0, sy = 0, ex = 0, ey = 0;   // an arc's start and end, anticlockwise
+};
+std::optional<ProjectedEllipse> projectedEllipse(const TopoDS_Edge& edge, const gp_Ax3& frame);
+
+// `sources` (in step with `edges`; may be shorter): the body edge each came
+// from ("Body1|<edge reference>"), so the copy follows it when the body changes.
+int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>& edges,
+                 const std::vector<std::string>& sources = {});
 
 // Project to Surface: the sketch's curves `entities` projected along the
 // sketch normal onto `faces`, added as fixed 3D curves (as Include 3D

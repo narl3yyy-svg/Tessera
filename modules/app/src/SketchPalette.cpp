@@ -4,8 +4,10 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
@@ -55,18 +57,56 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
   {
     auto* g = new QGridLayout(featureSection_);
     g->setContentsMargins(14, 2, 0, 4);
-    featureLabel_ = new QLabel(tr("Rectangle"));
-    rect2_ = toolButton(QStringLiteral("palette.rect2pt"), QStringLiteral("rectangle"), tr("2-Point Rectangle"));
-    rectCenter_ = toolButton(QStringLiteral("palette.rectCenter"), QStringLiteral("center-rectangle"), tr("Center Rectangle"));
-    connect(rect2_, &QToolButton::clicked, this, [this] { if (editor_) editor_->setTool(Tool::Rectangle); sync(); });
-    connect(rectCenter_, &QToolButton::clicked, this, [this] { if (editor_) editor_->setTool(Tool::CenterRectangle); sync(); });
-    rectRow_ = new QWidget;
-    auto* buttons = new QHBoxLayout(rectRow_);
-    buttons->setContentsMargins(0, 0, 0, 0);
-    buttons->addWidget(featureLabel_, 1);
-    buttons->addWidget(rect2_);
-    buttons->addWidget(rectCenter_);
-    g->addWidget(rectRow_, 0, 0);
+    // A row per tool family: its name and one button per variant, as the
+    // familiar palette shows them.
+    struct Variant {
+      Tool tool;
+      const char* name;
+      const char* icon;
+      QString tip;
+    };
+    auto family = [&](const QString& label, const std::vector<Variant>& variants) {
+      Family f;
+      f.row = new QWidget;
+      auto* buttons = new QHBoxLayout(f.row);
+      buttons->setContentsMargins(0, 0, 0, 0);
+      buttons->setSpacing(2);
+      buttons->addWidget(new QLabel(label), 1);
+      for (const Variant& v : variants) {
+        QToolButton* b = toolButton(QString::fromLatin1(v.name), QString::fromLatin1(v.icon), v.tip);
+        const Tool tool = v.tool;
+        connect(b, &QToolButton::clicked, this, [this, tool] {
+          if (editor_) editor_->setTool(tool);
+          sync();
+        });
+        buttons->addWidget(b);
+        f.buttons.emplace_back(static_cast<int>(tool), b);
+      }
+      g->addWidget(f.row, static_cast<int>(families_.size()), 0);
+      families_.push_back(std::move(f));
+    };
+    family(tr("Rectangle"), {{Tool::Rectangle, "palette.rect2pt", "rectangle", tr("2-Point Rectangle")},
+                             {Tool::ThreePointRectangle, "palette.rect3pt", "rectangle-3pt", tr("3-Point Rectangle")},
+                             {Tool::CenterRectangle, "palette.rectCenter", "center-rectangle", tr("Center Rectangle")}});
+    family(tr("Circle"), {{Tool::Circle, "palette.circleCenter", "circle", tr("Center Diameter Circle")},
+                          {Tool::TwoPointCircle, "palette.circle2pt", "circle-2pt", tr("2-Point Circle")},
+                          {Tool::ThreePointCircle, "palette.circle3pt", "circle-3pt", tr("3-Point Circle")},
+                          {Tool::TwoTangentCircle, "palette.circle2tan", "circle-2tan", tr("2-Tangent Circle")},
+                          {Tool::ThreeTangentCircle, "palette.circle3tan", "circle-3tan", tr("3-Tangent Circle")}});
+    family(tr("Arc"), {{Tool::ThreePointArc, "palette.arc3pt", "arc-3pt", tr("3-Point Arc")},
+                       {Tool::Arc, "palette.arcCenter", "arc", tr("Center Point Arc")},
+                       {Tool::TangentArc, "palette.arcTangent", "arc-tangent", tr("Tangent Arc")}});
+    family(tr("Polygon"), {{Tool::CircumscribedPolygon, "palette.polygonCircumscribed", "polygon-circumscribed", tr("Circumscribed Polygon")},
+                           {Tool::Polygon, "palette.polygonInscribed", "polygon", tr("Inscribed Polygon")},
+                           {Tool::EdgePolygon, "palette.polygonEdge", "polygon-edge", tr("Edge Polygon")}});
+    family(tr("Slot"), {{Tool::Slot, "palette.slotCenter", "slot", tr("Center to Center Slot")},
+                        {Tool::OverallSlot, "palette.slotOverall", "slot-overall", tr("Overall Slot")},
+                        {Tool::ArcSlot, "palette.slotArc", "slot-arc", tr("Center Point Arc Slot")}});
+    family(tr("Spline"), {{Tool::Spline, "palette.splineFit", "spline", tr("Fit Point Spline")},
+                          {Tool::ControlSpline, "palette.splineControl", "spline-control", tr("Control Point Spline")}});
+    family(tr("Line"), {{Tool::Line, "palette.line", "line", tr("Line")},
+                        {Tool::MidpointLine, "palette.lineMid", "line-mid", tr("Midpoint Line")}});
+    const int chamferAt = static_cast<int>(families_.size());
 
     // Chamfer: its type, and Flip (which curve the first distance is on).
     chamferRow_ = new QWidget;
@@ -94,7 +134,7 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
       if (editor_) editor_->flipChamfer();
       sync();
     });
-    g->addWidget(chamferRow_, 1, 0);
+    g->addWidget(chamferRow_, chamferAt, 0);
     g->setColumnStretch(0, 1);
   }
   bodyLayout->addWidget(sectionHeader(tr("Feature Options"), featureSection_));
@@ -192,8 +232,19 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
   sync();
 }
 
+void SketchPalette::keyPressEvent(QKeyEvent* e) {
+  // Hand the key to the canvas (the sketch's tools) and the focus with it.
+  if (QWidget* canvas = parentWidget()) {
+    canvas->setFocus();
+    QCoreApplication::sendEvent(canvas, e);
+    return;
+  }
+  e->ignore();
+}
+
 QToolButton* SketchPalette::toolButton(const QString& name, const QString& iconName, const QString& tip) {
   auto* b = new QToolButton;
+  b->setFocusPolicy(Qt::NoFocus);   // a click on it leaves the keyboard with the sketch
   b->setObjectName(name);
   setIcon(b, iconName);
   b->setIconSize(QSize(20, 20));
@@ -246,20 +297,26 @@ void SketchPalette::applyDisplay() {
 void SketchPalette::sync() {
   if (!editor_) return;
   const Tool t = editor_->tool();
-  const bool rect = t == Tool::Rectangle || t == Tool::CenterRectangle;
   const bool chamfer = t == Tool::Chamfer;
-  rectRow_->setVisible(rect);
+  bool any = chamfer;
+  for (auto& f : families_) {
+    bool mine = false;
+    for (auto& [tool, button] : f.buttons) {
+      button->setChecked(tool == static_cast<int>(t));
+      mine = mine || tool == static_cast<int>(t);
+    }
+    f.row->setVisible(mine);
+    any = any || mine;
+  }
   chamferRow_->setVisible(chamfer);
   chamferType_->setCurrentIndex(static_cast<int>(editor_->chamferType()));
   chamferFlip_->setChecked(editor_->chamferFlipped());
-  featureSection_->setVisible(rect || chamfer);
+  featureSection_->setVisible(any);
   // The section header sits right before the section.
   if (auto* lay = body_->layout())
     for (int i = 0; i + 1 < lay->count(); ++i)
       if (lay->itemAt(i + 1)->widget() == featureSection_ && lay->itemAt(i)->widget())
-        lay->itemAt(i)->widget()->setVisible(rect || chamfer);
-  rect2_->setChecked(t == Tool::Rectangle);
-  rectCenter_->setChecked(t == Tool::CenterRectangle);
+        lay->itemAt(i)->widget()->setVisible(any);
   lineNormal_->setChecked(!editor_->construction());
   lineConstruction_->setChecked(editor_->construction());
   fit();

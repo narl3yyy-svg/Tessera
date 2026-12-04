@@ -1,0 +1,27 @@
+# Live: the Sketch Palette's Feature Options show the variants of the tool
+# in hand. Circle (C) -> 2-Point Circle from the palette, drawn across 20 mm;
+# then a rectangle (R) -> 3-Point Rectangle from the palette.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+key c
+waitfor palette.circle2pt
+click palette.circle2pt
+wait 200
+sclick 0 0
+sclick 20 0
+key Escape
+key r
+waitfor palette.rect3pt
+shot /tmp/live_palette_variants.png
+click palette.rect3pt
+wait 200
+sclick 0 -40
+sclick 30 -40
+sclick 30 -20
+key Escape
+shot /tmp/live_palette_variants_done.png
+click palette.finish
+wait 600

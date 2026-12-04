@@ -706,12 +706,19 @@ bool SketchEditor::projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out, co
     out.arcSources.push_back(source);
     return true;
   }
-  // Anything else (a tilted circle seen as an ellipse, a spline ...): points
-  // along it, seen along the sketch normal.
-  return projectCurvePoints(c, t0, t1, out);
+  // An ellipse, or a circle seen at a tilt: an exact ellipse.
+  if (const auto el = sketch::projectedEllipse(edge, frame_)) {
+    out.ellipses.push_back(*el);
+    out.ellipseSources.resize(out.ellipses.size() - 1);
+    out.ellipseSources.push_back(source);
+    return true;
+  }
+  // Anything else (a spline ...): points along it, seen along the sketch normal.
+  return projectCurvePoints(c, t0, t1, out, source);
 }
 
-bool SketchEditor::projectCurvePoints(const BRepAdaptor_Curve& c, double t0, double t1, PlaneEdges& out) const {
+bool SketchEditor::projectCurvePoints(const BRepAdaptor_Curve& c, double t0, double t1, PlaneEdges& out,
+                                      const std::string& source) const {
   const int n = 32;
   std::vector<std::pair<double, double>> pts;
   for (int k = 0; k <= n; ++k) {
@@ -722,13 +729,37 @@ bool SketchEditor::projectCurvePoints(const BRepAdaptor_Curve& c, double t0, dou
   }
   if (pts.size() < 2) return false;
   out.curves.push_back(std::move(pts));
+  out.curveSources.resize(out.curves.size() - 1);
+  out.curveSources.push_back(source);
   return true;
 }
 
 int SketchEditor::addProjected(const PlaneEdges& g) {
   for (size_t i = 0; i < g.segments.size(); ++i) (void)projectSegment(g.segments[i], g.sourceOf(g.segmentSources, i));
   for (size_t i = 0; i < g.arcs.size(); ++i) (void)projectArc(g.arcs[i], g.sourceOf(g.arcSources, i));
-  for (const auto& pts : g.curves) {
+  for (size_t i = 0; i < g.ellipses.size(); ++i) {
+    // A fixed ellipse: its centre, the end of its long axis, its other half axis.
+    const auto& el = g.ellipses[i];
+    bool have = false;
+    for (const auto& e : sk_.entities)
+      have = have || (e.projected && e.type == EntityType::Ellipse && e.fit.empty() == el.full &&
+                      std::hypot(sk_.points[e.center].x - el.cx, sk_.points[e.center].y - el.cy) < 1e-7 &&
+                      std::abs(e.radius - el.minor) < 1e-7 &&
+                      std::abs(std::hypot(sk_.points[e.a].x - el.cx, sk_.points[e.a].y - el.cy) - std::hypot(el.ax - el.cx, el.ay - el.cy)) < 1e-7);
+    if (have) continue;
+    auto fixed = [&](double x, double y) {
+      const int p = sk_.addPoint(x, y);
+      sk_.addConstraint({ConstraintType::Fix, {p}, {}, x, y});
+      return p;
+    };
+    const int c = fixed(el.cx, el.cy), a = fixed(el.ax, el.ay);
+    const int e = el.full ? sk_.addEllipse(c, a, el.minor) : sk_.addEllipticalArc(c, a, el.minor, fixed(el.sx, el.sy), fixed(el.ex, el.ey));
+    sk_.addConstraint({ConstraintType::Radius, {}, {e}, el.minor});
+    sk_.entities[e].projected = true;
+    sk_.entities[e].source = g.sourceOf(g.ellipseSources, i);
+  }
+  for (size_t ci = 0; ci < g.curves.size(); ++ci) {
+    const auto& pts = g.curves[ci];
     // A fixed spline through the points (closed when the curve is).
     const bool closed = pts.size() > 3 && std::hypot(pts.front().first - pts.back().first,
                                                      pts.front().second - pts.back().second) < 1e-7;
@@ -742,12 +773,13 @@ int SketchEditor::addProjected(const PlaneEdges& g) {
     if (fit.size() < 2) continue;
     const int e = sk_.addSpline(fit);
     sk_.entities[e].projected = true;
+    sk_.entities[e].source = g.sourceOf(g.curveSources, ci);   // it follows its body edge
   }
   for (const auto& [vx, vy] : g.vertices) {
     const int p = sk_.addPoint(vx, vy);
     sk_.addConstraint({ConstraintType::Fix, {p}, {}, vx, vy});
   }
-  return static_cast<int>(g.segments.size() + g.arcs.size() + g.curves.size());
+  return static_cast<int>(g.segments.size() + g.arcs.size() + g.curves.size() + g.ellipses.size());
 }
 
 // Intersect: where a body crosses the sketch plane, as projected curves.
@@ -772,7 +804,7 @@ void SketchEditor::intersectAt(const QPointF& widgetPos) {
       for (TopExp_Explorer x(section.Shape(), TopAbs_EDGE); x.More(); x.Next()) (void)projectEdgeShape(TopoDS::Edge(x.Current()), g);
   } catch (const Standard_Failure&) {
   }
-  if (g.segments.empty() && g.arcs.empty() && g.curves.empty()) {
+  if (g.empty()) {
     emit message(tr("Intersect: that body does not cross the sketch plane."));
     return;
   }
@@ -835,7 +867,7 @@ void SketchEditor::projectAt(const QPointF& widgetPos) {
   }
   PlaneEdges g;
   for (const auto& e : picked) (void)projectEdgeShape(e, g, edgeSource(e));
-  if (g.segments.empty() && g.arcs.empty() && g.curves.empty() && g.vertices.empty()) {
+  if (g.empty() && g.vertices.empty()) {
     emit message(tr("That edge cannot be projected."));
     return;
   }
@@ -945,7 +977,9 @@ void SketchEditor::includeAt(const QPointF& widgetPos) {
     return;
   }
   checkpoint();
-  const int n = sketch::includeEdges(sk_, frame_, picked);
+  std::vector<std::string> sources;   // each copy follows its body edge
+  for (const auto& e : picked) sources.push_back(edgeSource(e));
+  const int n = sketch::includeEdges(sk_, frame_, picked, sources);
   if (n == 0) {
     undo_.pop_back();
     emit message(tr("That edge cannot be included."));

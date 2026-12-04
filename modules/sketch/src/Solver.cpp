@@ -14,6 +14,7 @@
 #include <Eigen/Dense>
 
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 #include <set>
 
@@ -103,6 +104,37 @@ public:
         for (int p : s_.entities[i].fit) r.push_back(onEllipse(p, static_cast<int>(i)));
     for (const auto& c : s_.constraints) add(c, r);
     return r;
+  }
+
+  // The residuals in blocks, in the order operator() gives them: one block
+  // per arc, per elliptical arc and per constraint. A block reads only the
+  // points and curves it names, which lets the Jacobian be filled block by
+  // block (see System::jacobian).
+  struct Block {
+    enum Kind { Arc, EllipticalArc, Rule } kind;
+    int index;   // the entity, or the constraint
+  };
+  std::vector<Block> blocks() const {
+    std::vector<Block> out;
+    for (size_t i = 0; i < s_.entities.size(); ++i)
+      if (s_.entities[i].type == EntityType::Arc) out.push_back({Block::Arc, static_cast<int>(i)});
+    for (size_t i = 0; i < s_.entities.size(); ++i)
+      if (s_.entities[i].isEllipticalArc()) out.push_back({Block::EllipticalArc, static_cast<int>(i)});
+    for (size_t i = 0; i < s_.constraints.size(); ++i) out.push_back({Block::Rule, static_cast<int>(i)});
+    return out;
+  }
+  void evaluate(const Block& b, std::vector<double>& r) const {
+    if (b.kind == Block::Rule) {
+      add(s_.constraints[b.index], r);
+      return;
+    }
+    const Entity& e = s_.entities[b.index];
+    if (b.kind == Block::Arc) {
+      r.push_back(dist(e.a, e.center) - e.radius);
+      r.push_back(dist(e.b, e.center) - e.radius);
+    } else {
+      for (int p : e.fit) r.push_back(onEllipse(p, b.index));
+    }
   }
 
   // Number of residual rows a constraint contributes.
@@ -502,7 +534,43 @@ struct System {
     return Eigen::Map<const Eigen::VectorXd>(r.data(), static_cast<Eigen::Index>(r.size()));
   }
 
+  // Central differences, filled block by block: a block of residuals (an
+  // arc's, a constraint's) changes only with the unknowns of the points and
+  // curves it names, so only those columns are tried for it. (Trying every
+  // unknown against every residual grows with the square of the sketch.)
   Eigen::MatrixXd jacobian(const Eigen::VectorXd& q, Eigen::Index m) {
+    unpack(s, L, q);
+    if (!plan(m)) return denseJacobian(q, m);
+    Eigen::MatrixXd J = Eigen::MatrixXd::Zero(m, L.n);
+    const Residuals res(s, space);
+    std::vector<double> rp, rm;
+    for (const BlockPlan& b : blocks_) {
+      for (int j : b.unknowns) {
+        double& x = *slot_[j];
+        const double x0 = x, h = 1e-7 * std::max(1.0, std::abs(x0));
+        rp.clear();
+        rm.clear();
+        x = x0 + h;
+        res.evaluate(b.block, rp);
+        x = x0 - h;
+        res.evaluate(b.block, rm);
+        x = x0;
+        if (static_cast<int>(rp.size()) != b.rows || static_cast<int>(rm.size()) != b.rows) return denseJacobian(q, m);
+        for (int k = 0; k < b.rows; ++k) J(b.row + k, j) = (rp[k] - rm[k]) / (2 * h);
+      }
+    }
+    // TSR_CHECK_JACOBIAN=1 (tests): the block-wise matrix must equal the one
+    // found by trying every unknown against every residual.
+    static const bool check = std::getenv("TSR_CHECK_JACOBIAN") != nullptr;
+    if (check) {
+      const Eigen::MatrixXd D = denseJacobian(q, m);
+      if ((D - J).cwiseAbs().maxCoeff() > 1e-5 * std::max(1.0, D.cwiseAbs().maxCoeff()))
+        throw SketchError("solver self-check: a constraint reads geometry it does not name");
+    }
+    return J;
+  }
+
+  Eigen::MatrixXd denseJacobian(const Eigen::VectorXd& q, Eigen::Index m) {
     Eigen::MatrixXd J(m, L.n);
     Eigen::VectorXd qq = q;
     for (int j = 0; j < L.n; ++j) {
@@ -516,6 +584,68 @@ struct System {
     }
     unpack(s, L, q);
     return J;
+  }
+
+  // (An aggregate: no private section.)
+  struct BlockPlan {
+    Residuals::Block block;
+    int row = 0, rows = 0;
+    std::vector<int> unknowns;
+  };
+  std::vector<BlockPlan> blocks_;
+  std::vector<double*> slot_;   // each unknown's place in the sketch
+  bool planned_ = false, planOk_ = false;
+
+  // Works out, once per solve, each block's rows and unknowns. False when the
+  // blocks do not add up to the residual (then the dense way is used).
+  bool plan(Eigen::Index m) {
+    if (planned_) return planOk_;
+    planned_ = true;
+    slot_.assign(L.n, nullptr);
+    for (size_t i = 0; i < s.points.size(); ++i) {
+      if (L.px[i] >= 0) slot_[L.px[i]] = &s.points[i].x;
+      if (L.py[i] >= 0) slot_[L.py[i]] = &s.points[i].y;
+      if (L.pz[i] >= 0) slot_[L.pz[i]] = &s.points[i].z;
+    }
+    for (size_t i = 0; i < s.entities.size(); ++i)
+      if (L.rad[i] >= 0) slot_[L.rad[i]] = &s.entities[i].radius;
+    for (double* p : slot_)
+      if (!p) return false;
+    const Residuals res(s, space);
+    const int np = static_cast<int>(s.points.size()), ne = static_cast<int>(s.entities.size());
+    int row = 0;
+    std::vector<double> r;
+    for (const auto& blk : res.blocks()) {
+      BlockPlan b;
+      b.block = blk;
+      b.row = row;
+      r.clear();
+      res.evaluate(blk, r);
+      b.rows = static_cast<int>(r.size());
+      row += b.rows;
+      std::set<int> vars;
+      auto point = [&](int p) {
+        if (p < 0 || p >= np) return;
+        for (int v : {L.px[p], L.py[p], L.pz[p]})
+          if (v >= 0) vars.insert(v);
+      };
+      auto entity = [&](int e) {
+        if (e < 0 || e >= ne) return;
+        for (int p : s.entityPoints(e)) point(p);
+        if (L.rad[e] >= 0) vars.insert(L.rad[e]);
+      };
+      if (blk.kind == Residuals::Block::Rule) {
+        const Constraint& c = s.constraints[blk.index];
+        for (int p : c.points) point(p);
+        for (int e : c.entities) entity(e);
+      } else {
+        entity(blk.index);
+      }
+      b.unknowns.assign(vars.begin(), vars.end());
+      if (b.rows > 0) blocks_.push_back(std::move(b));
+    }
+    planOk_ = row == m;
+    return planOk_;
   }
 };
 

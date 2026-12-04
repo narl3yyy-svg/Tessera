@@ -169,10 +169,20 @@ def type_text(text):
 
 
 def widget(name, g=None):
-    g = g or geometry()
-    r = g["widgets"].get(name)
+    r = (g or geometry())["widgets"].get(name)
     if r is None:
         sys.exit("xdrive: no visible widget named '%s'" % name)
+    if g is None:
+        # A panel may still be laying itself out after the last key or click
+        # (a row shown or hidden moves the buttons under it): wait until the
+        # widget stays where it is.
+        end = time.time() + 2
+        while time.time() < end:
+            time.sleep(0.25)
+            now = geometry()["widgets"].get(name)
+            if now is None or now == r:
+                break
+            r = now
     return r[0] + r[2] / 2, r[1] + r[3] / 2
 
 
@@ -321,6 +331,10 @@ def main():
                 time.sleep(0.1)
             time.sleep(0.2)
             click(*widget(a[1]))
+            # The menu must be gone before the next click, or it takes it.
+            end = time.time() + 3
+            while a[1] in geometry()["widgets"] and time.time() < end:
+                time.sleep(0.05)
             time.sleep(0.3)
         elif cmd == "whold":
             # Press at a world point and keep still for MS milliseconds, then let go.

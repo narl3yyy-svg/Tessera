@@ -353,6 +353,14 @@ QWidget* MainWindow::buildSketchTab() {
     b->setMenu(menu);
     group->addButton(b);
     into.row->addWidget(b);
+    // A variant picked elsewhere (the Sketch Palette, a shortcut, the panel
+    // menu) is the one the button shows from then on.
+    if (editor_)
+      connect(editor_, &SketchEditor::toolChanged, b, [this, items, show] {
+        if (!editor_) return;
+        for (const Item& it : items)
+          if (it.tool == editor_->tool()) show(it);
+      });
     connect(b, &QToolButton::clicked, this, [this, b] {
       if (editor_) editor_->setTool(static_cast<SketchEditor::Tool>(b->property("tool").toInt()));
     });

@@ -224,7 +224,9 @@ private:
     std::vector<std::vector<std::pair<double, double>>> curves;   // anything else: points along it
     // The body edge each segment / arc came from ("Body1|<edge reference>",
     // empty: none), in step with `segments` and `arcs`.
-    std::vector<std::string> segmentSources, arcSources;
+    std::vector<sketch::ProjectedEllipse> ellipses;       // ellipses, and circles seen at a tilt
+    std::vector<std::string> segmentSources, arcSources, curveSources, ellipseSources;
+    bool empty() const { return segments.empty() && arcs.empty() && curves.empty() && ellipses.empty(); }
     std::string sourceOf(const std::vector<std::string>& v, size_t i) const { return i < v.size() ? v[i] : std::string(); }
   } bodyEdges_;
   // A body edge's reference for projected geometry ("Body1|<signature>"), or
@@ -235,7 +237,7 @@ private:
   int addProjected(const PlaneEdges& g);
   void intersectAt(const QPointF& widgetPos);
   bool projectEdgeShape(const TopoDS_Edge& edge, PlaneEdges& out, const std::string& source = {}) const;
-  bool projectCurvePoints(const BRepAdaptor_Curve& c, double t0, double t1, PlaneEdges& out) const;
+  bool projectCurvePoints(const BRepAdaptor_Curve& c, double t0, double t1, PlaneEdges& out, const std::string& source = {}) const;
   void collectBodyEdges();
   // Constraint labels that belong to projected geometry are not shown.
   bool onlyProjected(const sketch::Constraint& c) const;

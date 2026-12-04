@@ -574,6 +574,24 @@ void bindTsr(py::module_& m) {
       out.push_back(py::make_tuple(h.index, h.x, h.y, h.tx, h.ty, h.set));
     return out;
   }, py::arg("data"), py::arg("spline"), "Tangent handles: (index, x, y, tx, ty, set) per fit point.");
+  m.def("sketch_projected_ellipse", [](const std::string& body, std::array<double, 3> point, const std::string& plane,
+                                       double offset) {
+    const auto b = activeSession().document().body(body);
+    if (!b) throw std::runtime_error("no body named '" + body + "'");
+    std::ostringstream ref;
+    ref.precision(12);
+    ref << point[0] << ',' << point[1] << ',' << point[2];
+    const auto found = kernel::resolveEdges(b->shape, ref.str());
+    if (found.empty()) throw std::runtime_error("no edge there");
+    const auto el = sketch::projectedEllipse(TopoDS::Edge(found.front()), sketch::planeFrame(plane, offset));
+    if (!el) throw std::runtime_error("that edge is not an ellipse seen from this plane");
+    py::dict d;
+    d["cx"] = el->cx, d["cy"] = el->cy, d["ax"] = el->ax, d["ay"] = el->ay, d["minor"] = el->minor, d["full"] = el->full;
+    d["start"] = py::make_tuple(el->sx, el->sy), d["end"] = py::make_tuple(el->ex, el->ey);
+    return d;
+  }, py::arg("body"), py::arg("point"), py::arg("plane"), py::arg("offset") = 0.0,
+     "How the body edge at a point looks from a sketch plane when it is an ellipse or a tilted circle: its centre, "
+     "long axis end, other half axis and (for an arc) ends, in sketch coordinates (cm).");
   m.def("sketch_include", [](const std::string& data, const std::string& plane, const std::string& body,
                              const std::vector<int>& edges, double offset) {
     const auto b = activeSession().document().body(body);
@@ -588,7 +606,15 @@ void bindTsr(py::module_& m) {
       picked.push_back(TopoDS::Edge(map(i + 1)));
     }
     sketch::Sketch s = sketch::Sketch::fromJson(data);
-    if (sketch::includeEdges(s, sketch::planeFrame(plane, offset), picked) == 0)
+    std::vector<std::string> sources;   // each copy follows its body edge
+    for (const auto& e : picked) {
+      try {
+        sources.push_back(body + "|" + kernel::completeEdgeReferences(b->shape, kernel::edgeReference(b->shape, e)));
+      } catch (const std::exception&) {
+        sources.emplace_back();
+      }
+    }
+    if (sketch::includeEdges(s, sketch::planeFrame(plane, offset), picked, sources) == 0)
       throw std::runtime_error("Include 3D Geometry: nothing to include");
     return s.toJson();
   }, py::arg("data"), py::arg("plane"), py::arg("body"), py::arg("edges") = std::vector<int>{}, py::arg("offset") = 0.0,

@@ -2,6 +2,9 @@
 #include <QDialog>
 #include <QPointer>
 
+#include <utility>
+#include <vector>
+
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -21,6 +24,10 @@ class SketchPalette : public QDialog {
 public:
   SketchPalette(SketchEditor* editor, QWidget* parent);
 
+  // The palette lives in the canvas: Escape (and any key it does not use)
+  // belongs to the sketch, and never closes it.
+  void reject() override {}
+
   // Reflect the editor's current tool and linetype.
   void sync();
   void setGrid(bool on, bool snap);
@@ -32,6 +39,9 @@ signals:
   void gridToggled(bool on);
   void snapToggled(bool on);
   void finishRequested();
+
+protected:
+  void keyPressEvent(QKeyEvent* e) override;
 
 private:
   QToolButton* toolButton(const QString& name, const QString& icon, const QString& tip);
@@ -45,10 +55,12 @@ private:
   QPointer<SketchEditor> editor_;
   QWidget* body_ = nullptr;
   QWidget* featureSection_ = nullptr;
-  QLabel* featureLabel_ = nullptr;
-  QToolButton* rect2_ = nullptr;
-  QToolButton* rectCenter_ = nullptr;
-  QWidget* rectRow_ = nullptr;
+  // Feature Options: a row per tool family, a button per variant.
+  struct Family {
+    QWidget* row = nullptr;
+    std::vector<std::pair<int, QToolButton*>> buttons;   // SketchEditor::Tool, its button
+  };
+  std::vector<Family> families_;
   QWidget* chamferRow_ = nullptr;
   QComboBox* chamferType_ = nullptr;
   QToolButton* chamferFlip_ = nullptr;

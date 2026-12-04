@@ -27,6 +27,7 @@
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
 #include <gp_Circ.hxx>
+#include <gp_Elips.hxx>
 #include <gp_Pln.hxx>
 
 #include <algorithm>
@@ -702,8 +703,70 @@ int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, 
   return made.empty() ? 0 : includeEdges(s, frame, made);
 }
 
-int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>& edges) {
+std::optional<ProjectedEllipse> projectedEllipse(const TopoDS_Edge& edge, const gp_Ax3& frame) {
+  if (edge.IsNull() || BRep_Tool::Degenerated(edge)) return std::nullopt;
+  try {
+    BRepAdaptor_Curve c(edge);
+    // The curve as centre + a cos t + b sin t.
+    gp_Pnt centre;
+    gp_Vec a, b;
+    if (c.GetType() == GeomAbs_Circle) {
+      const gp_Circ k = c.Circle();
+      if (std::abs(k.Axis().Direction().Dot(frame.Direction())) > 1 - 1e-9) return std::nullopt;   // square on: a circle
+      centre = k.Location();
+      a = gp_Vec(k.XAxis().Direction()) * k.Radius();
+      b = gp_Vec(k.YAxis().Direction()) * k.Radius();
+    } else if (c.GetType() == GeomAbs_Ellipse) {
+      const gp_Elips k = c.Ellipse();
+      centre = k.Location();
+      a = gp_Vec(k.XAxis().Direction()) * k.MajorRadius();
+      b = gp_Vec(k.YAxis().Direction()) * k.MinorRadius();
+    } else {
+      return std::nullopt;
+    }
+    // Seen along the normal: two conjugate half diameters; the half axes are
+    // where the radius is longest and shortest.
+    const gp_Vec X(frame.XDirection()), Y(frame.YDirection());
+    const double ax = a.Dot(X), ay = a.Dot(Y), bx = b.Dot(X), by = b.Dot(Y);
+    const double t0 = 0.5 * std::atan2(2 * (ax * bx + ay * by), (ax * ax + ay * ay) - (bx * bx + by * by));
+    double ux = ax * std::cos(t0) + bx * std::sin(t0), uy = ay * std::cos(t0) + by * std::sin(t0);
+    double vx = -ax * std::sin(t0) + bx * std::cos(t0), vy = -ay * std::sin(t0) + by * std::cos(t0);
+    if (std::hypot(vx, vy) > std::hypot(ux, uy)) {
+      std::swap(ux, vx);
+      std::swap(uy, vy);
+    }
+    ProjectedEllipse out;
+    out.minor = std::hypot(vx, vy);
+    if (out.minor < 1e-7 || std::hypot(ux, uy) < 1e-7) return std::nullopt;   // edge on
+    toSketch(frame, centre, out.cx, out.cy);
+    out.ax = out.cx + ux;
+    out.ay = out.cy + uy;
+    const double f = c.FirstParameter(), l = c.LastParameter();
+    const gp_Pnt p0 = c.Value(f), p1 = c.Value(l);
+    out.full = p0.Distance(p1) < 1e-7;
+    if (!out.full) {
+      // Anticlockwise as seen in the sketch: by which way the middle lies.
+      double x0, y0, xm, ym, x1, y1;
+      toSketch(frame, p0, x0, y0);
+      toSketch(frame, c.Value((f + l) / 2), xm, ym);
+      toSketch(frame, p1, x1, y1);
+      const double turn = (xm - x0) * (y1 - ym) - (ym - y0) * (x1 - xm);
+      const bool ccw = turn > 0;
+      out.sx = ccw ? x0 : x1;
+      out.sy = ccw ? y0 : y1;
+      out.ex = ccw ? x1 : x0;
+      out.ey = ccw ? y1 : y0;
+    }
+    return out;
+  } catch (const Standard_Failure&) {
+    return std::nullopt;
+  }
+}
+
+int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>& edges,
+                 const std::vector<std::string>& sources) {
   int made = 0;
+  size_t index = 0;
   auto fixedPoint = [&](const gp_Pnt& p) {
     double x, y;
     toSketch(frame, p, x, y);
@@ -715,9 +778,11 @@ int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>&
   auto mark = [&](int e) {
     s.entities[e].projected = true;
     s.entities[e].included = true;
+    if (index - 1 < sources.size()) s.entities[e].source = sources[index - 1];
     ++made;
   };
   for (const auto& edge : edges) {
+    ++index;
     if (edge.IsNull() || BRep_Tool::Degenerated(edge)) continue;
     try {
       BRepAdaptor_Curve c(edge);

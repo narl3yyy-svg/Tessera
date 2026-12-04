@@ -15,9 +15,10 @@ sclick 60 20
 sclick 80 20              # a diameter
 key Escape
 menu sketch.group-circle sketch.circle-3pt
-sclick 100 20
-sclick 120 20
-sclick 110 30             # three points on it
+# (left of the Sketch Palette, which covers the canvas's right edge)
+sclick 40 -40
+sclick 60 -40
+sclick 50 -30             # three points on it
 key Escape
 menu sketch.group-arc sketch.arc-3pt
 sclick 0 -40
