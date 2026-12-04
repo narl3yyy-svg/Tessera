@@ -9,6 +9,9 @@
 #include <BRepAdaptor_Surface.hxx>
 
 #include <BRepBndLib.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <GProp_PrincipalProps.hxx>
 #include <Bnd_Box.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <gp_Ax3.hxx>
@@ -981,16 +984,75 @@ bool DrawingWindow::addDetail(const QString& view, QPointF centre, QPointF edge,
   return false;
 }
 
-// Parts list (one row per component: item, name, quantity, material) above
+// The components, identical ones together (a row of the parts list each):
+// the same number of bodies with the same materials, volumes, areas and
+// principal moments of inertia, wherever they stand and however turned.
+std::vector<std::vector<QString>> DrawingWindow::partGroups() const {
+  std::vector<QString> comps;
+  for (const auto& b : bodies_)
+    if (!b.component.isEmpty() && std::find(comps.begin(), comps.end(), b.component) == comps.end())
+      comps.push_back(b.component);
+  struct Mark {
+    QString material;
+    double v[5];   // volume, area, three principal moments
+  };
+  auto marksOf = [&](const QString& comp) {
+    std::vector<Mark> out;
+    for (const auto& b : bodies_) {
+      if (b.component != comp) continue;
+      Mark m{b.material, {0, 0, 0, 0, 0}};
+      try {
+        GProp_GProps vol, area;
+        BRepGProp::VolumeProperties(b.shape, vol);
+        BRepGProp::SurfaceProperties(b.shape, area);
+        m.v[0] = vol.Mass();
+        m.v[1] = area.Mass();
+        // A surface body has no volume: its moments as a skin.
+        (std::abs(vol.Mass()) > 1e-12 ? vol : area).PrincipalProperties().Moments(m.v[2], m.v[3], m.v[4]);
+        std::sort(m.v + 2, m.v + 5);
+      } catch (const Standard_Failure&) {
+      }
+      out.push_back(m);
+    }
+    std::sort(out.begin(), out.end(), [](const Mark& a, const Mark& b) {
+      return a.v[0] != b.v[0] ? a.v[0] < b.v[0] : a.v[1] < b.v[1];
+    });
+    return out;
+  };
+  auto same = [](const std::vector<Mark>& a, const std::vector<Mark>& b) {
+    if (a.size() != b.size() || a.empty()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+      if (a[i].material != b[i].material) return false;
+      for (int k = 0; k < 5; ++k)
+        if (std::abs(a[i].v[k] - b[i].v[k]) > 1e-6 * std::max({std::abs(a[i].v[k]), std::abs(b[i].v[k]), 1e-9})) return false;
+    }
+    return true;
+  };
+  std::vector<std::vector<QString>> groups;
+  std::vector<std::vector<Mark>> marks;
+  for (const QString& c : comps) {
+    const auto m = marksOf(c);
+    size_t g = 0;
+    while (g < groups.size() && !same(marks[g], m)) ++g;
+    if (g == groups.size()) {
+      groups.emplace_back();
+      marks.push_back(m);
+    }
+    groups[g].push_back(c);
+  }
+  return groups;
+}
+
+// Parts list (one row per part: item, name, quantity, material) above
 // the title block, and a numbered balloon on each component in the front
 // view (or the first view shown), with a leader to its middle.
 void DrawingWindow::drawPartsList() {
   partRows_ = 0;
   if (!parts_->isChecked()) return;
+  // A row per part: identical components share one, named after the first.
+  const auto groups = partGroups();
   std::vector<QString> comps;
-  for (const auto& b : bodies_)
-    if (!b.component.isEmpty() && std::find(comps.begin(), comps.end(), b.component) == comps.end())
-      comps.push_back(b.component);
+  for (const auto& g : groups) comps.push_back(g.front());
   if (comps.empty()) return;
   const QSizeF s = sheetSize();
   const double rowH = 6, w0 = 12, w1 = 90, w2 = 20, w3 = kTitleW - w0 - w1 - w2;
@@ -1021,7 +1083,7 @@ void DrawingWindow::drawPartsList() {
       if (b.component == comps[i] && !b.material.isEmpty()) material = b.material;
     cell(x0 + w0 / 2, static_cast<int>(i) + 1, QString::number(i + 1));
     cell(x0 + w0 + w1 / 2, static_cast<int>(i) + 1, comps[i]);
-    cell(x0 + w0 + w1 + w2 / 2, static_cast<int>(i) + 1, QStringLiteral("1"));
+    cell(x0 + w0 + w1 + w2 / 2, static_cast<int>(i) + 1, QString::number(groups[i].size()));
     cell(x0 + w0 + w1 + w2 + w3 / 2, static_cast<int>(i) + 1, material.isEmpty() ? QStringLiteral("-") : material);
   }
   partRows_ = static_cast<int>(comps.size());
@@ -1839,12 +1901,7 @@ void DrawingWindow::rebuild() {
   const double availW = s.width() - 2 * kBorder - 2 * kGap;
   // Room above the title block for the parts list (a row per component).
   int partCount = 0;
-  if (parts_->isChecked()) {
-    std::vector<QString> seen;
-    for (const auto& b : bodies_)
-      if (!b.component.isEmpty() && std::find(seen.begin(), seen.end(), b.component) == seen.end()) seen.push_back(b.component);
-    partCount = static_cast<int>(seen.size());
-  }
+  if (parts_->isChecked()) partCount = static_cast<int>(partGroups().size());
   const double availH = s.height() - 2 * kBorder - kTitleH - 2 * kGap - (partCount > 0 ? 6.0 * (partCount + 1) : 0.0);
   const int cols = (colW[0] > 0) + (colW[1] > 0) + (colW[2] > 0) + (colW[3] > 0), rows = (rowH[0] > 0) + (rowH[1] > 0);
   const double needW = colW[0] + colW[1] + colW[2] + colW[3], needH = rowH[0] + rowH[1];

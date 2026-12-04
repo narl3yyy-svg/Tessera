@@ -1,0 +1,43 @@
+# Live: a selection set of a sketch curve stays on that curve when an
+# earlier curve is deleted. Three lines; the third is kept as a set, the
+# first deleted; the set then selects the same line again, and Delete removes
+# it: only the second line is left.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+click sketch.line
+sclick 10 10
+sclick 40 20
+key Escape
+key Escape
+click sketch.line
+sclick 10 -20
+sclick 40 -10
+key Escape
+key Escape
+click sketch.line
+sclick -60 -30
+sclick -30 -20
+key Escape
+key Escape
+wait 200
+sclick -45 -25             # the third line
+wait 200
+srclick -45 -25
+waitfor list_CreateSelectionSet
+click list_CreateSelectionSet
+wait 500
+sclick 60 50               # empty space
+sclick 25 15               # the first line
+wait 200
+key Delete
+wait 300
+bclick Selection_Set_1
+wait 600
+shot /tmp/live_sketch_curve_set.png
+key Delete
+wait 300
+click palette.finish
+wait 600

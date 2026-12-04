@@ -118,6 +118,11 @@ public:
   // selected again (with the Select tool; returns how many there were).
   std::vector<int> selectedCurves() const;
   int selectCurves(const std::vector<int>& curves);
+  // A curve's lasting tag (given now if it has none), and the curve of a tag
+  // (-1: deleted since).
+  int curveTag(int curve) { return sk_.tagEntity(curve); }
+  int curveOfTag(int tag) const { return sk_.entityByTag(tag); }
+  bool curveTagIssued(int tag) const { return tag > 0 && tag <= sk_.nextTag; }
   void selectPoint(int point);   // that point alone selected (Select tool)
   // Ctrl+C / Ctrl+V in the sketch: the selected curves copied, then a copy
   // put down centred on the cursor (and selected). Returns how many.

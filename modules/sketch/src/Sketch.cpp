@@ -334,6 +334,22 @@ void Sketch::checkIndices() const {
   }
 }
 
+int Sketch::tagEntity(int entity) {
+  Entity& e = entities.at(entity);
+  // A copy of a tagged curve (pattern, mirror) carries the original's tag.
+  for (int i = 0; i < entity && e.id > 0; ++i)
+    if (entities[i].id == e.id) e.id = 0;
+  if (e.id <= 0) e.id = ++nextTag;
+  return e.id;
+}
+
+int Sketch::entityByTag(int tag) const {
+  if (tag <= 0) return -1;
+  for (int i = 0; i < static_cast<int>(entities.size()); ++i)
+    if (entities[i].id == tag) return i;
+  return -1;
+}
+
 std::string Sketch::toJson() const {
   nlohmann::json j;
   auto& pts = j["points"] = nlohmann::json::array();
@@ -342,6 +358,7 @@ std::string Sketch::toJson() const {
     else pts.push_back({p.x, p.y});
   }
   auto& ents = j["entities"] = nlohmann::json::array();
+  std::set<int> written;
   for (const auto& e : entities) {
     nlohmann::json je;
     je["type"] = entityTypeName(e.type);
@@ -371,8 +388,10 @@ std::string Sketch::toJson() const {
     }
     if (e.isEllipticalArc()) je["ends"] = e.fit;
     if (e.construction) je["construction"] = true;
+    if (e.id > 0 && written.insert(e.id).second) je["id"] = e.id;   // a copy carries its original's tag: the first keeps it
     ents.push_back(je);
   }
+  if (nextTag > 0) j["nextTag"] = nextTag;
   if (!palette.empty()) {
     const auto p = nlohmann::json::parse(palette, nullptr, false);
     if (p.is_object()) j["palette"] = p;
@@ -459,8 +478,14 @@ Sketch Sketch::fromJson(const std::string& text) {
       if (e.type == EntityType::Ellipse && je.contains("ends")) e.fit = je["ends"].get<std::vector<int>>();
       if (e.type == EntityType::Spline && je.contains("handles"))
         for (const auto& h : je["handles"]) e.handles.push_back({h.at(0).get<double>(), h.at(1).get<double>()});
+      // A copy made of a tagged curve came with its tag: the first keeps it.
+      e.id = je.value("id", 0);
+      for (const auto& other : s.entities)
+        if (e.id > 0 && other.id == e.id) e.id = 0;
       s.entities.push_back(e);
     }
+    s.nextTag = j.value("nextTag", 0);
+    for (const auto& e : s.entities) s.nextTag = std::max(s.nextTag, e.id);
     if (j.contains("palette") && j["palette"].is_object()) s.palette = j["palette"].dump();
     for (const auto& jt : j.value("texts", nlohmann::json::array())) {
       Text t;

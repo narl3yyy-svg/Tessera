@@ -553,9 +553,25 @@ void SketchEditor::checkpoint() {
   redo_.clear();
 }
 
+// Curve tags (selection sets) are given without an undo step: a sketch
+// brought back by undo or redo keeps the tags of the curves it still has
+// (the same curve on the same points), and never gives a used tag again.
+static void carryTags(const sketch::Sketch& from, sketch::Sketch& to) {
+  to.nextTag = std::max(to.nextTag, from.nextTag);
+  for (const auto& e : from.entities) {
+    if (e.id <= 0 || to.entityByTag(e.id) >= 0) continue;
+    for (auto& t : to.entities)
+      if (t.id <= 0 && t.type == e.type && t.a == e.a && t.b == e.b && t.center == e.center && t.fit == e.fit) {
+        t.id = e.id;
+        break;
+      }
+  }
+}
+
 void SketchEditor::undo() {
   if (undo_.empty()) return;
   redo_.push_back(sk_);
+  carryTags(sk_, undo_.back());
   sk_ = undo_.back();
   undo_.pop_back();
   resetSteps();
@@ -566,6 +582,7 @@ void SketchEditor::undo() {
 void SketchEditor::redo() {
   if (redo_.empty()) return;
   undo_.push_back(sk_);
+  carryTags(sk_, redo_.back());
   sk_ = redo_.back();
   redo_.pop_back();
   resetSteps();
@@ -1509,7 +1526,22 @@ SketchEditor::Snap SketchEditor::snapAt(double x, double y, int exclude) const {
           }
         }
       }
-      if (s.reference >= 0) return s;
+      if (s.reference >= 0) {
+        // The grid point under the cursor, when it lies on that direction
+        // too: the line ends on the grid rather than a hair beside it.
+        if (view_ && view_->gridSnap() && view_->gridSpacing() > 0) {
+          const double g = view_->gridSpacing();
+          const double gx = std::round(x / g) * g - from.x, gy = std::round(y / g) * g - from.y;
+          const double dx = s.x - from.x, dy = s.y - from.y, dl = std::hypot(dx, dy);
+          if (dl > 1e-12 && std::abs(gx * dy - gy * dx) / dl < tol * 0.05 && gx * dx + gy * dy > 0 &&
+              std::hypot(gx - dx, gy - dy) < tol) {
+            const double along = (gx * dx + gy * dy) / dl;
+            s.x = from.x + dx / dl * along;
+            s.y = from.y + dy / dl * along;
+          }
+        }
+        return s;
+      }
     }
   }
   double bx = tol, by = tol;

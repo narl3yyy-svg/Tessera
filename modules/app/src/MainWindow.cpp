@@ -2269,7 +2269,10 @@ void MainWindow::isolateBody(const QString& body) {
 QString MainWindow::createSelectionSet() {
   nlohmann::json items = nlohmann::json::array();
   if (editor_) {   // in a sketch: its selected curves
-    for (int i : editor_->selectedCurves()) items.push_back("sketch:" + editor_->name().toStdString() + "|" + std::to_string(i));
+    // By the curve's tag, which stays with it when other curves are deleted.
+    for (int i : editor_->selectedCurves())
+      items.push_back("sketch:" + editor_->name().toStdString() + "|#" + std::to_string(editor_->curveTag(i)) + "|" +
+                      std::to_string(i));
     if (items.empty()) return tr("Select sketch curves first.");
     return addSelectionSet(items);
   }
@@ -2323,7 +2326,9 @@ int MainWindow::selectSelectionSet(const QString& name) {
   // Sketch curves: that sketch opened (if it is not the one being edited)
   // with them selected.
   QString sketchName;
-  std::vector<int> curves;
+  // Each curve by its tag and its number when the set was made (tag 0: a
+  // set made before tags, by number only).
+  std::vector<std::pair<int, int>> named;
   try {
     for (const auto& set : nlohmann::json::parse(session_.document().selectionSets())) {
       if (qs(set.value("name", std::string())) != name) continue;
@@ -2332,8 +2337,13 @@ int MainWindow::selectSelectionSet(const QString& name) {
         if (spec.rfind("sketch:", 0) != 0) continue;
         const auto bar = spec.rfind('|');
         if (bar == std::string::npos) continue;
-        sketchName = qs(spec.substr(7, bar - 7));
-        curves.push_back(std::atoi(spec.c_str() + bar + 1));
+        if (const auto hash = spec.find("|#"); hash != std::string::npos && hash < bar) {
+          sketchName = qs(spec.substr(7, hash - 7));
+          named.emplace_back(std::atoi(spec.c_str() + hash + 2), std::atoi(spec.c_str() + bar + 1));
+        } else {
+          sketchName = qs(spec.substr(7, bar - 7));
+          named.emplace_back(0, std::atoi(spec.c_str() + bar + 1));
+        }
       }
     }
   } catch (const std::exception&) {
@@ -2349,7 +2359,17 @@ int MainWindow::selectSelectionSet(const QString& name) {
         if (f.commandId == doc::kCmdSketch && qs(f.name) == sketchName) id = f.id;
       if (id < 0 || !editSketch(id)) return 0;
     }
-    return editor_->selectCurves(curves);
+    std::vector<int> curves;
+    for (const auto& [tag, n] : named) {
+      // A tag the sketch never kept (it was cancelled after the set was
+      // made): the curve's number then, as nothing was saved since.
+      const int i = tag > 0 && editor_->curveTagIssued(tag) ? editor_->curveOfTag(tag) : n;
+      if (i >= 0) curves.push_back(i);
+    }
+    const int found = editor_->selectCurves(curves);
+    if (found < static_cast<int>(named.size()))
+      statusBar()->showMessage(tr("%1: %2 of its %3 curves are left.").arg(name).arg(found).arg(named.size()), 4000);
+    return found;
   }
   if (editor_) return 0;
   const auto [bodies, subs] = selectionSetItems(name);

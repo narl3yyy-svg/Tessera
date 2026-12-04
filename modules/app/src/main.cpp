@@ -343,7 +343,7 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     auto* se = w.editSketch(s.document().features().back().id);
     if (!se || se->selectCurves({0, 2}) != 2) return fail("sketch curves selected");
     if (!w.createSelectionSet().isEmpty()) return fail("sketch selection set");
-    if (s.document().selectionSets().find("sketch:Sketch1|2") == std::string::npos) return fail("sketch set items");
+    if (s.document().selectionSets().find("sketch:Sketch1|#2|2") == std::string::npos) return fail("sketch set items");
     w.cancelSketch();
     if (w.selectSelectionSet(QStringLiteral("Selection Set 1")) != 2 || !w.sketchEditor() ||
         w.sketchEditor()->selectedCurves() != std::vector<int>{0, 2})
@@ -1904,6 +1904,8 @@ int main(int argc, char** argv) {
       detail = detail && halfHatches > 0 && halfHatches < hatches;
       const int centres = d->centreMarkCount();
       const int parts = d->partsListRows();
+      QStringList quantities;
+      for (int q : d->partsListQuantities()) quantities << QString::number(q);
       const int dimsBefore = d->dimensionCount();
       // A hand-placed dimension too: across the front view's bottom corners.
       const bool added = d->addDimension(QStringLiteral("front"), QPointF(-10, 0), QPointF(10, 0), QPointF(0, -30)) &&
@@ -2049,9 +2051,9 @@ int main(int argc, char** argv) {
       second->close();
       QApplication::processEvents();
       const bool several = two && window.drawings().size() == 2 && window.drawings()[0].first == drawingName;
-      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d hatchdirs=%d detail=%d centres=%d kept=%d parts=%d sheets=%d symbols=%d drawings=%d\n",
+      std::printf("drawing: views=%d dims=%d added=%d scale=%g pdf=%d dxf=%d png=%d hatch=%d hatchdirs=%d detail=%d centres=%d kept=%d parts=%d qty=%s sheets=%d symbols=%d drawings=%d\n",
                   views, dimsBefore, dims - dimsBefore, scale, pdf, dxf, png, hatches, hatchDirs,
-                  detail, centres, kept, parts, sheets, symbols, several);
+                  detail, centres, kept, parts, qPrintable(quantities.join(QLatin1Char(','))), sheets, symbols, several);
       if (!added) std::fprintf(stderr, "drawing: no front view to dimension\n");
       std::fflush(stdout);
       QApplication::exit(pdf && dxf && png && views == 6 && hatches > 0 && detail && centres > 0 && kept && sheets && symbols && baseOk && several && breakOk && auxOk && aux2 && alignOk ? 0 : 1);

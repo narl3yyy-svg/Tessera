@@ -141,6 +141,8 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_dimension_edit.py)
   add_test(NAME api_control_closed
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_control_closed.py)
+  add_test(NAME api_curve_tags
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_curve_tags.py)
   add_test(NAME api_handle_constraints
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_handle_constraints.py)
   add_test(NAME api_sketch_3d_space
@@ -304,6 +306,10 @@ if(TSR_WITH_QT)
   add_test(NAME gui_drawing_parts
            COMMAND bash -c "$<TARGET_FILE:tessera> --script ${CMAKE_CURRENT_SOURCE_DIR}/gui/assembly_model.py --drawing ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts | grep 'parts=2' | grep -q 'hatchdirs=2' && grep -q Aluminum ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf && grep -q Block ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_parts.dxf")
   set_tests_properties(gui_drawing_parts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # Identical components share a row of the parts list, with their count.
+  add_test(NAME gui_drawing_part_copies
+           COMMAND bash -c "$<TARGET_FILE:tessera> --script ${CMAKE_CURRENT_SOURCE_DIR}/gui/assembly_copies.py --drawing ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_part_copies | grep 'parts=2' | grep -q 'qty=1,2 ' && ! grep -q Block2 ${CMAKE_CURRENT_BINARY_DIR}/gui_drawing_part_copies.dxf")
+  set_tests_properties(gui_drawing_part_copies PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   if(XVFB_RUN)
     # Live tests: the real app on Xvfb driven by real X11 mouse/keyboard input
     # (scripts/xdrive.py, XTest), with the saved design checked afterwards.
@@ -517,6 +523,9 @@ if(TSR_WITH_QT)
     add_test(NAME live_badge_pair
              COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/live-test.sh ${CMAKE_CURRENT_SOURCE_DIR}/live/badge_pair.drive
                           "" ${CMAKE_CURRENT_SOURCE_DIR}/live/badge_pair_check.py)
+    add_test(NAME live_sketch_curve_set
+             COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/live-test.sh ${CMAKE_CURRENT_SOURCE_DIR}/live/sketch_curve_set.drive
+                          "" ${CMAKE_CURRENT_SOURCE_DIR}/live/sketch_curve_set_check.py)
     add_test(NAME live_handle_constraint
              COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/live-test.sh ${CMAKE_CURRENT_SOURCE_DIR}/live/handle_constraint.drive
                           "" ${CMAKE_CURRENT_SOURCE_DIR}/live/handle_constraint_check.py)
@@ -613,7 +622,7 @@ if(TSR_WITH_QT)
     add_test(NAME live_timeline_drag
              COMMAND bash ${PROJECT_SOURCE_DIR}/scripts/live-test.sh ${CMAKE_CURRENT_SOURCE_DIR}/live/timeline_drag.drive
                           ${CMAKE_CURRENT_SOURCE_DIR}/live/setup_timeline_drag.py ${CMAKE_CURRENT_SOURCE_DIR}/live/timeline_drag_check.py)
-    set_tests_properties(live_form_edit live_readout live_draft_ring live_hole_drag live_context_menu live_toolbox live_activate_component live_primitive_origin_plane live_plane_edge live_timeline_drag live_sketch_triad live_project_edge live_place_primitive live_plane_path live_construct_picks live_material_library live_silhouette live_align live_replace_face live_draft_sides live_draft_parting live_split_sketch live_fillet_chord live_face_appearance live_move_triad live_participants live_to_face live_fillet_value live_boundary_fill live_face_pattern live_emboss live_rigid_group live_project_surface live_sketch_3d live_curvature live_polygons live_chamfer_arc live_midpoint_line live_include_3d live_spline_handles_trim live_text_path live_conic_spline live_tangent_arc live_parameters_table live_viewcube live_named_views live_visual_styles live_circular_ring live_revolve_ring live_revolve_axis_line live_shell_arrow live_break_intersect live_sketch_pattern live_sketch_text live_ellipse live_sketch_tangent_slots live_sketch_3pt live_driven_dimension live_dimension_place live_axis_snap live_tangent_chain live_select_other live_edge_loop live_preselect live_sketch_box live_box_fillet live_selection_set live_select_through live_lasso_fillet live_paint_shell live_canvas_calibrate live_timeline_marker live_browser_rename live_hole_on_face live_thin_extrude live_fillet_picks live_thread_arrows live_project live_project_link live_spline_snap live_handle_constraint live_badge_pair live_offset_chain live_timeline_delete live_value_suggest live_browser_sketch live_sketch_habits live_feature_pattern live_two_sides live_line_tool live_extrude_section live_sketch_modify live_sketch_offset live_sketch_chamfer_types live_sketch_fillet_spline live_palette_variants live_sketch_fillet_cross live_to_object live_face_extrude live_marking_menu live_assembly PROPERTIES
+    set_tests_properties(live_form_edit live_readout live_draft_ring live_hole_drag live_context_menu live_toolbox live_activate_component live_primitive_origin_plane live_plane_edge live_timeline_drag live_sketch_triad live_project_edge live_place_primitive live_plane_path live_construct_picks live_material_library live_silhouette live_align live_replace_face live_draft_sides live_draft_parting live_split_sketch live_fillet_chord live_face_appearance live_move_triad live_participants live_to_face live_fillet_value live_boundary_fill live_face_pattern live_emboss live_rigid_group live_project_surface live_sketch_3d live_curvature live_polygons live_chamfer_arc live_midpoint_line live_include_3d live_spline_handles_trim live_text_path live_conic_spline live_tangent_arc live_parameters_table live_viewcube live_named_views live_visual_styles live_circular_ring live_revolve_ring live_revolve_axis_line live_shell_arrow live_break_intersect live_sketch_pattern live_sketch_text live_ellipse live_sketch_tangent_slots live_sketch_3pt live_driven_dimension live_dimension_place live_axis_snap live_tangent_chain live_select_other live_edge_loop live_preselect live_sketch_box live_box_fillet live_selection_set live_select_through live_lasso_fillet live_paint_shell live_canvas_calibrate live_timeline_marker live_browser_rename live_hole_on_face live_thin_extrude live_fillet_picks live_thread_arrows live_project live_project_link live_spline_snap live_handle_constraint live_badge_pair live_sketch_curve_set live_offset_chain live_timeline_delete live_value_suggest live_browser_sketch live_sketch_habits live_feature_pattern live_two_sides live_line_tool live_extrude_section live_sketch_modify live_sketch_offset live_sketch_chamfer_types live_sketch_fillet_spline live_palette_variants live_sketch_fillet_cross live_to_object live_face_extrude live_marking_menu live_assembly PROPERTIES
                          ENVIRONMENT "TSR_APP=$<TARGET_FILE:tessera>;TSR_CLI=$<TARGET_FILE:tessera-cli>"
                          TIMEOUT 240)
   endif()

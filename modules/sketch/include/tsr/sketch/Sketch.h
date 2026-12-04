@@ -64,6 +64,9 @@ struct Entity {
   // A conic's rho as typed when it is an expression ("d1 / 20"), evaluated
   // as the sketch replays; empty: the plain value in `radius`.
   std::string expression;
+  // A tag that stays with the curve when others are deleted (selection sets
+  // name curves by it). 0: none yet; given by Sketch::tagEntity.
+  int id = 0;
   bool isEllipticalArc() const { return type == EntityType::Ellipse && fit.size() == 2; }
   // The curve's two end points (start, end); {-1, -1} for curves without
   // ends (circles, whole ellipses, closed splines).
@@ -220,6 +223,12 @@ public:
 
   // Points an entity owns, in order (line: a, b; circle: center; arc: center, a, b).
   std::vector<int> entityPoints(int entity) const;
+
+  // Curve tags: tagEntity gives the curve a tag (never used before in this
+  // sketch) if it has none and returns it; entityByTag finds it (-1: gone).
+  int nextTag = 0;
+  int tagEntity(int entity);
+  int entityByTag(int tag) const;
 
   std::string toJson() const;
   static Sketch fromJson(const std::string& text);   // empty text -> empty sketch; throws SketchError

@@ -104,6 +104,12 @@ public:
   void addNote(QPointF at, const QString& text);
   // Parts list rows drawn (one per component).
   int partsListRows() const { return partRows_; }
+  // Their quantities, in row order.
+  std::vector<int> partsListQuantities() const {
+    std::vector<int> q;
+    for (const auto& g : partGroups()) q.push_back(static_cast<int>(g.size()));
+    return q;
+  }
   // Hatch lines drawn in the section view.
   int hatchCount() const;
   int hatchDirections() const;
@@ -270,6 +276,8 @@ private:
   int partRows_ = 0;
   int finishSymbols_ = 0, weldSymbols_ = 0;
   void drawPartsList();
+  // The parts list's rows: the components, identical ones together.
+  std::vector<std::vector<QString>> partGroups() const;
   QComboBox* section_ = nullptr;
   QDoubleSpinBox* sectionAt_ = nullptr;
   QCheckBox* sectionHalf_ = nullptr;   // a half section: only the right half cut away
