@@ -28,6 +28,7 @@
 #include <QAbstractItemView>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QSettings>
 #include "Icons.h"
 #include <QImage>
 #include <QMenu>
@@ -1473,6 +1474,136 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     if (w.viewport()->isBodyVisible(QStringLiteral("Body1"))) return fail("V did not hide the body");
     w.toggleSelectedVisibility();
     QApplication::processEvents();
+  }
+  // Constraint buttons grey out when they cannot apply to what is selected;
+  // the Centerline line type draws centerlines.
+  s.newDocument();
+  if (!s.run("tsr.sketch.create",
+             {{"plane", std::string("XY")},
+              {"data", std::string(R"({"points":[[0,0],[1,1],[3,1],[1,2],[3,2.5],[5,5]],"entities":[{"type":"line","p":[1,2]},)"
+                                   R"({"type":"line","p":[3,4]},{"type":"circle","c":5,"r":0.5}]})")}})
+           .empty())
+    return fail("constraint buttons setup");
+  if (auto* se = w.editSketch(s.document().features().back().id)) {
+    using T = tsr::app::SketchEditor::Tool;
+    auto enabled = [&](const char* name) {
+      const auto all = w.findChildren<QToolButton*>(QString::fromLatin1(name));   // the newest sketch toolbar's
+      return !all.isEmpty() && all.back()->isEnabled();
+    };
+    QApplication::processEvents();
+    const bool allOn = enabled("sketch.c-parallel") && enabled("sketch.c-concentric") && enabled("sketch.c-midpoint");
+    se->selectCurves({2});   // the circle alone
+    QApplication::processEvents();
+    const bool circle = !enabled("sketch.c-parallel") && !enabled("sketch.c-horizontal-vertical") &&
+                        !se->toolApplies(T::Midpoint) && enabled("sketch.dimension");
+    se->selectCurves({0, 1});   // two lines
+    QApplication::processEvents();
+    const bool lines = enabled("sketch.c-parallel") && enabled("sketch.c-equal") && !enabled("sketch.c-concentric") &&
+                       !enabled("sketch.c-tangent");
+    se->selectCurves({});
+    QApplication::processEvents();
+    if (!allOn || !circle || !lines || !enabled("sketch.c-concentric")) return fail("constraint buttons follow the selection");
+    auto* centre = w.sketchPalette() ? w.sketchPalette()->findChild<QAbstractButton*>(QStringLiteral("palette.linetypeCenterline"))
+                                     : nullptr;
+    if (!centre) return fail("centerline button");
+    centre->click();
+    QApplication::processEvents();
+    se->setTool(T::Line);
+    se->clickAt(-2, -1);
+    se->clickAt(-2, 3);
+    QApplication::processEvents();
+    const auto& ents = se->sketch().entities;
+    const bool drawn = se->centerline() && ents.size() >= 4 && ents.back().centerline && ents.back().construction &&
+                       !ents[0].centerline;
+    w.cancelSketch();
+    QApplication::processEvents();
+    if (!drawn) return fail("centerline line type");
+  } else {
+    return fail("constraint buttons sketch");
+  }
+
+  // Sweep: the arrow sets how much of the path is swept. Loft: a handle on
+  // each end profile sets that end's takeoff.
+  s.newDocument();
+  {
+    const std::string disc = R"({"points":[[0,0],[0,0]],"entities":[{"type":"circle","c":1,"r":0.5}]})";
+    const std::string path = R"({"points":[[0,0],[0,4]],"entities":[{"type":"line","p":[0,1]}]})";
+    if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")}, {"data", disc}}).empty() ||
+        !s.run("tsr.sketch.create", {{"plane", std::string("XZ")}, {"data", path}}).empty())
+      return fail("sweep arrow setup");
+    if (auto* sw = w.startCommand(QString::fromLatin1(tsr::doc::kCmdSweep))) {
+      sw->setInputForTest(QStringLiteral("sketch"), QStringLiteral("Sketch1"));
+      sw->setInputForTest(QStringLiteral("path"), QStringLiteral("Sketch2"));
+      QApplication::processEvents();
+      const bool arrow = w.viewport()->dragArrowActive(0);
+      w.viewport()->dragArrowForTest(1.0, 0);   // 1 cm of the 4 cm path
+      QApplication::processEvents();
+      const auto d = sw->realInput(QStringLiteral("distance"));
+      sw->reject();
+      QApplication::processEvents();
+      if (!arrow || !d || std::abs(*d - 0.25) > 1e-9) return fail("sweep distance arrow");
+    } else {
+      return fail("sweep dialog");
+    }
+    s.newDocument();
+    if (!s.run("tsr.sketch.create", {{"plane", std::string("XY")}, {"data", disc}}).empty() ||
+        !s.run("tsr.sketch.create", {{"plane", std::string("XY")}, {"offset", 6.0}, {"data", disc}}).empty())
+      return fail("loft handles setup");
+    if (auto* lf = w.startCommand(QString::fromLatin1(tsr::doc::kCmdLoft))) {
+      QApplication::processEvents();
+      const bool handles = w.viewport()->dragArrowActive(0) && w.viewport()->dragArrowActive(1);
+      const auto dir = w.viewport()->dragArrowDirection();
+      w.viewport()->dragArrowForTest(1.5, 0);
+      QApplication::processEvents();
+      w.viewport()->dragArrowForTest(-2.0, 1);   // never negative
+      QApplication::processEvents();
+      const auto t0 = lf->realInput(QStringLiteral("startTakeoff")), t1 = lf->realInput(QStringLiteral("endTakeoff"));
+      lf->accept();
+      QApplication::processEvents();
+      if (!handles || !dir || dir->Z() < 0.99 || !t0 || !t1 || std::abs(*t0 - 1.5) > 1e-9 || std::abs(*t1) > 1e-9)
+        return fail("loft takeoff handles");
+      if (s.document().bodies().size() != 1) return fail("loft with a takeoff");
+    } else {
+      return fail("loft dialog");
+    }
+  }
+
+  // Pin to Toolbar: a tool's ribbon button shows when pinned, and the choice is kept.
+  {
+    QSettings st;
+    const QVariant wasPinned = st.value(QStringLiteral("ribbon/pinned")), wasUnpinned = st.value(QStringLiteral("ribbon/unpinned"));
+    QToolButton* extra = nullptr;
+    QToolButton* usual = nullptr;
+    for (QToolButton* b : w.findChildren<QToolButton*>())
+      if (b->property("pinButton").toBool()) {
+        if (!b->property("pinDefault").toBool() && b->isHidden() && !extra) extra = b;
+        if (b->property("pinDefault").toBool() && !b->isHidden() && !usual) usual = b;
+      }
+    if (!extra || !usual) return fail("ribbon pin buttons");
+    const QString a = extra->objectName(), u = usual->objectName();
+    w.setRibbonPinned(a, true);
+    w.setRibbonPinned(u, false);
+    const bool pinned = !extra->isHidden() && w.ribbonPinned(a) && usual->isHidden() && !w.ribbonPinned(u) &&
+                        QSettings().value(QStringLiteral("ribbon/pinned")).toStringList().contains(a);
+    w.setRibbonPinned(a, false);
+    w.setRibbonPinned(u, true);
+    const bool back = extra->isHidden() && !usual->isHidden();
+    if (wasPinned.isValid()) st.setValue(QStringLiteral("ribbon/pinned"), wasPinned);
+    else st.remove(QStringLiteral("ribbon/pinned"));
+    if (wasUnpinned.isValid()) st.setValue(QStringLiteral("ribbon/unpinned"), wasUnpinned);
+    else st.remove(QStringLiteral("ribbon/unpinned"));
+    if (!pinned || !back) return fail("pin to toolbar");
+  }
+
+  // Orbit centre: set, then cleared from the marking menu.
+  {
+    w.viewport()->setOrbitCentre(gp_Pnt(1, 2, 3));
+    const auto c = w.viewport()->orbitCentre();
+    if (!c || c->Distance(gp_Pnt(1, 2, 3)) > 1e-12) return fail("orbit centre set");
+    auto* mm = w.openMarkingMenu(QPoint(400, 400));
+    if (!mm || !mm->triggerForTest(QStringLiteral("Reset Orbit Center"))) return fail("marking menu Reset Orbit Center");
+    QApplication::processEvents();
+    if (w.viewport()->orbitCentre()) return fail("orbit centre reset");
   }
   // Marking menu: Create Sketch from the ring starts plane picking / sketch.
   s.newDocument();

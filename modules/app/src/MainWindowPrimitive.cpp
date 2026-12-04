@@ -11,7 +11,9 @@
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 
+#include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <gp_Circ.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
@@ -376,6 +378,25 @@ void MainWindow::endPrimitiveDraw() {
   updateDragArrow();
 }
 
+// The centre of a round edge of `shape` (a face or a whole body) within 10 px
+// of the cursor; with `plane`, only centres lying in it.
+std::optional<gp_Pnt> MainWindow::circleCentreNear(const TopoDS_Shape& shape, const QPointF& pos, const gp_Ax3* plane) const {
+  std::optional<gp_Pnt> best;
+  double bestD = 10;
+  for (TopExp_Explorer it(shape, TopAbs_EDGE); it.More(); it.Next()) {
+    BRepAdaptor_Curve c(TopoDS::Edge(it.Current()));
+    if (c.GetType() != GeomAbs_Circle) continue;
+    const gp_Pnt centre = c.Circle().Location();
+    if (plane && std::abs(gp_Vec(plane->Location(), centre).Dot(gp_Vec(plane->Direction()))) > 1e-6) continue;
+    const double d = QLineF(viewport_->toWidget(centre), pos).length();
+    if (d < bestD) {
+      bestD = d;
+      best = centre;
+    }
+  }
+  return best;
+}
+
 bool MainWindow::holeDrag(QEvent* e) {
   if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseMove && e->type() != QEvent::MouseButtonRelease)
     return false;
@@ -421,6 +442,15 @@ bool MainWindow::holeDrag(QEvent* e) {
       }
       gp_Pnt p;
       if (holeDragIndex_ >= pts.size() || !viewport_->planePoint(me->position(), holeDragPlane_, p)) return true;
+      // Snaps to the centre of a round edge in the hole's plane (a boss, another hole).
+      if (!(me->modifiers() & Qt::ControlModifier)) {
+        const TopoDS_Shape body = originalShape(active_->currentBody());
+        if (!body.IsNull())
+          if (const auto c = circleCentreNear(body, me->position(), &holeDragPlane_)) {
+            p = *c;
+            statusBar()->showMessage(tr("Snapped to a circle's centre (hold Ctrl to move freely)."), 2000);
+          }
+      }
       pts[holeDragIndex_] = QStringLiteral("%1,%2,%3").arg(p.X(), 0, 'g', 12).arg(p.Y(), 0, 'g', 12).arg(p.Z(), 0, 'g', 12);
       active_->setInputForTest(QStringLiteral("points"), pts.join(QLatin1Char(';')));
       return true;

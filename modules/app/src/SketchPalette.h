@@ -70,6 +70,7 @@ private:
   QCheckBox* offsetChain_ = nullptr;
   QToolButton* lineNormal_ = nullptr;
   QToolButton* lineConstruction_ = nullptr;
+  QToolButton* lineCenter_ = nullptr;
   QCheckBox* grid_ = nullptr;
   QCheckBox* snap_ = nullptr;
   QCheckBox* slice_ = nullptr;

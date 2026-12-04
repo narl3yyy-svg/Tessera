@@ -358,6 +358,10 @@ public:
   // The point of a shown body under a widget position (ray cast), if any.
   std::optional<gp_Pnt> pointAt(const QPointF& pos) const;
   QPointF lastPressPos() const { return pressPos_; }
+  // Orbit turns the view about this point (Set Orbit Center); none: about
+  // the middle of what is shown.
+  void setOrbitCentre(const std::optional<gp_Pnt>& p);
+  std::optional<gp_Pnt> orbitCentre() const { return orbitCentre_; }
   // Asked first on a plain left click (widget position): true means the
   // click was used and nothing is selected by it.
   void setClickFilter(std::function<bool(const QPointF&)> f) { clickFilter_ = std::move(f); }
@@ -406,6 +410,7 @@ protected:
   // Hover: near an edge of the face under the cursor, the edge lights up.
   void handleDynamicHighlight(const Handle(AIS_InteractiveContext)& ctx, const Handle(V3d_View)& view) override;
   Handle(SelectMgr_EntityOwner) frontEdgeOwner() const;
+  void handleOrbitRotation(const Handle(V3d_View)& view, const gp_Pnt& pnt, bool lockZUp) override;
 
 private:
   int environment_ = 0;
@@ -531,6 +536,8 @@ private:
   void bindNavigation();
 
   bool orbitTool_ = false;
+  std::optional<gp_Pnt> orbitCentre_;
+  Handle(AIS_Shape) orbitMark_;
   bool panTool_ = false;
   // The left button in the default select mode is handled here (click and
   // window / crossing box), not by the view controller.

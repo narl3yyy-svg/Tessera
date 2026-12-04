@@ -1,0 +1,26 @@
+# Live: right-click a spot on the plate, Set Orbit Center, then orbit: the
+# view turns about that spot, so it stays where it was on screen. A hole
+# clicked at that same screen position afterwards lands on the spot.
+waitfor tsr.primitive.box
+wait 600
+vclick 0.05 0.95
+wrclick 35 25 10
+waitfor list_SetOrbitCenter
+click list_SetOrbitCenter
+wait 400
+vclick 0.05 0.95
+wmark 35 25 10
+click nav.orbit
+wait 300
+vdrag 0.30 0.30 0.42 0.40
+wait 500
+click nav.orbit
+wait 300
+shot /tmp/live_orbit_point.png
+key h
+waitfor panelOk
+wait 400
+mclick
+wait 600
+click panelOk
+wait 600

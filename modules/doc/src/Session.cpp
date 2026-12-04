@@ -1,6 +1,9 @@
 #include "tsr/doc/Session.h"
 
 #include <cctype>
+#include <fstream>
+#include <iterator>
+#include "tsr/core/Zip.h"
 #include "tsr/doc/DocCommands.h"
 #include "tsr/kernel/Kernel.h"
 #include "tsr/kernel/Io.h"
@@ -362,6 +365,52 @@ std::string Session::contactCollision() const {
         for (const auto& sb : comps[b].second)
           if (kernel::overlaps(sa, sb)) return comps[a].first + " meets " + comps[b].first;
   return {};
+}
+
+std::string Session::exportArchive(const std::filesystem::path& path) const {
+  namespace fs = std::filesystem;
+  auto slurp = [](const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  };
+  std::error_code ec;
+  const fs::path tmp = fs::temp_directory_path() / ("tsr-archive-" + std::to_string(std::hash<std::string>{}(path.string())));
+  fs::remove_all(tmp, ec);
+  fs::create_directories(tmp, ec);
+  std::string err;
+  try {
+    std::vector<zip::Entry> entries;
+    nlohmann::json files = nlohmann::json::array();
+    auto add = [&](const std::string& name, std::string data, const std::string& what) {
+      files.push_back({{"name", name}, {"contents", what}, {"bytes", data.size()}});
+      entries.push_back({name, std::move(data)});
+    };
+    doc_->save(tmp / "design.tsr", false);
+    add("design.tsr", slurp(tmp / "design.tsr"), "The design with its whole history (Tessera; itself a ZIP of JSON and BREP).");
+    std::vector<kernel::NamedShape> bodies;
+    nlohmann::json names = nlohmann::json::array();
+    for (const auto& b : doc_->bodies()) {
+      bodies.emplace_back(b.name, b.shape);
+      names.push_back(b.name);
+    }
+    if (!bodies.empty()) {
+      kernel::exportShapes((tmp / "model.step").string(), bodies, kernel::FileFormat::Step, 1);
+      add("model.step", slurp(tmp / "model.step"), "Every body as STEP AP214 (millimetres), for any CAD program.");
+    }
+    add("history.py", historyScript(), "The timeline as a Python script that builds the design again.");
+    nlohmann::json manifest = {{"format", "tessera-archive"},
+                               {"version", 1},
+                               {"design", path_ ? path_->stem().string() : std::string("Untitled")},
+                               {"features", doc_->features().size()},
+                               {"bodies", names},
+                               {"files", files}};
+    entries.insert(entries.begin(), {"manifest.json", manifest.dump(2) + "\n"});
+    zip::write(path, entries);
+  } catch (const std::exception& e) {
+    err = e.what();
+  }
+  fs::remove_all(tmp, ec);
+  return err;
 }
 
 std::string Session::historyScript() const {

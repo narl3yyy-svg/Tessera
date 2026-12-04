@@ -1,0 +1,16 @@
+# Live: H, click the plate's top at (20, 15), then click the top edge along
+# x = 0: the edge is a reference (not a second hole), and the hole's distance
+# to it (20 mm) is kept with the feature.
+waitfor tsr.primitive.box
+wait 500
+vclick 0.05 0.95
+key h
+waitfor panelOk
+wait 400
+wclick 20 15 10
+wait 600
+wclick 0 15 10
+wait 600
+shot /tmp/live_hole_edge_ref.png
+click panelOk
+wait 600

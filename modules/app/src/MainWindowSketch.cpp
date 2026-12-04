@@ -183,6 +183,7 @@ void MainWindow::enterSketchMode() {
   });
   connect(editor_, &SketchEditor::changed, palette_, &SketchPalette::sync);
   connect(editor_, &SketchEditor::toolChanged, this, &MainWindow::syncSketchTools);
+  connect(editor_, &SketchEditor::redrawn, this, &MainWindow::syncConstraintButtons);
   palette_->show();
   placeDialog(palette_);
   syncSketchTools();
@@ -502,6 +503,16 @@ void MainWindow::syncSketchTools() {
     if (tool == static_cast<int>(editor_->tool())) button->setChecked(true);
   if (group) group->setExclusive(true);
   if (constructionButton_) constructionButton_->setChecked(editor_->construction());
+  syncConstraintButtons();
+}
+
+// Constraints that cannot apply to what is selected are greyed out.
+void MainWindow::syncConstraintButtons() {
+  if (!editor_) return;
+  for (auto& [tool, button] : toolButtons_) {
+    const bool on = editor_->toolApplies(static_cast<SketchEditor::Tool>(tool));
+    if (button->isEnabled() != on) button->setEnabled(on);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +644,7 @@ void MainWindow::updateEdgePicking() {
   if (active_ && active_->hasJointOriginInput()) types = {TopAbs_FACE, TopAbs_EDGE, TopAbs_VERTEX};
   if (active_ && active_->commandId() == QLatin1String(doc::kCmdHole) &&
       active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face"))
-    types = {TopAbs_FACE};   // a click on the body places a hole
+    types = {TopAbs_FACE, TopAbs_EDGE};   // a click on the body places a hole; an edge is a reference to dimension it to
   if (active_ && active_->commandId() == QLatin1String(doc::kCmdSurfTrim))
     types = {TopAbs_FACE};   // a click on the surface marks a piece to remove
   viewport_->setSubShapePicking(types);
@@ -699,11 +710,23 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
     }
     return;
   }
-  // Hole, On Face: the clicked spot (on any face) is a hole position.
-  if (active_->commandId() == QLatin1String(doc::kCmdHole) &&
-      active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face") && edge.ShapeType() == TopAbs_FACE) {
-    const auto p = viewport_->pointAt(viewport_->lastPressPos());
+  // Hole, On Face: the clicked spot (on any face) is a hole position. A
+  // straight edge clicked once a hole is placed is a reference to dimension
+  // the hole to; any other edge click places a hole like a face click (a
+  // round edge: at its centre when that is on the body).
+  const bool holeOnFace = active_->commandId() == QLatin1String(doc::kCmdHole) &&
+                          active_->textInput(QStringLiteral("placement")) == QLatin1String("On Face");
+  bool holeSpot = holeOnFace && edge.ShapeType() == TopAbs_FACE;
+  if (holeOnFace && edge.ShapeType() == TopAbs_EDGE) {
+    const bool straight = BRepAdaptor_Curve(TopoDS::Edge(edge)).GetType() == GeomAbs_Line;
+    if (!straight || active_->textInput(QStringLiteral("points")).isEmpty()) holeSpot = true;
+  }
+  if (holeSpot) {
+    auto p = viewport_->pointAt(viewport_->lastPressPos());
     if (!p) return;
+    // Near the centre of a round edge of this face: exactly there.
+    if (edge.ShapeType() == TopAbs_FACE)
+      if (const auto c = circleCentreNear(edge, viewport_->lastPressPos())) p = *c;
     QStringList pts = active_->textInput(QStringLiteral("points")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
     pts << QStringLiteral("%1,%2,%3").arg(p->X(), 0, 'g', 12).arg(p->Y(), 0, 'g', 12).arg(p->Z(), 0, 'g', 12);
     active_->pickBody(body);

@@ -1,0 +1,44 @@
+# Live: an aligned dimension on a sloped line reads along the line, and
+# hovering it shows its name. A circle's centre dragged onto a line's
+# midpoint is held there by a Midpoint constraint.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+click sketch.line
+sclick 0 0
+sclick 30 20
+key Escape
+key Escape
+click sketch.line
+sclick -60 -40
+sclick -20 -40
+key Escape
+key Escape
+menu sketch.group-circle sketch.circle
+sclick -40 -20
+sclick -30 -20
+key Escape
+key d
+sclick 15 10              # the sloped line
+smove -6 22
+wait 200
+sclick -8 26              # beyond its corner: aligned
+wait 300
+type 40
+key Return
+wait 300
+key Escape
+wait 300
+smove -4 24
+smove -6 27             # over the dimension: its name
+expecttip d1
+smove 60 60
+wait 300
+shot /tmp/live_sketch_polish_dimension.png
+sdrag -40 -20 -40 -40     # the circle's centre onto the line's midpoint
+wait 400
+shot /tmp/live_sketch_polish_midpoint.png
+click palette.finish
+wait 600

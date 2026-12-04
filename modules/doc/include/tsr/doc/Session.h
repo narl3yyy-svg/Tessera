@@ -33,6 +33,10 @@ public:
   // kept: saving it makes it the latest).
   std::string saveVersion(const std::string& note);
   std::string restoreVersion(int number);
+  // The design as an open archive (a plain ZIP): the design file, its bodies
+  // as STEP, the history as a Python script and a manifest that says what is
+  // what. Readable without this program. Empty on success, else the error.
+  std::string exportArchive(const std::filesystem::path& path) const;
   // A copy of the design (autosave): the path and the unsaved state stay.
   void saveCopy(const std::filesystem::path& path) { doc_->save(path, false); }
 

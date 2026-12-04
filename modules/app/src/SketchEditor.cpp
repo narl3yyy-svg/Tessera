@@ -32,6 +32,7 @@
 #include <AIS_Point.hxx>
 #include <AIS_Shape.hxx>
 #include <AIS_TextLabel.hxx>
+#include <QToolTip>
 #include <Geom_CartesianPoint.hxx>
 #include <Prs3d_LineAspect.hxx>
 #include <Prs3d_PointAspect.hxx>
@@ -590,7 +591,37 @@ void SketchEditor::redo() {
   solveAndShow();
 }
 
+void SketchEditor::setCenterline(bool on) {
+  centerline_ = on;
+  construction_ = on;
+  centerlineFrom_ = sk_.entities.size();
+  emit changed();
+}
+
+bool SketchEditor::toggleSelectedCenterline() {
+  std::vector<int> lines;
+  for (const auto& h : selection_)
+    if (h.kind == Hit::Entity && !sk_.entities[h.index].projected && sk_.entities[h.index].type == EntityType::Line)
+      lines.push_back(h.index);
+  if (lines.empty()) return false;
+  checkpoint();
+  const bool make = std::any_of(lines.begin(), lines.end(), [&](int i) { return !sk_.entities[i].centerline; });
+  for (int i : lines) {
+    sk_.entities[i].centerline = make;
+    sk_.entities[i].construction = make;
+  }
+  solveAndShow();
+  emit message(make ? tr("Changed to a centre line.") : tr("Changed to normal geometry."));
+  return true;
+}
+
 void SketchEditor::solveAndShow() {
+  // Centerline linetype: the lines drawn since it was turned on.
+  centerlineFrom_ = std::min(centerlineFrom_, sk_.entities.size());
+  if (centerline_ && (tool_ == Tool::Line || tool_ == Tool::MidpointLine))
+    for (size_t i = centerlineFrom_; i < sk_.entities.size(); ++i)
+      if (sk_.entities[i].type == EntityType::Line && sk_.entities[i].construction) sk_.entities[i].centerline = true;
+  centerlineFrom_ = sk_.entities.size();
   res_ = sketch::solve(sk_);
   rebuild();
   if (res_.ok)
@@ -2763,6 +2794,7 @@ void SketchEditor::mouseMove(QMouseEvent* e) {
       QString text = QString::fromStdString(c.name) + QStringLiteral(" = ");
       if (!c.expression.empty()) text += QString::fromStdString(c.expression) + QStringLiteral(" = ");
       emit message(text + labelText(c));
+      QToolTip::showText(QCursor::pos(), QString::fromStdString(c.name), view_);
     }
   }
   updatePreview(x, y);
@@ -2787,6 +2819,7 @@ void SketchEditor::mouseRelease(QMouseEvent* e) {
   const bool wasDrag = dragged_;
   const bool wasLabel = dragLabel_ >= 0;
   const bool wasHandle = dragHandle_.spline >= 0;
+  const int droppedPoint = dragPoint_;
   dragPoint_ = dragLine_ = dragLabel_ = -1;
   dragHandle_ = {};
   if (wasHandle && !wasDrag) return;   // a click on a handle keeps the selection (double-click frees it)
@@ -2798,6 +2831,28 @@ void SketchEditor::mouseRelease(QMouseEvent* e) {
   }
   dragged_ = false;
   if (wasDrag) {
+    // A point let go on the middle of a line (the triangle): held there by a
+    // midpoint constraint, as in the familiar sketches.
+    if (droppedPoint > 0 && droppedPoint < static_cast<int>(sk_.points.size())) {
+      const Snap s = snapAt(sk_.points[droppedPoint].x, sk_.points[droppedPoint].y, droppedPoint);
+      if (s.kind == Snap::Midpoint && s.entity >= 0) {
+        const bool held = std::any_of(sk_.constraints.begin(), sk_.constraints.end(), [&](const Constraint& c) {
+          return c.type == ConstraintType::Midpoint && !c.points.empty() && c.points[0] == droppedPoint &&
+                 !c.entities.empty() && c.entities[0] == s.entity;
+        });
+        const sketch::Sketch before = sk_;
+        if (!held) {   // exactly on the middle first: the line stays where it is
+          sk_.points[droppedPoint].x = s.x;
+          sk_.points[droppedPoint].y = s.y;
+        }
+        if (!held && sketch::addConstraintChecked(sk_, {ConstraintType::Midpoint, {droppedPoint}, {s.entity}}).empty()) {
+          if (sketch::solve(sk_).ok) emit message(tr("Midpoint constraint added."));
+          else sk_ = before;
+        } else if (!held) {
+          sk_ = before;
+        }
+      }
+    }
     solveAndShow();
     return;
   }
@@ -3199,6 +3254,38 @@ bool SketchEditor::isConstraintTool(Tool t) {
 // Constraint tools started with geometry already selected (the familiar
 // select-then-constrain order): the selection is used as the picks. Tools
 // that take one item apply to every selected one.
+// Can this constraint tool do anything with what is selected? (Nothing
+// selected: every tool is on, its picks are made afterwards.)
+bool SketchEditor::toolApplies(Tool t) const {
+  int points = 0, lines = 0, round = 0, curvy = 0;
+  for (const Hit& h : selection_) {
+    if (h.kind == Hit::Point) {
+      ++points;
+    } else if (h.kind == Hit::Entity && h.index >= 0 && h.index < static_cast<int>(sk_.entities.size())) {
+      const EntityType et = sk_.entities[h.index].type;
+      if (et == EntityType::Line) ++lines;
+      else if (sketch::isRound(et)) ++round;
+      else ++curvy;
+    }
+  }
+  const int curves = lines + round + curvy, all = points + curves;
+  if (all == 0) return true;
+  switch (t) {
+    case Tool::Coincident: return all == 2 && points >= 1;
+    case Tool::HorizontalVertical: return lines >= 1 || (curvy >= 1 && all == 1);
+    case Tool::Parallel:
+    case Tool::Perpendicular: return all == 2 && (lines == 2 || (lines == 1 && curvy == 1));
+    case Tool::Collinear: return all == 2 && lines == 2;
+    case Tool::Equal: return all == 2 && (lines == 2 || round == 2);
+    case Tool::Tangent: return all == 2 && points == 0 && lines < 2;
+    case Tool::Curvature: return all == 2 && points == 0 && curvy >= 1;
+    case Tool::Concentric: return all == 2 && points == 0 && lines == 0;
+    case Tool::Midpoint: return all == 2 && lines == 1 && points == 1;
+    case Tool::Symmetry: return all == 3 && lines >= 1;
+    default: return true;
+  }
+}
+
 void SketchEditor::applyToSelection(const std::vector<Hit>& selected) {
   int applied = 0;
   for (const Hit& h : selected) {
@@ -4881,7 +4968,10 @@ bool SketchEditor::toggleSelectedConstruction() {
   checkpoint();
   // All construction if any is normal, else all normal.
   const bool make = std::any_of(ents.begin(), ents.end(), [&](int i) { return !sk_.entities[i].construction; });
-  for (int i : ents) sk_.entities[i].construction = make;
+  for (int i : ents) {
+    sk_.entities[i].construction = make;
+    if (!make) sk_.entities[i].centerline = false;
+  }
   solveAndShow();
   emit message(make ? tr("Changed to construction geometry.") : tr("Changed to normal geometry."));
   return true;
@@ -5127,6 +5217,30 @@ std::pair<double, double> SketchEditor::dimensionBase(const Constraint& c) const
   }
 }
 
+// The direction a linear dimension measures along (unit, in the sketch);
+// none for radii, angles and the other rules.
+std::optional<std::pair<double, double>> SketchEditor::dimensionDirection(const Constraint& c) const {
+  if (c.type == ConstraintType::HorizontalDistance) return std::make_pair(1.0, 0.0);
+  if (c.type == ConstraintType::VerticalDistance) return std::make_pair(0.0, 1.0);
+  if (c.type != ConstraintType::Distance) return std::nullopt;
+  const auto& P = sk_.points;
+  auto ok = [&](int i) { return i >= 0 && i < static_cast<int>(P.size()); };
+  double dx = 0, dy = 0;
+  if (c.points.size() == 2) {
+    if (!ok(c.points[0]) || !ok(c.points[1])) return std::nullopt;
+    dx = P[c.points[1]].x - P[c.points[0]].x, dy = P[c.points[1]].y - P[c.points[0]].y;
+  } else {
+    if (c.entities.empty() || c.entities[0] < 0 || c.entities[0] >= static_cast<int>(sk_.entities.size())) return std::nullopt;
+    const auto& e = sk_.entities[c.entities[0]];
+    if (!ok(e.a) || !ok(e.b)) return std::nullopt;
+    dx = P[e.b].x - P[e.a].x, dy = P[e.b].y - P[e.a].y;
+    if (!c.points.empty()) std::swap(dx, dy), dx = -dx;   // point to line: measured across the line
+  }
+  const double n = std::hypot(dx, dy);
+  if (n < 1e-12) return std::nullopt;
+  return std::make_pair(dx / n, dy / n);
+}
+
 void SketchEditor::addDimensionGraphics(const Constraint& c, double lx, double ly, const Quantity_Color& colour,
                                         std::vector<Handle(AIS_InteractiveObject)>& out) const {
   if (!view_ || view_->aisContext().IsNull()) return;
@@ -5172,9 +5286,8 @@ void SketchEditor::addDimensionGraphics(const Constraint& c, double lx, double l
       const double nx = -dy, ny = dx;   // across the measurement
       // The dimension line runs through the value, a little below it.
       double h = (lx - x1) * nx + (ly - y1) * ny;
-      // The text is level: beside a steep dimension line it needs half its
-      // width of room, above a level one just its half height.
-      const double gap = (std::abs(dy) > std::abs(dx) ? 26 : 8) * px;
+      // The text runs along the dimension line: just its half height of room.
+      const double gap = 8 * px;
       if (std::abs(h) > 2 * gap) h -= std::copysign(gap, h);
       const double h1 = h, h2 = h + (x1 - x2) * nx + (y1 - y2) * ny;   // offsets from each point
       const double ax = x1 + nx * h1, ay = y1 + ny * h1;   // dimension line ends
@@ -5480,10 +5593,10 @@ void SketchEditor::keepPalette() {
 }
 
 void SketchEditor::rebuild() {
+  QTimer::singleShot(0, this, [this] { emit redrawn(); });
   if (!view_) return;
   const auto& ctx = view_->aisContext();
   if (ctx.IsNull()) return;
-  QTimer::singleShot(0, this, [this] { emit redrawn(); });
   for (auto& o : objects_) ctx->Remove(o, false);
   objects_.clear();
 
@@ -5545,7 +5658,8 @@ void SketchEditor::rebuild() {
     const bool fixed = res_.ok && i < static_cast<int>(res_.entityFixed.size()) && res_.entityFixed[i];
     const bool hl = selected(Hit::Entity, i) || hovered(Hit::Entity, i);
     const Quantity_Color colour = e.projected && !hl ? rgb(190, 110, 235) : colorFor(Hit::Entity, i, fixed, e.construction);
-    Handle(AIS_Shape) a = wire(s, colour, hl ? 3.0 : 2.0, e.construction ? Aspect_TOL_DASH : Aspect_TOL_SOLID);
+    Handle(AIS_Shape) a = wire(s, colour, hl ? 3.0 : 2.0,
+                               e.centerline ? Aspect_TOL_DOTDASH : e.construction ? Aspect_TOL_DASH : Aspect_TOL_SOLID);
     ctx->Display(a, AIS_WireFrame, -1, false);
     ctx->SetZLayer(a, Graphic3d_ZLayerId_Topmost);   // never hidden behind bodies
     objects_.push_back(a);
@@ -5673,6 +5787,27 @@ void SketchEditor::rebuild() {
     t->SetPosition(sketch::toWorld(frame_, anchor->first, anchor->second));
     t->SetHeight(sketch::isDimension(c.type) ? 14 : 12);
     t->SetColor(labelColour);
+    // A linear dimension's value runs along its dimension line (read from
+    // below or from the right), as in the familiar sketches.
+    if (const auto dir = dimensionDirection(c)) {
+      double dx = dir->first, dy = dir->second;
+      if (dx < -1e-9 || (std::abs(dx) <= 1e-9 && dy < 0)) dx = -dx, dy = -dy;
+      if (std::abs(dy) > 1e-6) {   // level text stays plain screen text
+        gp_Dir normal = frame_.Direction();
+        gp_Vec along = gp_Vec(frame_.XDirection()) * dx + gp_Vec(frame_.YDirection()) * dy;
+        // Seen from behind the sketch plane: turned over, so it still reads.
+        const gp_Pnt o = frame_.Location();
+        const QPointF so = view_->toWidget(o);
+        const QPointF sx = view_->toWidget(o.Translated(gp_Vec(frame_.XDirection()))) - so;
+        const QPointF sy = view_->toWidget(o.Translated(gp_Vec(frame_.YDirection()))) - so;
+        if (sx.x() * sy.y() - sx.y() * sy.x() > 0) {
+          normal.Reverse();
+          along.Reverse();
+        }
+        t->SetOrientation3D(gp_Ax2(sketch::toWorld(frame_, anchor->first, anchor->second), normal, gp_Dir(along)));
+        t->SetZoomable(false);
+      }
+    }
     t->SetHJustification(Graphic3d_HTA_CENTER);
     t->SetVJustification(Graphic3d_VTA_CENTER);
     if (!sketch::isDimension(c.type)) {   // a geometric constraint: a symbol on a small badge

@@ -455,6 +455,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       return;
     }
     if (std::abs(value) < 1e-9) return;
+    if (active_->commandId() == QLatin1String(doc::kCmdLoft)) value = std::max(value, 0.0);   // a takeoff is never negative
     active_->setRealInput(arrowInput2_, value);
   });
   connect(viewport_, &Viewport::secondArrowTyped, this, [this](const QString& text) {
@@ -680,6 +681,25 @@ void MainWindow::buildAppBar() {
     setIcon(history, QStringLiteral("export"));
   }
   {
+    // The design with everything needed to read it elsewhere, in one ZIP.
+    QAction* archive = fileMenu->addAction(tr("Export Archive…"), this, [this] {
+      const QString base = session_.path() ? QFileInfo(qs(session_.path()->string())).completeBaseName() : tr("Untitled");
+      QString path = QFileDialog::getSaveFileName(this, tr("Export Archive"), base + QStringLiteral(".zip"),
+                                                  tr("Design archive (*.zip)"));
+      if (path.isEmpty()) return;
+      if (!path.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) path += QStringLiteral(".zip");
+      if (auto err = session_.exportArchive(path.toStdString()); !err.empty()) {
+        QMessageBox::warning(this, tr("Export Archive"), qs(err));
+        return;
+      }
+      statusBar()->showMessage(tr("Wrote %1: the design, its bodies as STEP and its history script.")
+                                   .arg(QFileInfo(path).fileName()),
+                               6000);
+    });
+    archive->setObjectName(QStringLiteral("exportArchive"));
+    setIcon(archive, QStringLiteral("export"));
+  }
+  {
     QAction* drawing = fileMenu->addAction(tr("New Drawing from Design…"), this, [this] { openDrawing(); });
     drawing->setObjectName(QStringLiteral("newDrawing"));
     setIcon(drawing, QStringLiteral("drawing"));
@@ -762,6 +782,79 @@ void MainWindow::buildAppBar() {
   connect(completer, qOverload<const QString&>(&QCompleter::activated), this, run);
   connect(search_, &QLineEdit::returnPressed, this, [this, run] { run(search_->text()); });
   bar->addWidget(search_);
+}
+
+// Right-click on a tool in a panel's menu: Pin to Toolbar / Unpin from
+// Toolbar, as the familiar ribbon's pin does. (A right click would otherwise
+// run the tool.)
+namespace {
+class PinMenuFilter : public QObject {
+public:
+  PinMenuFilter(MainWindow* w, QMenu* menu) : QObject(menu), w_(w), menu_(menu) {}
+  bool eventFilter(QObject*, QEvent* e) override {
+    if (e->type() != QEvent::MouseButtonPress && e->type() != QEvent::MouseButtonRelease) return false;
+    auto* me = static_cast<QMouseEvent*>(e);
+    if (me->button() != Qt::RightButton) return false;
+    if (e->type() == QEvent::MouseButtonRelease) {
+      QAction* a = menu_->actionAt(me->position().toPoint());
+      if (a && a->isEnabled() && !a->objectName().isEmpty()) {
+        const QString id = a->objectName();
+        const bool pinned = w_->ribbonPinned(id);
+        QMenu m(menu_);
+        MainWindow* w = w_;
+        m.addAction(pinned ? MainWindow::tr("Unpin from Toolbar") : MainWindow::tr("Pin to Toolbar"), w,
+                    [w, id, pinned] { w->setRibbonPinned(id, !pinned); })
+            ->setObjectName(QStringLiteral("ribbon.pin"));
+        const QPoint at = me->globalPosition().toPoint();
+        QMenu* menu = menu_;
+        m.exec(at);
+        menu->close();
+      }
+    }
+    return true;
+  }
+
+private:
+  MainWindow* w_;
+  QMenu* menu_;
+};
+}   // namespace
+
+// A tool's button shows on the ribbon when it is pinned: as the user last
+// set it, or else as the panel starts out.
+bool MainWindow::ribbonPinned(const QString& id, bool fallback) const {
+  const QSettings st;
+  if (st.value(QStringLiteral("ribbon/pinned")).toStringList().contains(id)) return true;
+  if (st.value(QStringLiteral("ribbon/unpinned")).toStringList().contains(id)) return false;
+  return fallback;
+}
+
+bool MainWindow::ribbonPinned(const QString& id) const {
+  bool fallback = false;
+  if (ribbon_)
+    for (QToolButton* b : ribbon_->findChildren<QToolButton*>(id))
+      if (b->property("pinButton").toBool()) fallback = b->property("pinDefault").toBool();
+  return ribbonPinned(id, fallback);
+}
+
+void MainWindow::setRibbonPinned(const QString& id, bool on) {
+  QSettings st;
+  QStringList pinned = st.value(QStringLiteral("ribbon/pinned")).toStringList();
+  QStringList unpinned = st.value(QStringLiteral("ribbon/unpinned")).toStringList();
+  pinned.removeAll(id);
+  unpinned.removeAll(id);
+  (on ? pinned : unpinned).append(id);
+  st.setValue(QStringLiteral("ribbon/pinned"), pinned);
+  st.setValue(QStringLiteral("ribbon/unpinned"), unpinned);
+  if (!ribbon_) return;
+  for (QToolButton* b : ribbon_->findChildren<QToolButton*>(id))
+    if (b->property("pinButton").toBool()) b->setVisible(on);
+  // Once the layout knows about the button: fit the ribbon to the window again.
+  QTimer::singleShot(0, this, [this] {
+    for (int i = 0; i < ribbon_->count(); ++i)
+      if (auto* scroll = qobject_cast<QScrollArea*>(ribbon_->widget(i))) fitRibbon(scroll);
+  });
+  statusBar()->showMessage(on ? tr("Pinned to the toolbar.") : tr("Unpinned from the toolbar."), 3000);
 }
 
 void MainWindow::buildRibbon() {
@@ -859,14 +952,30 @@ void MainWindow::buildRibbon() {
       auto* buttons = new QHBoxLayout;
       buttons->setSpacing(0);
       auto* menu = new QMenu(box);
+      menu->installEventFilter(new PinMenuFilter(this, menu));
       const size_t maxButtons = panel == "Create" || panel == "Modify" ? 7 : panel == "Assemble" ? 5 : 3;
       size_t shown = 0;
       for (const Entry& e : it->second) {
         const QString tip = QStringLiteral("<b>%1</b>%2<br>%3")
                                 .arg(e.name, e.shortcut.isEmpty() ? QString() : QStringLiteral(" &nbsp;(%1)").arg(e.shortcut),
                                      e.tooltip);
-        if (e.enabled && shown < maxButtons) {
+        if (e.enabled) {
+          // Every tool has a button; the pinned ones show (Pin to Toolbar in
+          // the panel's menu). The first few are pinned to start with.
           auto* btn = new QToolButton;
+          btn->setProperty("pinDefault", shown < maxButtons);
+          btn->setProperty("pinButton", true);
+          if (!ribbonPinned(e.id, shown < maxButtons)) btn->hide();
+          btn->setContextMenuPolicy(Qt::CustomContextMenu);
+          {
+            const QString id = e.id;
+            connect(btn, &QWidget::customContextMenuRequested, this, [this, btn, id](const QPoint& pos) {
+              QMenu m(this);
+              m.addAction(tr("Unpin from Toolbar"), this, [this, id] { setRibbonPinned(id, false); })
+                  ->setObjectName(QStringLiteral("ribbon.pin"));
+              m.exec(btn->mapToGlobal(pos));
+            });
+          }
           btn->setObjectName(e.id);
           btn->setText(e.name);
           setIcon(btn, e.icon);
@@ -1010,6 +1119,19 @@ void MainWindow::fitRibbon(QScrollArea* scroll) {
   };
   for (QWidget* p : panels) fold(p, false);
   auto fits = [&] {
+    // Inside out: each panel's own layouts first, or the page still
+    // measures the sizes from before the last change.
+    for (QWidget* p : panels) {
+      if (QWidget* b = p->findChild<QWidget*>(QStringLiteral("panelButtons")); b && b->layout()) {
+        b->layout()->invalidate();
+        b->layout()->activate();
+      }
+      if (p->layout()) {
+        p->layout()->invalidate();
+        p->layout()->activate();
+      }
+    }
+    page->layout()->invalidate();
     page->layout()->activate();
     return page->minimumSizeHint().width() <= scroll->width();
   };
@@ -1036,6 +1158,7 @@ void MainWindow::buildNavBar() {
 
   auto* orbit = flatButton(QStringLiteral("orbit"), tr("Orbit (left-drag). Shift+middle-drag also orbits."));
   orbit->setCheckable(true);
+  orbit->setObjectName(QStringLiteral("nav.orbit"));
   auto* pan = flatButton(QStringLiteral("pan"), tr("Pan (left-drag). Middle-drag also pans."));
   pan->setCheckable(true);
   connect(orbit, &QToolButton::toggled, this, [this, pan](bool on) {
@@ -1720,6 +1843,8 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
       }
     // Over a flat face, Create Sketch sketches right on it.
     const QString facePlane = viewport_->sketchPlaneAt(viewport_->mapFromGlobal(globalPos));
+    // The point of the model under the cursor, for Set Orbit Center.
+    const std::optional<gp_Pnt> orbitAt = viewport_->pointAt(viewport_->mapFromGlobal(globalPos));
     ring = {repeat,
             ui(tr("Undo"), "undo", [this] { session_.undo(); }, session_.document().canUndo()),
             cmd(doc::kCmdPressPull),
@@ -1738,6 +1863,14 @@ MarkingMenu* MainWindow::openMarkingMenu(const QPoint& globalPos) {
             ui(tr("Change Parameters"), "parameters", [this] { showParameters(); }),
             ui(tr("Fit"), "fit", [this] { viewport_->fitAll(); }),
             ui(tr("Home View"), "home", [this] { viewport_->home(); }),
+            ui(tr("Set Orbit Center"), "orbit", [this, orbitAt] {
+              viewport_->setOrbitCentre(orbitAt);
+              statusBar()->showMessage(tr("The view now orbits around the picked point."), 4000);
+            }, orbitAt.has_value()),
+            ui(tr("Reset Orbit Center"), "orbit", [this] {
+              viewport_->setOrbitCentre(std::nullopt);
+              statusBar()->showMessage(tr("The view orbits around the middle of the design again."), 4000);
+            }, viewport_->orbitCentre().has_value()),
             ui(tr("Command Search"), "select", [this] { focusSearch(); }),
             ui(tr("Create Selection Set"), "select", [this] {
               if (auto err = createSelectionSet(); !err.isEmpty()) statusBar()->showMessage(err, 4000);

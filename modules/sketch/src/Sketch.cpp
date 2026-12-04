@@ -388,6 +388,7 @@ std::string Sketch::toJson() const {
     }
     if (e.isEllipticalArc()) je["ends"] = e.fit;
     if (e.construction) je["construction"] = true;
+    if (e.centerline) je["centerline"] = true;
     if (e.id > 0 && written.insert(e.id).second) je["id"] = e.id;   // a copy carries its original's tag: the first keeps it
     ents.push_back(je);
   }
@@ -472,6 +473,8 @@ Sketch Sketch::fromJson(const std::string& text) {
       e.radius = je.value("r", je.value("rho", 0.0));
       e.expression = je.value("rhoexpr", std::string());
       e.construction = je.value("construction", false);
+      e.centerline = je.value("centerline", false);
+      if (e.centerline) e.construction = true;
       e.projected = je.value("projected", false);
       e.source = je.value("source", std::string{});
       e.included = je.value("included", false);

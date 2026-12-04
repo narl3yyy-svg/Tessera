@@ -11,12 +11,14 @@ Script lines (blank lines and # comments ignored):
   waitfor NAME [MS]          until a widget named NAME is visible
   click NAME                 left click the centre of widget NAME
   dclick NAME                double click it
+  rclick NAME                right-click it (a widget or an open menu's entry)
   vclick FX FY               click the canvas at fractions of its width/height
   vrclick FX FY              right-click the canvas there (marking menu)
   plane XY|XZ|YZ             click that origin plane (while Create Sketch asks for one)
   pmove XY|XZ|YZ             move the pointer over that origin plane (hover)
   sclick X Y                 click sketch coordinates (mm) of the open sketch
   wclick X Y Z               click a world point (mm), e.g. on a face of a body
+  wmark X Y Z / mclick       remember where a world point is on screen now / click that spot later
   choose NAME INDEX          pick the INDEX-th entry (from 0) of combo box NAME
   check NAME                 toggle checkbox NAME (clicks its box)
   smove X Y                  move the pointer there (hover)
@@ -231,6 +233,11 @@ def main():
             click(*widget(a[0]))
         elif cmd == "dclick":
             click(*widget(a[0]), times=2)
+        elif cmd == "rclick":
+            move(*widget(a[0]))
+            button(True, 3)
+            button(False, 3)
+            time.sleep(0.3)
         elif cmd == "vclick":
             click(*canvas(float(a[0]), float(a[1])))
         elif cmd == "vdrag":
@@ -368,6 +375,11 @@ def main():
             click(*world_point(float(a[0]), float(a[1]), float(a[2])), times=2)
         elif cmd == "wclick":
             click(*world_point(float(a[0]), float(a[1]), float(a[2])))
+        elif cmd == "wmark":
+            # Remember where a world point is on screen now (mclick clicks there later).
+            marked = world_point(float(a[0]), float(a[1]), float(a[2]))
+        elif cmd == "mclick":
+            click(*marked)
         elif cmd in ("bclick", "brclick", "bdclick"):
             a = [" ".join(a).replace("_", " ")]   # Browser names may have spaces: Named_Views
             end = time.time() + 5

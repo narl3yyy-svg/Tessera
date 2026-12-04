@@ -205,6 +205,10 @@ public:
     std::function<void()> run;
   };
   std::vector<Tool> allTools();
+  // Pin to Toolbar: whether a tool's button shows on the ribbon.
+  bool ribbonPinned(const QString& id) const;
+  bool ribbonPinned(const QString& id, bool fallback) const;
+  void setRibbonPinned(const QString& id, bool on);
   QStringList toolboxPinned() const;
   void setToolboxPinned(const QStringList& names);
   void noteToolUsed(const QString& name);
@@ -279,6 +283,7 @@ private:
   void exitSketchMode();
   QWidget* buildSketchTab();
   void syncSketchTools();
+  void syncConstraintButtons();
   void updateProfilePicking();
   // Pre-selection, as in the familiar tool: what is selected before a command
   // starts (profiles, faces, edges, bodies) goes into it.
@@ -312,7 +317,9 @@ private:
   QPointer<QDialog> versions_;
   QLabel* readoutLabel_ = nullptr;
   // Hole, On Face: a placed hole dragged across its face (MainWindowPrimitive.cpp).
+  double sweepLength_ = 1;   // Sweep's drag arrow: the path's length
   bool holeDrag(QEvent* e);
+  std::optional<gp_Pnt> circleCentreNear(const TopoDS_Shape& shape, const QPointF& pos, const gp_Ax3* plane = nullptr) const;
   // Edit Form: the open Create Form panel's control grid, a point picked,
   // and moved with the triad (MainWindowPrimitive.cpp).
   bool formOpen() const;

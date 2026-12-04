@@ -201,6 +201,14 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
   auto* linetype = new QHBoxLayout;
   linetype->addWidget(lineNormal_);
   linetype->addWidget(lineConstruction_);
+  lineCenter_ = toolButton(QStringLiteral("palette.linetypeCenterline"), QStringLiteral("centerline"),
+                           tr("Centerline: selected lines become centre lines (dash-dot, reference only); with none "
+                              "selected, the lines drawn next are"));
+  connect(lineCenter_, &QToolButton::clicked, this, [this] {
+    if (editor_ && !editor_->toggleSelectedCenterline()) editor_->setCenterline(!editor_->centerline());
+    sync();
+  });
+  linetype->addWidget(lineCenter_);
   addRowLayout(tr("Linetype"), linetype);
 
   auto* lookAt = toolButton(QStringLiteral("palette.lookAt"), QStringLiteral("look-at"), tr("Look straight at the sketch plane"));
@@ -359,7 +367,8 @@ void SketchPalette::sync() {
       if (lay->itemAt(i + 1)->widget() == featureSection_ && lay->itemAt(i)->widget())
         lay->itemAt(i)->widget()->setVisible(any);
   lineNormal_->setChecked(!editor_->construction());
-  lineConstruction_->setChecked(editor_->construction());
+  lineConstruction_->setChecked(editor_->construction() && !editor_->centerline());
+  lineCenter_->setChecked(editor_->centerline());
   fit();
 }
 

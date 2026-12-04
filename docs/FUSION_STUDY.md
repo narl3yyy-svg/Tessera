@@ -62,14 +62,14 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] Line tool: click-drag from an end makes a tangent arc; automatic midpoint / perpendicular / parallel / tangent inference; dashed inference lines to points however far away (no constraint added); a point dropped on the sketch's origin axes stays on them (tied to the origin).
 - [x] Dimension tool: the dimension follows the cursor after the pick and a click places it (beside a sloped line or point pair: horizontal / vertical, else aligned); dimensions drawn with extension lines, arrows, leaders and angle arcs; the value can be dragged with Select; angle between two lines by clicking both.
 - [x] Driven (reference) dimensions, offered when a dimension would over-constrain the sketch: shown in brackets, following the geometry, ignored by the solver.
-- [ ] Dimension text drawn along sloped dimension lines (Tessera's text is always level).
+- [x] Dimension text drawn along sloped dimension lines (read from the front whichever way the view is turned).
 - [x] 3-Point Rectangle (square corners kept), 2-Point Circle, 3-Point Circle, 3-Point Arc; clicks on existing geometry stay on the new circle.
 - [x] 2-Tangent Circle (placed in the corner by the cursor), 3-Tangent Circle (the one nearest the picks: a triangle's incircle), Overall Slot, Center Point Arc Slot.
 - [x] Ellipse (centre, one axis end, the other half axis): a closed profile; points can be kept on it.
 - [x] Ellipse dimensions: the Dimension tool gives the half axis the cursor is along (the drawn one, or the other as a radius).
 - [x] Sketch text: the Text tool's panel (text, height, angle, font); the letters stand on a point (moves and constrains like any point), are profiles (each letter with its holes) and extrude into solid letters; double-click a text to change it.
 - [x] Text in a box (two corners; several lines; left / center / right, top / middle / bottom), Text on Path (alignment along the curve, Flip); Conic Curve.
-- [ ] Trim and offset of ellipses.
+- [x] Trim and offset of ellipses (a trimmed piece is an elliptical arc; an offset is a spline held by one Offset dimension).
 - [x] Rectangular and Circular sketch patterns, Move/Copy (M; turn about the picked curves' middle, Create Copy) and Sketch Scale: pick curves (or start with them selected), Enter, then the values; constraints that still hold come along.
 - [x] CREATE panel as split buttons (Rectangle, Circle, Arc, Slot): the button runs the tool it shows, its arrow lists the others.
 - [x] Intersect (Project ▾): where a clicked body crosses the sketch plane becomes fixed curves (lines, circles, others as splines). Break: a curve split at the crossings either side of the click, every piece kept (collinear lines / arcs of one circle).
@@ -78,26 +78,26 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] Fully constrained curves turn black (dark theme: white), under-defined ones stay blue: while editing and in finished sketches in the canvas; the Browser shows a lock on fully constrained sketches.
 
 ### Solid
-- [ ] Extrude: two arrows for Two Sides (done); thin extrude (done: profiles and open curves); extent To Object for curved faces and bodies; Participant Bodies; Extrude from a sketch curve (open profile -> thin wall).
+- [x] Extrude: two arrows for Two Sides; thin extrude (profiles and open curves); extent To Object for curved faces and bodies; Participant Bodies; Extrude from a sketch curve (open profile -> thin wall).
 - [x] In-canvas arrows: Extrude, Press Pull, Offset Face, Fillet, Chamfer, Shell (thickness, into the body), Hole (depth, at the first position), Thread, Rectangular Pattern; each opens with its value ready to type over.
 - [x] Revolve's rotation ring: a ball on a ring round the axis, dragged (the angle follows the cursor round, past 180 and up to 360 deg) or typed in its box.
 - [x] Rotation ring for Circular Pattern's total angle (round the pattern axis, through what is patterned).
 - [ ] Sweep / Loft handles.
 - [x] Hole Tap Type: Simple, Clearance (ISO 273 close / normal / loose for M2-M24) and Tapped (drilled at the ISO 68-1 minor diameter, ISO coarse pitch; cosmetic, or Modeled with the thread groove cut in one go).
-- [ ] Taper Tapped (pipe threads), fine pitches, inch sizes.
+- [x] Fine pitches (ISO Metric Fine), inch sizes (UNC / UNF) and a pipe thread's pitch (NPT, by the face's diameter). The pipe thread is cut straight: its taper is not modelled.
 - [ ] Rib, Web, Emboss, Thicken, Boundary Fill, Rule fillet / setback.
 - [ ] Combine with Keep Tools (done) and New Component output.
 - [x] Appearance on bodies and single faces (Apply To), from a panel of swatches; Physical Material (affects mass in Properties).
 
 ### Navigation and display
-- [ ] Orbit around a picked point (Shift + middle on a point); continuous orbit; free orbit vs constrained.
+- [x] Orbit around a picked point (right-click the model: Set Orbit Center, a green dot marks it; Reset Orbit Center); free orbit vs constrained. Continuous orbit: not built.
 - [x] Display settings > Visual Style: the six styles (Shaded; Shaded with Hidden Edges; Shaded with Visible Edges Only, the default; Wireframe; Wireframe with Hidden Edges; Wireframe with Visible Edges Only). The wireframe hidden-line styles run hidden-line removal for each view direction.
 - [ ] Display settings: environment, ground shadow, layout grid.
 - [x] Named views: Browser > Named Views with TOP, FRONT, RIGHT, HOME and the design's own; right-click the folder > New Named View saves the camera (kept in the design); double-click or Go To glides there; rename in place, Delete. Home view, Fit (F6).
 - [x] ViewCube: faces, edges and corners turn the view (Z up again, as the familiar cube does); dragging the cube orbits.
 
 ### Data and files
-- [ ] Recent files / Data Panel replacement for local files (recent files and crash recovery: done); Save / Save As versions; Export F3D-like archive of the local design (open format).
+- [x] Recent files and crash recovery; Save Version / Versions (kept in the file); File > Export Archive: one plain ZIP with the design, its bodies as STEP, the history script and a manifest.
 
 ## Findings from the videos
 
@@ -115,8 +115,8 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [ ] Projection Link that follows body changes; points.
 - [ ] A is Appearance (Tessera: Arc in the sketch).
 - [x] Intersect (Project / Include menu) puts body edges that cross the sketch plane into it (Days 4, 7).
-- [ ] Dragging a circle centre onto a line midpoint (triangle glyph) adds the midpoint constraint on release (Day 14).
-- [ ] The constraint toolbar greys out constraints that cannot apply to the selection (Day 14).
+- [x] Dragging a circle centre (any point) onto a line midpoint (triangle glyph) adds the midpoint constraint on release (Day 14).
+- [x] The constraint toolbar greys out constraints that cannot apply to the selection (Day 14).
 - [x] Fully defined sketch shows a lock icon in the Browser (Days 6, 7, 8).
 - [x] Fully defined curves change colour (black in the light theme, near-white in the dark one); under-defined stay blue.
 - [x] Sketch ribbon as in the familiar sketch tab: the everyday tools in each panel's row, and every tool in the panel's title menu (CREATE ▾, MODIFY ▾, CONSTRAINTS ▾); the row fits a 1440 px window.
@@ -124,7 +124,7 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] 3D Sketch (Sketch Palette): clicks snap to body corners anywhere in space; a point's height is typed (double-click it); 3D curves bound no profile. Still to come: the move triad, constraints in space.
 - [x] Curvature (G2) constraint: a fit point spline joined to a line, arc, elliptical arc or spline runs on in the same direction, equally bent.
 - [x] Circumscribed / inscribed / edge polygon, the side count typed after Tab (Day 6); one Polygon constraint keeps it regular.
-- [ ] Text box drawn corner to corner (Day 7: done; dragging its corners after is the sketch's usual point drag); Centerline linetype (Day 8). (3-point arc: done.)
+- [x] Text box drawn corner to corner (Day 7); Centerline linetype (Day 8: dash-dot, reference only, the axis Revolve picks). (3-point arc: done.)
 - [x] Spline: Enter or a double-click commits, Esc throws an unfinished spline away (Days 2, 4). Control Point Spline (cubic on a dashed frame) and Conic Curve (start, end, vertex; rho, double-click to change) in CREATE.
 - [ ] Spline: drag fit points and their tangent handles; rho as a dimension (Days 2, 4).
 - [x] Dimension: where the cursor is dragged decides horizontal / vertical / aligned (Day 5).
@@ -138,13 +138,13 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [ ] Pattern directions picked as model edges, and an arrow drag before typing values (Day 1).
 - [x] Right-click an origin or construction plane in the Browser > Create Sketch (Days 2, 3, 6).
 - [x] Thread: Full Length off gives a length arrow and an offset arrow on the cylinder (Days 4, 9).
-- [ ] Thread: Modeled checkbox (cosmetic threads), more thread types.
+- [x] Thread: Modeled checkbox (cosmetic threads), more thread types (ISO coarse and fine, UNC, UNF, NPT pitch).
 - [x] Hole: click a face (flat or curved) to place it; the hole follows the face normal (Day 6).
 - [x] Hole positions show as "N selected" with Clear.
-- [ ] Hole: drag the placed centre; snap it to circle centres; dimension it to edges.
+- [x] Hole: drag the placed centre; it snaps to circle centres (Ctrl: free); Edge references with a distance to one or two straight edges.
 - [x] Chamfer types: Equal Distance, Two Distances, Distance and Angle, with Flip (Day 8).
 - [x] Fillet: several radius sets in one fillet (Selection Sets 1-3 in the panel, Select picks the set clicks go to) (Days 8, 9).
-- [ ] Sweep path: Chain Selection checkbox, on by default (Day 3); Loft rails (Day 4).
+- [x] Sweep path: Chain Selection checkbox, on by default (Day 3); Loft rails (Day 4); a drag arrow for the Sweep distance and a takeoff handle on each end profile of a Loft.
 - [x] Emboss / Deboss (Days 7, 8): profiles or text on a face, wrapped round a cylinder.
 - [x] Pattern Type Faces in the patterns and Mirror: click a boss's or pocket's faces to copy it.
 - [x] Boundary Fill: tools, then a list of cells with tick boxes; Remove Tools; New Body / Join / Cut.
@@ -172,15 +172,15 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [ ] Shift-click a range of bodies in the Browser (Day 7).
 - [x] Appearance (A): a swatch onto a body or onto selected faces (Days 2, 7, 9); click to paint rather than drag.
 - [x] Insert > Canvas (reference image; width typed in Edit Canvas). Not yet: Calibrate by clicking two points (Day 2).
-- [ ] Capture Design History on an imported STEP file (Create Components from Bodies: done) (Day 10).
+- [x] Capture Design History on an imported STEP file: an inserted file is a timeline feature, so every feature after it is kept and replays (Create Components from Bodies: done) (Day 10).
 
 ### Interface
 - [x] Space repeats the last command; in a sketch, the last sketch tool after Esc (Day 11).
 - [x] Typing in a value box suggests matching parameter names; Enter takes one, Enter again applies (Day 17).
-- [ ] Hover a dimension to see its name (d1, d2 ...); click a constraint glyph to see its name in the status bar (Day 13).
+- [x] Hover a dimension to see its name (d1, d2 ...) as a tooltip and in the status bar; click a constraint glyph to see its name in the status bar (Day 13).
 - [x] Fillet selection sets: another set of edges with its own radius (Days 8, 9, 11, 12).
 - [ ] Components: the activate radio button in the Browser; Copy / Paste New; Unground from Parent (Days 11, 12, 13, 15).
 - [ ] Hold Ctrl over a face to snap to points on it when placing joints (Day 17).
 - [x] Marking menu changes with what is under the cursor (Lesson 3).
-- [ ] Pin to Toolbar: the ⋮ beside a menu entry adds it to the ribbon (Lesson 3).
+- [x] Pin to Toolbar: right-click a tool in a panel's menu (Pin to Toolbar / Unpin from Toolbar; right-click a ribbon button to unpin it); kept between sessions (Lesson 3).
 - [x] Rename a sketch or body in the Browser: click once to select, again (or F2) to edit (Days 3, 6); timeline right-click > Rename.

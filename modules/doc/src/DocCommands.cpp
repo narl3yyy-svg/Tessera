@@ -30,6 +30,7 @@
 #include <BRepTools.hxx>
 #include <gp.hxx>
 #include <gp_Circ.hxx>
+#include <span>
 #include <sstream>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
@@ -1422,17 +1423,21 @@ gp_Ax1 revolveAxis(const Document& doc, const std::string& sketchName, const std
     o = frame.Location();
     d = frame.XDirection();
   } else if (axis == "Construction line") {
+    // A centre line first (the Centerline linetype), else the first construction line.
     bool found = false;
-    for (const auto& e : sk.entities)
-      if (e.construction && e.type == sketch::EntityType::Line) {
-        const gp_Pnt a = sketch::toWorld(frame, sk.points[e.a].x, sk.points[e.a].y);
-        const gp_Pnt b = sketch::toWorld(frame, sk.points[e.b].x, sk.points[e.b].y);
-        if (a.Distance(b) < 1e-9) continue;
-        o = a;
-        d = gp_Dir(gp_Vec(a, b));
-        found = true;
-        break;
-      }
+    for (const bool centre : {true, false}) {
+      for (const auto& e : sk.entities)
+        if (e.construction && e.type == sketch::EntityType::Line && (!centre || e.centerline)) {
+          const gp_Pnt a = sketch::toWorld(frame, sk.points[e.a].x, sk.points[e.a].y);
+          const gp_Pnt b = sketch::toWorld(frame, sk.points[e.b].x, sk.points[e.b].y);
+          if (a.Distance(b) < 1e-9) continue;
+          o = a;
+          d = gp_Dir(gp_Vec(a, b));
+          found = true;
+          break;
+        }
+      if (found) break;
+    }
     if (!found) throw CommandError("Axis: " + rec->name + " has no construction line (press X while drawing a line)");
   } else if (axis == "Sketch line") {
     // The n-th line of the sketch, in the order they were drawn.
@@ -2419,6 +2424,38 @@ HoleSize holeSize(const Inputs& in) {
   throw CommandError("Size: '" + name + "' is not an ISO metric or ANSI Unified size");
 }
 
+// Hole, On Face, dimensioned to straight edges: the clicked point `p` (on a
+// face with normal `normal`) moved in the face's plane until it is d[i] from
+// edge i (0: as far as it is now), staying on the side of each edge it was
+// clicked on. `measured` gets the distances it had.
+gp_Pnt holeByEdges(const gp_Pnt& p, const gp_Dir& normal, const std::vector<TopoDS_Shape>& edges, const double d[2],
+                   double measured[2]) {
+  if (edges.size() > 2) throw CommandError("Edge references: at most two edges");
+  gp_Vec across[2];
+  double have[2] = {0, 0}, want[2] = {0, 0};
+  for (size_t i = 0; i < edges.size(); ++i) {
+    BRepAdaptor_Curve c(TopoDS::Edge(edges[i]));
+    if (c.GetType() != GeomAbs_Line) throw CommandError("Edge references: pick straight edges");
+    gp_Vec u(c.Line().Direction());
+    u -= gp_Vec(normal) * u.Dot(gp_Vec(normal));
+    if (u.Magnitude() < 1e-9) throw CommandError("Edge references: an edge stands straight up from the hole's face");
+    across[i] = gp_Vec(normal).Crossed(u.Normalized());
+    have[i] = gp_Vec(c.Line().Location(), p).Dot(across[i]);
+    measured[i] = std::abs(have[i]);
+    want[i] = d[i] > 1e-9 ? std::copysign(d[i], have[i] >= 0 ? 1.0 : -1.0) : have[i];
+  }
+  if (edges.empty()) return p;
+  if (edges.size() == 1) return p.Translated(across[0] * (want[0] - have[0]));
+  // Two edges: the point at both distances (a 2 x 2 solve in the face's plane).
+  const gp_Vec e1 = across[0], e2 = gp_Vec(normal).Crossed(e1);
+  const double a11 = 1, a12 = 0, a21 = e1.Dot(across[1]), a22 = e2.Dot(across[1]);
+  const double det = a11 * a22 - a12 * a21;
+  if (std::abs(det) < 1e-9) throw CommandError("Edge references: the two edges are parallel");
+  const double r1 = want[0] - have[0], r2 = want[1] - have[1];
+  const double a = r1, b = (r2 - a21 * a) / a22;
+  return p.Translated(e1 * a + e2 * b);
+}
+
 class Hole final : public Command {
 public:
   Hole() {
@@ -2436,6 +2473,17 @@ public:
                "On Face: click the body where each hole goes. Sketch Points: the points of a sketch."),
         {.id = "points", .label = "Positions", .tooltip = "Click the body where each hole goes.",
          .type = InputType::String, .defaultValue = std::string{}, .optional = true, .visibleWhen = "placement=On Face"},
+        // As the familiar tool's edge references: the first hole held at a
+        // distance from one or two straight edges of the body.
+        {.id = "edgeRefs", .label = "Edge references", .tooltip = "Click one or two straight edges: the first hole is "
+         "held at the distances below from them, and follows them when the body changes.",
+         .type = InputType::Edges, .defaultValue = std::string{}, .optional = true, .visibleWhen = "placement=On Face"},
+        InputDef{.id = "edgeDistance1", .label = "Distance to edge 1", .tooltip = "0: the distance the hole was placed at.",
+                 .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
+                 .visibleWhen = "placement=On Face"},
+        InputDef{.id = "edgeDistance2", .label = "Distance to edge 2", .tooltip = "0: the distance the hole was placed at.",
+                 .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0,
+                 .visibleWhen = "placement=On Face"},
         {.id = "sketch", .label = "Sketch (points)", .tooltip = "Holes go at this sketch's points. Empty: latest sketch.",
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "placement=Sketch Points"},
         choice("holeType", "Hole Type", {"Simple", "Counterbore", "Countersink"}, {}),
@@ -2491,6 +2539,29 @@ public:
     if (!onFace(in) && getString(in, "sketch").empty())
       if (auto rec = sketchFor(doc, "")) in["sketch"] = rec->name;
     defaultBody(in, doc, "target");
+    // Edge references made lasting, and distances left at 0 set to where the
+    // hole was placed (so they can be changed afterwards).
+    if (!onFace(in) || stringOr(in, "edgeRefs", "").empty()) return;
+    const auto b = doc.body(getString(in, "target"));
+    if (!b) return;
+    try {
+      in["edgeRefs"] = kernel::completeEdgeReferences(b->shape, getString(in, "edgeRefs"));
+      const auto items = splitNames(stringOr(in, "points", ""));
+      double x = 0, y = 0, z = 0;
+      if (items.empty() || std::sscanf(items.front().c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) return;
+      const auto at = kernel::pointOnBody(b->shape, {x, y, z});
+      if (!at) return;
+      const double asked[2] = {in.count("edgeDistance1") ? getReal(in, "edgeDistance1") : 0.0,
+                               in.count("edgeDistance2") ? getReal(in, "edgeDistance2") : 0.0};
+      double measured[2] = {0, 0};
+      const auto edges = kernel::resolveEdges(b->shape, getString(in, "edgeRefs"));
+      holeByEdges(gp_Pnt(at->point.x, at->point.y, at->point.z), gp_Dir(at->normal.x, at->normal.y, at->normal.z),
+                  edges, asked, measured);
+      if (asked[0] <= 1e-9 && !edges.empty()) in["edgeDistance1"] = measured[0];
+      if (asked[1] <= 1e-9 && edges.size() > 1) in["edgeDistance2"] = measured[1];
+    } catch (const kernel::KernelError& e) {
+      throw CommandError(std::string("Edge references: ") + e.what());
+    }
   }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     Document& doc = docOf(ctx);
@@ -2503,8 +2574,24 @@ public:
         double x = 0, y = 0, z = 0;
         if (std::sscanf(item.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3)
           throw CommandError("Positions: '" + item + "' is not x,y,z");
-        const auto at = kernel::pointOnBody(body, {x, y, z});
+        auto at = kernel::pointOnBody(body, {x, y, z});
         if (!at) throw CommandError("Positions: no face of the body near " + item);
+        if (holes.empty() && !stringOr(in, "edgeRefs", "").empty()) {
+          // The first hole, dimensioned to edges: moved to its distances.
+          try {
+            const double d[2] = {in.count("edgeDistance1") ? getReal(in, "edgeDistance1") : 0.0,
+                                 in.count("edgeDistance2") ? getReal(in, "edgeDistance2") : 0.0};
+            double measured[2];
+            const gp_Pnt to = holeByEdges(gp_Pnt(at->point.x, at->point.y, at->point.z),
+                                          gp_Dir(at->normal.x, at->normal.y, at->normal.z),
+                                          kernel::resolveEdges(body, getString(in, "edgeRefs")), d, measured);
+            at = kernel::pointOnBody(body, {to.X(), to.Y(), to.Z()});
+            if (!at || gp_Pnt(at->point.x, at->point.y, at->point.z).Distance(to) > 1e-6)
+              throw CommandError("Edge references: at those distances the hole is off the face");
+          } catch (const kernel::KernelError& e) {
+            throw CommandError(std::string("Edge references: ") + e.what());
+          }
+        }
         holes.push_back({gp_Pnt(at->point.x, at->point.y, at->point.z),
                          gp_Dir(-at->normal.x, -at->normal.y, -at->normal.z)});
       }
@@ -4624,6 +4711,14 @@ public:
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Rails"},
         {.id = "rail2", .label = "Second rail", .tooltip = "Another rail (empty: one rail).",
          .type = InputType::Sketch, .defaultValue = std::string{}, .optional = true, .visibleWhen = "guide=Rails"},
+        {.id = "startTakeoff", .label = "Start takeoff",
+         .tooltip = "How far the loft leaves the first profile square to it before it blends (0: free).",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0, .optional = true,
+         .visibleWhen = "guide=None"},
+        {.id = "endTakeoff", .label = "End takeoff",
+         .tooltip = "How far the loft arrives square to the last profile (0: free).",
+         .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0, .optional = true,
+         .visibleWhen = "guide=None"},
     };
     addOperationInputs(def_);
     addParticipants(def_);
@@ -4723,7 +4818,39 @@ public:
         applyOperation(doc, in, kernel::loftAlong(sections, edges), "Loft");
         return;
       }
-      applyOperation(doc, in, kernel::loft(sections, getString(in, "transition") == "Ruled"), "Loft");
+      // Takeoff: the end profile again a little way along its normal, so the
+      // loft leaves it (or arrives) square to it for that far.
+      const bool ruled = getString(in, "transition") == "Ruled";
+      const double t0 = in.count("startTakeoff") ? getReal(in, "startTakeoff") : 0.0;
+      const double t1 = in.count("endTakeoff") ? getReal(in, "endTakeoff") : 0.0;
+      if (!ruled && (t0 > 1e-9 || t1 > 1e-9)) {
+        auto centre = [](const TopoDS_Shape& s) {
+          const auto bb = kernel::boundingBox(s);
+          return gp_Pnt((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2);
+        };
+        auto pushed = [&](const TopoDS_Shape& s, const TopoDS_Shape& toward, double d, const char* label) -> TopoDS_Shape {
+          if (s.ShapeType() != TopAbs_FACE) throw CommandError(std::string(label) + ": a point has no takeoff");
+          const BRepAdaptor_Surface surf(TopoDS::Face(s));
+          if (surf.GetType() != GeomAbs_Plane) throw CommandError(std::string(label) + ": the profile is not flat");
+          gp_Dir n = surf.Plane().Axis().Direction();
+          const gp_Pnt a = centre(s), b = centre(toward);
+          const double gap = std::abs(gp_Vec(a, b).Dot(gp_Vec(n)));
+          if (gp_Vec(a, b).Dot(gp_Vec(n)) < 0) n.Reverse();
+          if (d >= gap * 0.45) throw CommandError(std::string(label) + ": too long for the gap between the profiles");
+          gp_Trsf t;
+          t.SetTranslation(gp_Vec(n) * d);
+          return BRepBuilderAPI_Transform(s, t, true).Shape();
+        };
+        std::vector<TopoDS_Shape> all;
+        all.push_back(sections.front());
+        if (t0 > 1e-9) all.push_back(pushed(sections.front(), sections[1], t0, "Start takeoff"));
+        for (size_t k = 1; k + 1 < sections.size(); ++k) all.push_back(sections[k]);
+        if (t1 > 1e-9) all.push_back(pushed(sections.back(), sections[sections.size() - 2], t1, "End takeoff"));
+        all.push_back(sections.back());
+        applyOperation(doc, in, kernel::loft(all, false), "Loft");
+        return;
+      }
+      applyOperation(doc, in, kernel::loft(sections, ruled), "Loft");
     } catch (const kernel::KernelError& e) {
       throw CommandError(e.what());
     } catch (const sketch::SketchError& e) {
@@ -4963,8 +5090,10 @@ public:
         bodyInput(),
         {.id = "faces", .label = "Face", .tooltip = "Click a cylindrical face (outside of a shaft, inside of a hole).",
          .type = InputType::Faces, .defaultValue = std::string{}},
-        choice("type", "Thread Type", {"ISO Metric profile", "ANSI Unified Coarse (UNC)", "ANSI Unified Fine (UNF)"},
-               "60 degree threads: ISO metric, or ANSI Unified inch sizes (coarse or fine pitch)."),
+        choice("type", "Thread Type", {"ISO Metric profile", "ANSI Unified Coarse (UNC)", "ANSI Unified Fine (UNF)",
+                                        "ISO Metric Fine", "Pipe (NPT pitch)"},
+               "60 degree threads: ISO metric (coarse or fine pitch), ANSI Unified inch sizes (coarse or fine), or a "
+               "pipe thread's pitch for the face's diameter (cut straight: the taper is not modeled)."),
         {.id = "pitch", .label = "Pitch", .tooltip = "0: the ISO coarse pitch for the face's diameter.", .type = InputType::Real,
          .defaultValue = 0.0, .unit = Unit::Millimeter, .min = 0.0},
         choice("fullLength", "Full Length", {"Yes", "No"}, "No: thread only part of the face."),
@@ -5031,6 +5160,26 @@ public:
         const bool fine = type.find("UNF") != std::string::npos;
         const double tpi = fine ? best->unf : best->unc;
         pitch = 2.54 / tpi;
+      }
+      if (pitch <= 0 && (type == "ISO Metric Fine" || type.rfind("Pipe", 0) == 0)) {
+        BRepAdaptor_Surface s(TopoDS::Face(faces.front()), true);
+        if (s.GetType() != GeomAbs_Cylinder) throw CommandError("Thread: select a cylindrical face (a shaft or a hole)");
+        const double mm = 2 * s.Cylinder().Radius() * 10;
+        struct Size {
+          double d, pitch;   // diameter and pitch, mm
+        };
+        // ISO 261 first-choice fine pitches; NPT (ASME B1.20.1) by the pipe's outside diameter.
+        static const Size fine[] = {{2, 0.25}, {2.5, 0.35}, {3, 0.35}, {4, 0.5}, {5, 0.5}, {6, 0.75}, {8, 1.0},
+                                    {10, 1.25}, {12, 1.25}, {14, 1.5}, {16, 1.5}, {20, 1.5}, {24, 2.0}, {30, 2.0},
+                                    {36, 3.0}, {42, 3.0}, {48, 3.0}};
+        static const Size pipe[] = {{7.938, 25.4 / 27}, {10.287, 25.4 / 27}, {13.716, 25.4 / 18}, {17.145, 25.4 / 18},
+                                    {21.336, 25.4 / 14}, {26.67, 25.4 / 14}, {33.401, 25.4 / 11.5},
+                                    {42.164, 25.4 / 11.5}, {48.26, 25.4 / 11.5}, {60.325, 25.4 / 11.5}};
+        const bool isPipe = type.rfind("Pipe", 0) == 0;
+        const Size* best = isPipe ? &pipe[0] : &fine[0];
+        for (const Size& z : (isPipe ? std::span<const Size>(pipe) : std::span<const Size>(fine)))
+          if (std::abs(z.d - mm) < std::abs(best->d - mm)) best = &z;
+        pitch = best->pitch / 10;
       }
       doc.replaceBody(name, kernel::thread(shape, faces.front(), pitch, full ? 0.0 : getReal(in, "offset"),
                                            full ? 0.0 : getReal(in, "length"), getString(in, "hand") != "Left hand"));

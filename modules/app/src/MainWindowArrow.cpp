@@ -19,6 +19,11 @@
 #include <gp_Cylinder.hxx>
 #include <BRepTools.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_CompCurve.hxx>
+#include <BRepBuilderAPI_MakeWire.hxx>
+#include <GCPnts_AbscissaPoint.hxx>
+#include <TopExp_Explorer.hxx>
+#include <TopTools_ListOfShape.hxx>
 #include <BRepBndLib.hxx>
 #include <Bnd_Box.hxx>
 #include <GProp_GProps.hxx>
@@ -212,6 +217,10 @@ void MainWindow::updateDragArrow() {
       hint = active_->currentFaces().isEmpty() ? tr("Select faces to remove, or set the thickness") : tr("Specify thickness");
     else if (cid == QLatin1String(doc::kCmdOffsetFace))
       hint = active_->currentFaces().isEmpty() ? tr("Select faces to offset") : tr("Specify distance");
+    else if (cid == QLatin1String(doc::kCmdSweep))
+      hint = tr("Drag the arrow to sweep part of the path");
+    else if (cid == QLatin1String(doc::kCmdLoft))
+      hint = tr("Drag a handle to make the loft leave that profile square to it");
   }
   viewport_->setCursorHint(hint);
   if ((!active_ || active_->commandId() != QLatin1String(doc::kCmdMove)) && !(formOpen() && formSelected_ >= 0))
@@ -537,6 +546,97 @@ void MainWindow::updateDragArrow() {
     if (!at) return off();
     input = QStringLiteral("depth");
     place = ArrowPlacement{gp_Pnt(at->point.x, at->point.y, at->point.z), gp_Dir(-at->normal.x, -at->normal.y, -at->normal.z)};
+  } else if (id == QLatin1String(doc::kCmdSweep)) {
+    // Sweep along a sketch path: an arrow at the end of the swept part, along
+    // the path there; dragging it sets Distance (how much of the path, 0 - 1).
+    if (active_->textInput(QStringLiteral("pathType")) == QLatin1String("Edges") ||
+        active_->textInput(QStringLiteral("sweepType")) == QLatin1String("Path + Guide Rail"))
+      return off();
+    const auto& all = doc.sketches();
+    std::string pathName = active_->textInput(QStringLiteral("path")).toStdString();
+    std::string profName = active_->textInput(QStringLiteral("sketch")).toStdString();
+    if (pathName.empty() && !all.empty()) pathName = all.back().name;
+    if (profName.empty())
+      for (auto it = all.rbegin(); it != all.rend(); ++it)
+        if (it->name != pathName) {
+          profName = it->name;
+          break;
+        }
+    const auto pathRec = doc.sketch(pathName);
+    const auto profRec = doc.sketch(profName);
+    const auto fraction = active_->realInput(QStringLiteral("distance"));
+    if (!pathRec || !profRec || !fraction) return off();
+    try {
+      const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(pathRec->data),
+                                                 doc.planeFrame(pathRec->plane, pathRec->offset), false);
+      TopTools_ListOfShape edges;
+      for (TopExp_Explorer it(curves, TopAbs_EDGE); it.More(); it.Next()) edges.Append(it.Current());
+      BRepBuilderAPI_MakeWire mw;
+      mw.Add(edges);
+      if (!mw.IsDone()) return off();
+      BRepAdaptor_CompCurve cc(mw.Wire());
+      const double length = GCPnts_AbscissaPoint::Length(cc);
+      if (length < 1e-9) return off();
+      const auto bb = kernel::boundingBox(sketch::curves(sketch::Sketch::fromJson(profRec->data),
+                                                         doc.planeFrame(profRec->plane, profRec->offset)));
+      const gp_Pnt centre((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2);
+      // The sweep starts at the path's end nearer the profile.
+      const bool forward = cc.Value(cc.FirstParameter()).Distance(centre) <= cc.Value(cc.LastParameter()).Distance(centre);
+      const double d = std::clamp(*fraction, 0.0, 1.0);
+      const GCPnts_AbscissaPoint at(cc, forward ? d * length : -d * length,
+                                    forward ? cc.FirstParameter() : cc.LastParameter());
+      if (!at.IsDone()) return off();
+      gp_Pnt tip;
+      gp_Vec tangent;
+      cc.D1(at.Parameter(), tip, tangent);
+      if (!forward) tangent.Reverse();
+      if (tangent.Magnitude() < 1e-12) return off();
+      const gp_Dir dir(tangent);
+      sweepLength_ = length;
+      arrowInput_ = QStringLiteral("distance");
+      arrowInput2_.clear();
+      viewport_->clearSecondArrow();
+      viewport_->setDragArrow(tip.Translated(gp_Vec(dir) * (-d * length)), dir, d * length,
+                              active_->displayText(arrowInput_));
+    } catch (const std::exception&) {
+      return off();
+    }
+    return;
+  } else if (id == QLatin1String(doc::kCmdLoft)) {
+    // Loft: a handle on the first and on the last profile, along its normal
+    // toward the other; dragging one sets that end's takeoff.
+    if (active_->textInput(QStringLiteral("guide")) != QLatin1String("None") ||
+        active_->textInput(QStringLiteral("transition")) == QLatin1String("Ruled"))
+      return off();
+    QStringList names = active_->textInput(QStringLiteral("sections")).split(QLatin1Char(';'), Qt::SkipEmptyParts);
+    if (names.isEmpty())
+      for (const auto& sk : doc.sketches()) names << QString::fromStdString(sk.name);
+    if (names.size() < 2) return off();
+    auto frameOf = [&](const QString& n) -> std::optional<std::pair<gp_Pnt, gp_Dir>> {
+      const auto rec = doc.sketch(n.trimmed().toStdString());
+      if (!rec) return std::nullopt;
+      try {
+        const gp_Ax3 fr = doc.planeFrame(rec->plane, rec->offset);
+        const TopoDS_Shape curves = sketch::curves(sketch::Sketch::fromJson(rec->data), fr);
+        if (curves.IsNull() || !TopExp_Explorer(curves, TopAbs_EDGE).More()) return std::nullopt;
+        const auto bb = kernel::boundingBox(curves);
+        return std::pair{gp_Pnt((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2), fr.Direction()};
+      } catch (const std::exception&) {
+        return std::nullopt;
+      }
+    };
+    const auto a = frameOf(names.front()), b = frameOf(names.back());
+    const auto v0 = active_->realInput(QStringLiteral("startTakeoff")), v1 = active_->realInput(QStringLiteral("endTakeoff"));
+    if (!a || !b || !v0 || !v1) return off();
+    gp_Dir d0 = a->second, d1 = b->second;
+    if (gp_Vec(a->first, b->first).Dot(gp_Vec(d0)) < 0) d0.Reverse();
+    if (gp_Vec(b->first, a->first).Dot(gp_Vec(d1)) < 0) d1.Reverse();
+    arrowInput_ = QStringLiteral("startTakeoff");
+    arrowInput2_ = QStringLiteral("endTakeoff");
+    viewport_->setDragArrow(a->first, d0, *v0, active_->displayText(arrowInput_));
+    viewport_->setDragArrow(b->first, d1, *v1, active_->displayText(arrowInput2_), 1);
+    attachArrowCompleters();
+    return;
   } else if (id == QLatin1String(doc::kCmdFillet) || id == QLatin1String(doc::kCmdChamfer)) {
     input = id != QLatin1String(doc::kCmdFillet) ? QStringLiteral("distance")
             : active_->textInput(QStringLiteral("radiusType")) == QLatin1String("Chord Length") ? QStringLiteral("chord")
@@ -601,6 +701,12 @@ void MainWindow::onDragArrow(double value) {
     if (active_->textInput(QStringLiteral("direction")) == QLatin1String("Symmetric")) value *= 2;
     value = std::clamp(value, 1e-3, 2 * M_PI);
   }
+  if (id == QLatin1String(doc::kCmdLoft)) {   // a takeoff is never negative; zero is "free"
+    active_->setRealInput(arrowInput_, std::max(value, 0.0));
+    return;
+  }
+  // Sweep: the arrow's length is that much of the path.
+  if (id == QLatin1String(doc::kCmdSweep)) value = std::clamp(value / std::max(sweepLength_, 1e-9), 0.01, 1.0);
   if (std::abs(value) < 1e-9) return;   // zero is never valid for these inputs
   active_->setRealInput(arrowInput_, value);
 }

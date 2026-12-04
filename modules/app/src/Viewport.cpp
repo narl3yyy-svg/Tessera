@@ -13,6 +13,7 @@
 #include <GProp_GProps.hxx>
 #include <Image_PixMap.hxx>
 #include <Graphic3d_Texture2D.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <AIS_TexturedShape.hxx>
 #include "Theme.h"
 
@@ -417,6 +418,26 @@ void Viewport::bindLeftButton() {
   g.Bind(Aspect_VKeyMouse_LeftButton, left);
   g.Bind(keys(Aspect_VKeyMouse_LeftButton, Aspect_VKeyFlags_SHIFT), AIS_MouseGesture_SelectRectangle);
   g.Bind(keys(Aspect_VKeyMouse_LeftButton, Aspect_VKeyFlags_CTRL), AIS_MouseGesture_SelectRectangle);
+}
+
+void Viewport::setOrbitCentre(const std::optional<gp_Pnt>& p) {
+  orbitCentre_ = p;
+  if (context_.IsNull()) return;
+  if (!orbitMark_.IsNull()) context_->Remove(orbitMark_, false);
+  orbitMark_.Nullify();
+  if (p) {
+    // A green dot marks the point the view turns about.
+    orbitMark_ = new AIS_Shape(BRepBuilderAPI_MakeVertex(*p).Vertex());
+    orbitMark_->Attributes()->SetPointAspect(new Prs3d_PointAspect(Aspect_TOM_O_POINT, rgb(60, 200, 90), 2.0));
+    orbitMark_->SetZLayer(Graphic3d_ZLayerId_Topmost);
+    context_->Display(orbitMark_, 0, -1, false);
+  }
+  if (!view_.IsNull()) view_->Invalidate();
+  update();
+}
+
+void Viewport::handleOrbitRotation(const Handle(V3d_View)& view, const gp_Pnt& pnt, bool lockZUp) {
+  AIS_ViewController::handleOrbitRotation(view, orbitCentre_ ? *orbitCentre_ : pnt, lockZUp);
 }
 
 void Viewport::setOrbitTool(bool on) {

@@ -1,0 +1,23 @@
+# Live: Pin to Toolbar. Emboss is only in the CREATE menu; right-click it
+# there and pin it: its button appears on the ribbon and starts the tool.
+# Right-click the button and unpin it: it is gone again.
+waitfor tsr.primitive.box
+wait 500
+expectnot tsr.feature.emboss
+click panel.Create
+waitfor tsr.feature.emboss
+rclick tsr.feature.emboss
+waitfor ribbon.pin
+click ribbon.pin
+wait 500
+expect tsr.feature.emboss
+shot /tmp/live_pin_toolbar.png
+click tsr.feature.emboss
+waitfor panelOk
+key Escape
+wait 400
+rclick tsr.feature.emboss
+waitfor ribbon.pin
+click ribbon.pin
+wait 500
+expectnot tsr.feature.emboss

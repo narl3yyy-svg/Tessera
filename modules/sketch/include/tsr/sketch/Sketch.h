@@ -49,6 +49,7 @@ struct Entity {
   int center = -1;        // circle, arc
   double radius = 0;      // circle, arc
   bool construction = false;
+  bool centerline = false;   // a centre line (also construction): drawn dash-dot, an axis to revolve about
   bool projected = false;   // copied from a body edge (drawn purple, its points fixed)
   bool included = false;    // Include 3D Geometry: a body edge kept in 3D (also `projected`)
   // Projected lines, circles and arcs: the body edge they came from

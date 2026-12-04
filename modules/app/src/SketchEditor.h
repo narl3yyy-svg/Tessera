@@ -64,8 +64,14 @@ public:
   Tool tool() const { return tool_; }
   void setConstruction(bool on) {
     construction_ = on;
+    if (!on) centerline_ = false;
     emit changed();
   }
+  // Centerline linetype: lines drawn from now on are centre lines (dash-dot
+  // construction lines); with lines selected, those are switched instead.
+  void setCenterline(bool on);
+  bool centerline() const { return centerline_; }
+  bool toggleSelectedCenterline();
 
   // What the canvas shows (Sketch Palette > Options).
   struct Display {
@@ -112,6 +118,9 @@ public:
   // selected is there (so the menu acts on it). True if anything is selected.
   bool selectAt(const QPointF& widgetPos);
   bool hasSelection() const { return !selection_.empty(); }
+  // Whether a constraint tool can act on the current selection (the ribbon
+  // greys out the ones that cannot).
+  bool toolApplies(Tool t) const;
   // Ctrl+A: every curve of the sketch selected (with the Select tool).
   int selectAllCurves();
   // Selection sets: the selected curves (entity indices), and those curves
@@ -325,6 +334,7 @@ private:
   // Dimensions drawn as in the familiar sketcher: extension lines, a
   // dimension line with arrows (or a leader / an arc), the value at (lx, ly).
   std::pair<double, double> dimensionBase(const sketch::Constraint& c) const;
+  std::optional<std::pair<double, double>> dimensionDirection(const sketch::Constraint& c) const;
   void addDimensionGraphics(const sketch::Constraint& c, double lx, double ly, const Quantity_Color& colour,
                             std::vector<Handle(AIS_InteractiveObject)>& out) const;
   // Dimension tool: the dimension the picks make with the cursor at (x, y)
@@ -432,6 +442,8 @@ private:
 
   Tool tool_ = Tool::Line;
   bool construction_ = false;
+  bool centerline_ = false;
+  size_t centerlineFrom_ = 0;   // entities from here on are new while Centerline is on
   std::vector<Pick> steps_;       // clicks so far in the current drawing tool
   std::vector<Pick> picks_;       // constraint / dimension picks so far
   int chainStart_ = -1;           // first point of a line chain (once created)

@@ -958,6 +958,10 @@ void bindTsr(py::module_& m) {
     for (const auto& b : activeSession().document().bodies()) bodies.emplace_back(b.name, b.shape);
     kernel::exportShapes(path, bodies, *format, refinement);
   }, py::arg("path"), py::arg("refinement") = 1, "Export all bodies (STEP, IGES, STL, OBJ, 3MF, BREP; mm).");
+  m.def("export_archive", [](const std::string& path) {
+    if (auto err = activeSession().exportArchive(path); !err.empty()) throw std::runtime_error(err);
+  }, py::arg("path"),
+     "The design as an open archive: a ZIP with the design file, its bodies as STEP, the history script and a manifest.");
   m.def("export_configurations", [](const std::string& folder, const std::string& extension) {
     std::vector<std::filesystem::path> written;
     if (auto err = activeSession().exportConfigurations(folder, extension, &written); !err.empty())

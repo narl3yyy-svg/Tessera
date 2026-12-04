@@ -2967,9 +2967,29 @@ TopoDS_Shape thread(const TopoDS_Shape& body, const TopoDS_Shape& faceShape, dou
     // Frame on the axis where the thread starts, X towards the face point.
     const gp_Dir z = axis.Direction();
     const gp_Pnt start = axis.Location().Translated(gp_Vec(z) * (v0 + offset));
-    const TopoDS_Shape tool = threadTool({start.X(), start.Y(), start.Z()}, {z.X(), z.Y(), z.Z()},
-                                         {radial.X(), radial.Y(), radial.Z()}, r, length, pitch, rightHand, internal);
-    return boolean(BooleanOp::Cut, body, tool);
+    // Some pitches leave the cut doing nothing (the tool's ends meet the
+    // face's seam or ends just so): the thread then starts further round
+    // the face, or as a last resort the tool runs a quarter pitch past both
+    // ends (or stops a quarter pitch short of them).
+    const double before = massProperties(body).volume;
+    static const double tries[][2] = {{0, 0}, {0.7, 0}, {2.1, 0}, {3.9, 0}, {0, 1}, {0.7, 1}, {0, -1}, {0.7, -1}};
+    for (const auto& t : tries) {
+      const double grow = t[1] * 0.25 * pitch;
+      if (length + 2 * grow < pitch) continue;
+      const gp_Pnt from = start.Translated(gp_Vec(z) * -grow);
+      gp_Vec x = radial;
+      x.Rotate(gp_Ax1(gp_Pnt(0, 0, 0), z), t[0]);
+      try {
+        const TopoDS_Shape tool = threadTool({from.X(), from.Y(), from.Z()}, {z.X(), z.Y(), z.Z()}, {x.X(), x.Y(), x.Z()}, r,
+                                             length + 2 * grow, pitch, rightHand, internal);
+        const TopoDS_Shape cut = boolean(BooleanOp::Cut, body, tool);
+        if (!cut.IsNull() && isValid(cut) && std::abs(before - massProperties(cut).volume) > 1e-9 * std::max(before, 1.0))
+          return cut;
+      } catch (const KernelError&) {
+      } catch (const Standard_Failure&) {
+      }
+    }
+    return TopoDS_Shape();
   });
   if (!isValid(result)) throw KernelError("Thread: could not cut the thread into this face");
   return result;
