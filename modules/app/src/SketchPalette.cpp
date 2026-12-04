@@ -106,6 +106,8 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
                           {Tool::ControlSpline, "palette.splineControl", "spline-control", tr("Control Point Spline")}});
     family(tr("Line"), {{Tool::Line, "palette.line", "line", tr("Line")},
                         {Tool::MidpointLine, "palette.lineMid", "line-mid", tr("Midpoint Line")}});
+    family(tr("Text"), {{Tool::Text, "palette.text", "text", tr("Text (in a box or on a point)")},
+                        {Tool::TextOnPath, "palette.textPath", "text-path", tr("Text on Path")}});
     const int chamferAt = static_cast<int>(families_.size());
 
     // Chamfer: its type, and Flip (which curve the first distance is on).

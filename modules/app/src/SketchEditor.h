@@ -315,6 +315,8 @@ private:
   void updatePreview(double x, double y);
   void clearPreview();
   std::optional<std::pair<double, double>> labelAnchor(int constraintIndex) const;
+  std::optional<std::pair<double, double>> entityBadge(int constraintIndex, int entity) const;
+  std::vector<std::pair<double, double>> labelAnchors(int constraintIndex) const;
   // Dimensions drawn as in the familiar sketcher: extension lines, a
   // dimension line with arrows (or a leader / an arc), the value at (lx, ly).
   std::pair<double, double> dimensionBase(const sketch::Constraint& c) const;

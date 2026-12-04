@@ -61,6 +61,17 @@ tsr.edit_feature(m["id"], bodies="Body1", moveType="Point to Point", points="1.0
 near(box("Body1"), [2, -1, -1, 3, 0, 0])
 near(box("Body2"), [3, 0, 0, 4, 1, 1])
 assert tsr.features()[-1]["error"] == ""
+
+# Point to Position: the picked corner goes to the typed coordinates.
+tsr.edit_feature(m["id"], bodies="Body1", moveType="Point to Position", points="1.01,1,1", posX=5.0, posY=4.0, posZ=3.0)
+near(box("Body1"), [4, 3, 2, 5, 4, 3])
+near(box("Body2"), [3, 0, 0, 4, 1, 1])
+assert tsr.features()[-1]["error"] == ""
+try:                                            # two points: refused
+    tsr.edit_feature(m["id"], points="1,1,1;3,0,0")
+    raise SystemExit("Point to Position took two points")
+except RuntimeError:
+    pass
 print("move triad: OK")
 
 # Set Pivot: Free Move angles turn about a picked vertex, not the centre.

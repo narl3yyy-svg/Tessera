@@ -21,7 +21,12 @@
 #include <TopoDS_Edge.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
+#include <array>
 #include <BRep_Builder.hxx>
+#include <Prs3d_ShadingAspect.hxx>
+#include <Graphic3d_TransformPers.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakePolygon.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Compound.hxx>
 #include <AIS_Point.hxx>
@@ -100,6 +105,79 @@ Handle(AIS_Shape) wire(const TopoDS_Shape& s, const Quantity_Color& c, double wi
   a->Attributes()->SetFreeBoundaryAspect(new Prs3d_LineAspect(c, type, width));
   a->Attributes()->SetUnFreeBoundaryAspect(new Prs3d_LineAspect(c, type, width));
   return a;
+}
+
+// Constraint badges: each geometric constraint's symbol as strokes, drawn in
+// a box 12 pixels across about its middle (x right, y up). Empty: the
+// constraint is shown as text.
+using Stroke = std::vector<std::pair<double, double>>;
+Stroke arcStroke(double cx, double cy, double r, double a0, double a1) {
+  Stroke s;
+  const int n = std::max(4, static_cast<int>(std::ceil(std::abs(a1 - a0) / 0.35)));
+  for (int k = 0; k <= n; ++k) {
+    const double a = a0 + (a1 - a0) * k / n;
+    s.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+  }
+  return s;
+}
+std::vector<Stroke> glyphStrokes(const Constraint& c) {
+  const double pi = std::numbers::pi;
+  const std::vector<Stroke> level = {{{-5.5, 0}, {5.5, 0}}, {{-5.5, -2.5}, {-5.5, 2.5}}, {{5.5, -2.5}, {5.5, 2.5}}};
+  const std::vector<Stroke> upright = {{{0, -5.5}, {0, 5.5}}, {{-2.5, -5.5}, {2.5, -5.5}}, {{-2.5, 5.5}, {2.5, 5.5}}};
+  const std::vector<Stroke> parallel = {{{-4.5, -5}, {-0.5, 5}}, {{0.5, -5}, {4.5, 5}}};
+  const std::vector<Stroke> square = {{{-5.5, -4.5}, {5.5, -4.5}}, {{0, -4.5}, {0, 5.5}}};
+  switch (c.type) {
+    case ConstraintType::Horizontal: return level;
+    case ConstraintType::Vertical: return upright;
+    case ConstraintType::Parallel: return parallel;
+    case ConstraintType::Perpendicular: return square;
+    case ConstraintType::TangentHandle:
+      switch (static_cast<int>(std::lround(c.value))) {
+        case 0: return level;
+        case 1: return upright;
+        case 2: return parallel;
+        default: return square;
+      }
+    case ConstraintType::Equal: return {{{-4.5, 2}, {4.5, 2}}, {{-4.5, -2}, {4.5, -2}}};
+    case ConstraintType::Tangent:   // a circle under the line it touches
+      return {arcStroke(0, -1.5, 3.8, 0, 2 * pi), {{-5.5, 2.3}, {5.5, 2.3}}};
+    case ConstraintType::Concentric: return {arcStroke(0, 0, 2, 0, 2 * pi), arcStroke(0, 0, 5.2, 0, 2 * pi)};
+    case ConstraintType::Fix:   // a padlock
+      return {{{-4, -5.5}, {4, -5.5}, {4, 0.5}, {-4, 0.5}, {-4, -5.5}}, arcStroke(0, 0.5, 2.6, 0, pi), {{0, -1.5}, {0, -3.5}}};
+    case ConstraintType::Midpoint:   // a triangle standing on the line's middle
+      return {{{-5.5, -3.5}, {5.5, -3.5}}, {{-3, -3.5}, {0, 4}, {3, -3.5}}};
+    case ConstraintType::Collinear:   // two pieces of one line
+      return {{{-5.5, -3.3}, {-1.2, -0.7}}, {{1.2, 0.7}, {5.5, 3.3}}, {{-2.2, 0.9}, {-0.2, -2.3}}, {{0.2, 2.3}, {2.2, -0.9}}};
+    case ConstraintType::Symmetry:   // the same either side of a line
+      return {{{0, -5.5}, {0, 5.5}}, {{-5, 3}, {-2, 0}, {-5, -3}}, {{5, 3}, {2, 0}, {5, -3}}};
+    case ConstraintType::Polygon: {
+      Stroke hex;
+      for (int k = 0; k <= 6; ++k) hex.push_back({5.3 * std::cos(pi / 3 * k), 5.3 * std::sin(pi / 3 * k)});
+      return {hex};
+    }
+    default: return {};
+  }
+}
+// The strokes (and the badge behind them) as shapes in the XY plane, one
+// unit a pixel: shown at a point of the sketch, facing the screen and the
+// same size at any zoom.
+TopoDS_Shape glyphShape(const std::vector<Stroke>& strokes) {
+  BRep_Builder bb;
+  TopoDS_Compound all;
+  bb.MakeCompound(all);
+  for (const Stroke& st : strokes) {
+    BRepBuilderAPI_MakePolygon poly;
+    for (const auto& [x, y] : st) poly.Add(gp_Pnt(x, y, 0));
+    if (poly.IsDone()) bb.Add(all, poly.Wire());
+  }
+  return all;
+}
+TopoDS_Shape badgeShape() {
+  BRepBuilderAPI_MakePolygon poly;
+  for (const auto& [x, y] : Stroke{{-6.5, -8.5}, {6.5, -8.5}, {8.5, -6.5}, {8.5, 6.5}, {6.5, 8.5}, {-6.5, 8.5}, {-8.5, 6.5}, {-8.5, -6.5}})
+    poly.Add(gp_Pnt(x, y, -1));
+  poly.Close();
+  return BRepBuilderAPI_MakeFace(poly.Wire(), true).Shape();
 }
 
 // The circle through three points: false when they are (nearly) in line.
@@ -1569,11 +1647,11 @@ SketchEditor::Hit SketchEditor::hitTest(double x, double y, bool pointsFirst) co
   Hit label;
   double labelD = tolerance();
   for (int i = 0; i < static_cast<int>(sk_.constraints.size()); ++i)
-    if (auto a = labelAnchor(i)) {
+    for (const auto& a : labelAnchors(i)) {
       // Hidden labels (Sketch Palette) cannot be clicked.
-      if (sketch::isDimension(sk_.constraints[i].type) ? !display_.dimensions : !display_.constraints) continue;
-      if (onlyProjected(sk_.constraints[i])) continue;
-      const double d = std::hypot(a->first - x, a->second - y);
+      if (sketch::isDimension(sk_.constraints[i].type) ? !display_.dimensions : !display_.constraints) break;
+      if (onlyProjected(sk_.constraints[i])) break;
+      const double d = std::hypot(a.first - x, a.second - y);
       if (d < labelD) {
         labelD = d;
         label = {Hit::Label, i};
@@ -4810,6 +4888,80 @@ void SketchEditor::deleteSelection() {
 // ---------------------------------------------------------------------------
 // Display
 
+// The entities a geometric constraint's badge is drawn beside: the first it
+// names, and the second too for the constraints between two curves (as the
+// familiar tool shows a badge on each). -1: none (the badge sits by a point).
+static std::array<int, 2> badgeEntities(const Constraint& k) {
+  if (sketch::isDimension(k.type) || k.entities.empty()) return {-1, -1};
+  switch (k.type) {
+    case ConstraintType::Coincident:
+    case ConstraintType::PointOnEntity:
+    case ConstraintType::Fix:
+    case ConstraintType::Midpoint:
+    case ConstraintType::Polygon:
+    case ConstraintType::Curvature:
+    case ConstraintType::TangentHandle:
+    case ConstraintType::Concentric:
+    case ConstraintType::Offset: return {-1, -1};
+    case ConstraintType::Parallel:
+    case ConstraintType::Perpendicular:
+    case ConstraintType::Equal:
+    case ConstraintType::Tangent:
+    case ConstraintType::Collinear:
+      if (k.entities.size() >= 2 && k.entities[1] != k.entities[0]) return {k.entities[0], k.entities[1]};
+      return {k.entities[0], -1};
+    default: return {k.entities[0], -1};
+  }
+}
+
+// Where constraint ci's badge sits beside entity e: badges of one entity
+// stand side by side along it, either side of its middle.
+std::optional<std::pair<double, double>> SketchEditor::entityBadge(int ci, int e) const {
+  if (e < 0 || e >= static_cast<int>(sk_.entities.size())) return std::nullopt;
+  const double px = view_ ? view_->modelPerPixel() : 0.01;
+  const auto& P = sk_.points;
+  int stack = 0;
+  for (int i = 0; i < ci; ++i)
+    for (const int k : badgeEntities(sk_.constraints[i]))
+      if (k == e) ++stack;
+  // 0, +1, -1, +2 ... badge widths from the middle.
+  const double slot = ((stack + 1) / 2) * (stack % 2 ? 1.0 : -1.0) * 19 * px;
+  const auto& en = sk_.entities[e];
+  if (en.type == EntityType::Line) {
+    const double dx = P[en.b].x - P[en.a].x, dy = P[en.b].y - P[en.a].y;
+    const double n = std::max(std::hypot(dx, dy), 1e-12);
+    return std::make_pair((P[en.a].x + P[en.b].x) / 2 + dy / n * 14 * px + dx / n * slot,
+                          (P[en.a].y + P[en.b].y) / 2 - dx / n * 14 * px + dy / n * slot);
+  }
+  if (en.center < 0) {   // a spline: by its middle point
+    if (en.fit.empty()) return std::nullopt;
+    return std::make_pair(P[en.fit[en.fit.size() / 2]].x + 12 * px + slot, P[en.fit[en.fit.size() / 2]].y + 14 * px);
+  }
+  // Round the curve, from its upper left (an arc: from its middle).
+  const double r = en.radius + 14 * px;
+  double ang = 0.75 * std::numbers::pi;
+  if (en.type == EntityType::Arc) {
+    const double a0 = std::atan2(P[en.a].y - P[en.center].y, P[en.a].x - P[en.center].x);
+    double a1 = std::atan2(P[en.b].y - P[en.center].y, P[en.b].x - P[en.center].x);
+    if (a1 <= a0) a1 += 2 * std::numbers::pi;
+    ang = (a0 + a1) / 2;
+  }
+  ang -= slot / std::max(r, 1e-9);
+  return std::make_pair(P[en.center].x + r * std::cos(ang), P[en.center].y + r * std::sin(ang));
+}
+
+// Every place constraint ci is shown: its label, and a second badge for a
+// constraint between two curves.
+std::vector<std::pair<double, double>> SketchEditor::labelAnchors(int ci) const {
+  std::vector<std::pair<double, double>> all;
+  if (const auto a = labelAnchor(ci)) all.push_back(*a);
+  if (all.empty()) return all;
+  const Constraint& c = sk_.constraints.at(ci);
+  if (const auto es = badgeEntities(c); es[1] >= 0)
+    if (const auto b = entityBadge(ci, es[1])) all.push_back(*b);
+  return all;
+}
+
 std::optional<std::pair<double, double>> SketchEditor::labelAnchor(int ci) const {
   const Constraint& c = sk_.constraints.at(ci);
   if (sketch::isDimension(c.type) && c.hasLabel) {
@@ -4825,12 +4977,6 @@ std::optional<std::pair<double, double>> SketchEditor::labelAnchor(int ci) const
     x = (P[e.a].x + P[e.b].x) / 2 - dy / n * off;
     y = (P[e.a].y + P[e.b].y) / 2 + dx / n * off;
   };
-  // Stack geometric glyphs on the same entity.
-  int stack = 0;
-  for (int i = 0; i < ci; ++i)
-    if (!sketch::isDimension(sk_.constraints[i].type) && !c.entities.empty() && !sk_.constraints[i].entities.empty() &&
-        sk_.constraints[i].entities[0] == c.entities[0])
-      ++stack;
   double x = 0, y = 0;
   switch (c.type) {
     case ConstraintType::Coincident:
@@ -4898,15 +5044,7 @@ std::optional<std::pair<double, double>> SketchEditor::labelAnchor(int ci) const
         return std::make_pair((P[c.points[0]].x + P[c.points[1]].x) / 2,
                               (P[c.points[0]].y + P[c.points[1]].y) / 2 + 10 * px);
       }
-      const int e = c.entities[0];
-      if (sk_.entities[e].type == EntityType::Line) {
-        lineMid(e, -(10 + 12 * stack) * px, x, y);
-      } else {
-        const auto& en = sk_.entities[e];
-        x = P[en.center].x - (en.radius + (10 + 12 * stack) * px) * 0.7071;
-        y = P[en.center].y + (en.radius + (10 + 12 * stack) * px) * 0.7071;
-      }
-      return std::make_pair(x, y);
+      return entityBadge(ci, c.entities[0]);
     }
   }
 }
@@ -5346,7 +5484,19 @@ void SketchEditor::rebuild() {
     if (k == Hit::Entity && std::find(tangentLines_.begin(), tangentLines_.end(), i) != tangentLines_.end()) return true;
     return false;
   };
-  auto hovered = [&](Hit::Kind k, int i) { return hover_.kind == k && hover_.index == i; };
+  // Under the cursor; a constraint's badge under the cursor lights up the
+  // curves and points it holds too.
+  const Constraint* hoverRule = hover_.kind == Hit::Label && hover_.index < static_cast<int>(sk_.constraints.size()) &&
+                                        !sketch::isDimension(sk_.constraints[hover_.index].type)
+                                    ? &sk_.constraints[hover_.index]
+                                    : nullptr;
+  auto hovered = [&](Hit::Kind k, int i) {
+    if (hover_.kind == k && hover_.index == i) return true;
+    if (!hoverRule) return false;
+    if (k == Hit::Entity) return std::find(hoverRule->entities.begin(), hoverRule->entities.end(), i) != hoverRule->entities.end();
+    if (k == Hit::Point) return i != 0 && std::find(hoverRule->points.begin(), hoverRule->points.end(), i) != hoverRule->points.end();
+    return false;
+  };
   auto colorFor = [&](Hit::Kind k, int i, bool fixed, bool construction) {
     if (selected(k, i)) return kSelected;
     if (hovered(k, i)) return kHover;
@@ -5461,6 +5611,31 @@ void SketchEditor::rebuild() {
                                        : sketch::isDimension(c.type) ? qc(themeColors().sketchLabel)
                                                                      : qc(themeColors().sketchGlyph);
     if (sketch::isDimension(c.type)) addDimensionGraphics(c, anchor->first, anchor->second, labelColour, objects_);
+    // A geometric constraint: its symbol drawn on a small badge.
+    if (const auto strokes = glyphStrokes(c); !strokes.empty()) {
+      for (const auto& where : labelAnchors(i)) {
+      const gp_Pnt at = sketch::toWorld(frame_, where.first, where.second);
+      const Handle(Graphic3d_TransformPers) pers = new Graphic3d_TransformPers(Graphic3d_TMF_ZoomRotatePers, at);
+      static const TopoDS_Shape plate = badgeShape();
+      Handle(AIS_Shape) back = new AIS_Shape(plate);
+      back->SetColor(qc(themeColors().base));
+      back->SetMaterial(Graphic3d_NameOfMaterial_DEFAULT);
+      back->Attributes()->SetFaceBoundaryDraw(true);
+      back->Attributes()->SetFaceBoundaryAspect(new Prs3d_LineAspect(labelColour, Aspect_TOL_SOLID, 1.0));
+      back->Attributes()->ShadingAspect()->Aspect()->SetShadingModel(Graphic3d_TypeOfShadingModel_Unlit);
+      back->Attributes()->ShadingAspect()->SetColor(qc(themeColors().base));
+      back->SetTransformPersistence(pers);
+      ctx->Display(back, AIS_Shaded, -1, false);
+      ctx->SetZLayer(back, Graphic3d_ZLayerId_Topmost);
+      objects_.push_back(back);
+      Handle(AIS_Shape) mark = wire(glyphShape(strokes), labelColour, 1.5, Aspect_TOL_SOLID);
+      mark->SetTransformPersistence(pers);
+      ctx->Display(mark, AIS_WireFrame, -1, false);
+      ctx->SetZLayer(mark, Graphic3d_ZLayerId_Topmost);
+      objects_.push_back(mark);
+      }
+      continue;
+    }
     Handle(AIS_TextLabel) t = new AIS_TextLabel();
     t->SetText(ext(labelText(c)));
     t->SetPosition(sketch::toWorld(frame_, anchor->first, anchor->second));

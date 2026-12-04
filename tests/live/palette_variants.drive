@@ -22,6 +22,22 @@ sclick 0 -40
 sclick 30 -40
 sclick 30 -20
 key Escape
+# Text -> Text on Path from the palette, along a line.
+click sketch.line
+sclick -60 20
+sclick -20 20
+key Escape
+menu sketch.group-text sketch.text
+waitfor palette.textPath
+click palette.textPath
+wait 200
+sclick -40 20
+waitfor sketchText
+wait 300
+type AB
+click textOk
+wait 500
+key Escape
 shot /tmp/live_palette_variants_done.png
 click palette.finish
 wait 600

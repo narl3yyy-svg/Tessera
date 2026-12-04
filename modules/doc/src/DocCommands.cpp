@@ -1975,6 +1975,11 @@ public:
       return InputDef{.id = id, .label = label, .tooltip = {}, .type = InputType::Real, .defaultValue = 0.0,
                       .unit = Unit::Millimeter, .visibleWhen = "moveType=Free Move|Translate"};
     };
+    auto pos = [](const char* id, const char* label) {
+      return InputDef{.id = id, .label = label, .tooltip = "Where the picked point ends up, from the origin.",
+                      .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Millimeter,
+                      .visibleWhen = "moveType=Point to Position"};
+    };
     auto ang = [](const char* id, const char* label) {
       return InputDef{.id = id, .label = label, .tooltip = "About the bodies' centre.", .type = InputType::Real,
                       .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "moveType=Free Move"};
@@ -1992,18 +1997,21 @@ public:
     def_.inputs = {
         {.id = "bodies", .label = "Objects", .tooltip = "Click the bodies to move. Empty: the most recent body.",
          .type = InputType::Bodies, .defaultValue = std::string{}, .optional = true},
-        choice("moveType", "Move Type", {"Free Move", "Translate", "Rotate", "Point to Point"},
+        choice("moveType", "Move Type", {"Free Move", "Translate", "Rotate", "Point to Point", "Point to Position"},
                "Free Move: the triad's arrows, rings and squares. Translate: distances only. Rotate: about an axis. "
-               "Point to Point: click a point to move from, then where it goes."),
+               "Point to Point: click a point to move from, then where it goes. Point to Position: click a point, "
+               "then type where it goes."),
         len("x", "X Distance"), len("y", "Y Distance"), len("z", "Z Distance"),
         ang("xAngle", "X Angle"), ang("yAngle", "Y Angle"), ang("zAngle", "Z Angle"),
         {.id = "rotAxis", .label = "Axis", .tooltip = "A world axis through the origin, or a construction axis (click it).",
          .type = InputType::Axis, .defaultValue = std::string("Z"), .visibleWhen = "moveType=Rotate"},
         {.id = "rotAngle", .label = "Angle", .tooltip = "Turned about the axis (right hand rule).",
          .type = InputType::Real, .defaultValue = 0.0, .unit = Unit::Degree, .visibleWhen = "moveType=Rotate"},
-        {.id = "points", .label = "Points", .tooltip = "Click the point that moves, then the point it moves to.",
+        {.id = "points", .label = "Points", .tooltip = "Click the point that moves, then the point it moves to "
+         "(Point to Position: the point that moves only).",
          .type = InputType::Vertices, .defaultValue = std::string{}, .optional = true,
-         .visibleWhen = "moveType=Point to Point"},
+         .visibleWhen = "moveType=Point to Point|Point to Position"},
+        pos("posX", "X Position"), pos("posY", "Y Position"), pos("posZ", "Z Position"),
         {.id = "pivot", .label = "Pivot", .tooltip = "Set Pivot: click a vertex (or a construction point) the angles "
          "turn about. Empty: the centre of the objects.",
          .type = InputType::Vertices, .defaultValue = std::string{}, .optional = true, .visibleWhen = "moveType=Free Move"},
@@ -2030,6 +2038,8 @@ public:
       return "Pivot: click one point";
     if (type == "Point to Point" && splitNames(getString(in, "points")).size() < 2)
       return "Points: click the point to move from, then the point to move to";
+    if (type == "Point to Position" && splitNames(getString(in, "points")).size() != 1)
+      return "Points: click the one point to move";
     return {};
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
@@ -2115,6 +2125,12 @@ public:
       const gp_Pnt from = pointOfPick(doc, picks[0]);
       const gp_Pnt to = pointOfPick(doc, picks[1]);
       const kernel::Vec3 d{to.X() - from.X(), to.Y() - from.Y(), to.Z() - from.Z()};
+      move = [d, axes](const TopoDS_Shape& s) { return kernel::moved(s, d, {}, axes[2], 0); };
+    } else if (type == "Point to Position") {
+      const auto picks = splitNames(getString(in, "points"));
+      if (picks.size() != 1) throw CommandError("Points: click the one point to move");
+      const gp_Pnt from = pointOfPick(doc, picks[0]);
+      const kernel::Vec3 d{real("posX") - from.X(), real("posY") - from.Y(), real("posZ") - from.Z()};
       move = [d, axes](const TopoDS_Shape& s) { return kernel::moved(s, d, {}, axes[2], 0); };
     } else {
       const bool turn = type == "Free Move";

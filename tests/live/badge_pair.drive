@@ -1,0 +1,39 @@
+# Live: a constraint between two lines shows its symbol on a badge beside
+# each of them. Parallel and Equal are added between two lines; clicking the
+# Parallel badge on the SECOND line and pressing Delete removes it, and Equal
+# stays.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+click sketch.line
+sclick 10 20
+sclick 40 30
+key Escape
+key Escape
+click sketch.line
+sclick 10 -20
+sclick 40 -10
+key Escape
+key Escape
+click sketch.c-parallel
+sclick 25 25
+sclick 25 -15
+key Escape
+click sketch.c-equal
+sclick 25 25
+sclick 25 -15
+key Escape
+key Escape
+smove 26.1 -18.3           # over the badge: both lines light up
+wait 300
+shot /tmp/live_badge_pair.png
+sclick 26.1 -18.3          # the Parallel badge beside the second line
+wait 200
+key Delete
+wait 300
+key Escape
+shot /tmp/live_badge_pair_done.png
+click palette.finish
+wait 600
