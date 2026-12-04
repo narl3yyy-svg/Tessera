@@ -178,9 +178,26 @@ struct Text {
   bool flip = false;
 };
 
+// A sketch pattern kept so its count and spacing can be changed later: the
+// curves it copies and the copies it made, by their tags.
+struct Pattern {
+  bool circular = false;
+  std::vector<int> sources;   // tags of the original curves
+  std::vector<int> copies;    // tags of the copies it made
+  // Rectangular: direction (radians), count and spacing along it and across.
+  double angle = 0;
+  int count1 = 2, count2 = 1;
+  double spacing1 = 0, spacing2 = 0;
+  // Circular: the centre (where its point was), and the angle covered
+  // (count1 is the quantity).
+  double cx = 0, cy = 0;
+  double totalAngle = 0;
+};
+
 class Sketch {
 public:
   Sketch();
+  std::vector<Pattern> patterns;
 
   std::vector<Point> points;     // points[0] is the origin
   std::vector<Text> texts;

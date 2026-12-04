@@ -1,0 +1,31 @@
+# Live: a circle patterned six times round the origin, then the pattern is
+# changed: double-click one of its circles, type 4 for the quantity, Enter.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-circle sketch.circle
+sclick 30 0
+sclick 40 0               # radius 10 (on the 10 mm grid)
+key Escape
+menu sketch.panel-create sketch.menu-sketch-circular-pattern
+sclick 40 0               # the circle
+key Return
+sclick 0 0                # round the origin
+waitfor sketchValues
+wait 300
+key Return                # 6 over 360 deg
+wait 400
+key Escape                # back to Select
+wait 300
+sdclick -40 0             # the copy opposite the original (its rim)
+waitfor sketchValues
+wait 300
+key ctrl+a
+type 4
+key Return
+wait 500
+shot /tmp/live_sketch_pattern_edit.png
+click palette.finish
+wait 600

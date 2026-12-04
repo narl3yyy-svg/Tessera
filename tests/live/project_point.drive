@@ -1,0 +1,20 @@
+# Live: sketch on XY under a box; P (Project), click the top face's far
+# corner at (40, 0): it is projected as a fixed point (no curves).
+waitfor tsr.sketch.create
+wait 500
+bdclick Origin
+wait 300
+brclick XY
+wait 400
+key Down
+key Return
+waitfor sketch.line
+wait 600
+vclick 0.05 0.95
+key p
+wait 300
+wclick 40 0 20
+wait 400
+shot /tmp/live_project_point.png
+click palette.finish
+wait 800

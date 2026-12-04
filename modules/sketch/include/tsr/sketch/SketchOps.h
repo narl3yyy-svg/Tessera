@@ -127,4 +127,14 @@ std::string rectangularPattern(Sketch& s, const std::vector<int>& entities, doub
 std::string circularPattern(Sketch& s, const std::vector<int>& entities, int center, int count, double totalAngle,
                             std::vector<int>* created = nullptr);
 
+// Patterns are kept with the sketch (Sketch::patterns). patternOf: the
+// pattern a curve belongs to, as an original or a copy (-1: none).
+// editPattern makes its copies again with new values: rectangular
+// (count1, spacing1, count2, spacing2, angle = its direction) or circular
+// (count1 = quantity, angle = the angle covered; the rest ignored). Changes
+// made to the old copies are lost. Returns empty on success, else why not
+// (the sketch is then unchanged).
+int patternOf(const Sketch& s, int entity);
+std::string editPattern(Sketch& s, int pattern, int count1, double spacing1, int count2, double spacing2, double angle);
+
 } // namespace tsr::sketch

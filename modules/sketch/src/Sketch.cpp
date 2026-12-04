@@ -393,6 +393,28 @@ std::string Sketch::toJson() const {
     ents.push_back(je);
   }
   if (nextTag > 0) j["nextTag"] = nextTag;
+  if (!patterns.empty()) {
+    auto arr = nlohmann::json::array();
+    for (const auto& pt : patterns) {
+      nlohmann::json jp;
+      jp["circular"] = pt.circular;
+      jp["sources"] = pt.sources;
+      jp["copies"] = pt.copies;
+      jp["count1"] = pt.count1;
+      if (pt.circular) {
+        jp["cx"] = pt.cx;
+        jp["cy"] = pt.cy;
+        jp["total"] = pt.totalAngle;
+      } else {
+        jp["angle"] = pt.angle;
+        jp["spacing1"] = pt.spacing1;
+        jp["count2"] = pt.count2;
+        jp["spacing2"] = pt.spacing2;
+      }
+      arr.push_back(jp);
+    }
+    j["patterns"] = arr;
+  }
   if (!palette.empty()) {
     const auto p = nlohmann::json::parse(palette, nullptr, false);
     if (p.is_object()) j["palette"] = p;
@@ -489,6 +511,21 @@ Sketch Sketch::fromJson(const std::string& text) {
     }
     s.nextTag = j.value("nextTag", 0);
     for (const auto& e : s.entities) s.nextTag = std::max(s.nextTag, e.id);
+    for (const auto& jp : j.value("patterns", nlohmann::json::array())) {
+      Pattern pt;
+      pt.circular = jp.value("circular", false);
+      pt.sources = jp.value("sources", std::vector<int>{});
+      pt.copies = jp.value("copies", std::vector<int>{});
+      pt.count1 = jp.value("count1", 2);
+      pt.count2 = jp.value("count2", 1);
+      pt.angle = jp.value("angle", 0.0);
+      pt.spacing1 = jp.value("spacing1", 0.0);
+      pt.spacing2 = jp.value("spacing2", 0.0);
+      pt.cx = jp.value("cx", 0.0);
+      pt.cy = jp.value("cy", 0.0);
+      pt.totalAngle = jp.value("total", 0.0);
+      s.patterns.push_back(std::move(pt));
+    }
     if (j.contains("palette") && j["palette"].is_object()) s.palette = j["palette"].dump();
     for (const auto& jt : j.value("texts", nlohmann::json::array())) {
       Text t;

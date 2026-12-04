@@ -356,6 +356,7 @@ private:
   void transformApply(int centerPoint, double cx, double cy);
   // A panel of values: labels, object names and default texts; returns the
   // texts typed, or nothing if cancelled. `check` adds a checkbox.
+  bool editPatternOf(int entity);   // double-click a patterned curve: its values again
   std::optional<std::vector<QString>> askFields(const QString& title, const std::vector<std::array<QString, 3>>& fields,
                                                 const QString& check = {}, bool* checked = nullptr);
   // 2- / 3-Tangent Circle: the lines picked so far (and where they were clicked).

@@ -875,11 +875,27 @@ std::string placeEntities(Sketch& s, const std::vector<int>& entities, const Pla
   return {};
 }
 
+namespace {
+
+// The pattern's record: its originals and copies tagged (a copy starts with
+// its original's tag, so each is given one of its own).
+void recordPattern(Sketch& s, Pattern p, const std::vector<int>& entities, const std::vector<int>& made) {
+  for (int e : entities) p.sources.push_back(s.tagEntity(e));
+  for (int e : made) {
+    s.entities[e].id = 0;
+    p.copies.push_back(s.tagEntity(e));
+  }
+  s.patterns.push_back(std::move(p));
+}
+
+} // namespace
+
 std::string rectangularPattern(Sketch& s, const std::vector<int>& entities, double angle, int count1, double spacing1,
                                int count2, double spacing2, std::vector<int>* created) {
   if (count1 < 1 || count2 < 1 || count1 * count2 < 2) return "Pattern: at least two copies in all";
   if (static_cast<long long>(count1) * count2 > 1000) return "Pattern: at most 1000 copies in all";
   const Sketch backup = s;
+  std::vector<int> made;
   const double ux = std::cos(angle), uy = std::sin(angle), vx = -uy, vy = ux;
   for (int i = 0; i < count1; ++i)
     for (int j = 0; j < count2; ++j) {
@@ -887,11 +903,19 @@ std::string rectangularPattern(Sketch& s, const std::vector<int>& entities, doub
       Placement p;
       p.dx = ux * spacing1 * i + vx * spacing2 * j;
       p.dy = uy * spacing1 * i + vy * spacing2 * j;
-      if (auto err = copyEntities(s, entities, p, created); !err.empty()) {
+      if (auto err = copyEntities(s, entities, p, &made); !err.empty()) {
         s = backup;
         return "Pattern: " + err;
       }
     }
+  Pattern rec;
+  rec.angle = angle;
+  rec.count1 = count1;
+  rec.spacing1 = spacing1;
+  rec.count2 = count2;
+  rec.spacing2 = spacing2;
+  recordPattern(s, rec, entities, made);
+  if (created) created->insert(created->end(), made.begin(), made.end());
   return {};
 }
 
@@ -901,6 +925,7 @@ std::string circularPattern(Sketch& s, const std::vector<int>& entities, int cen
   if (count > 1000) return "Pattern: at most 1000 copies";
   if (center < 0 || center >= static_cast<int>(s.points.size())) return "Pattern: pick the centre point";
   const Sketch backup = s;
+  std::vector<int> made;
   const bool full = std::abs(std::abs(totalAngle) - 2 * std::numbers::pi) < 1e-9;
   const double step = full ? totalAngle / count : totalAngle / (count - 1);
   for (int k = 1; k < count; ++k) {
@@ -908,11 +933,73 @@ std::string circularPattern(Sketch& s, const std::vector<int>& entities, int cen
     p.angle = step * k;
     p.cx = s.points[center].x;
     p.cy = s.points[center].y;
-    if (auto err = copyEntities(s, entities, p, created); !err.empty()) {
+    if (auto err = copyEntities(s, entities, p, &made); !err.empty()) {
       s = backup;
       return "Pattern: " + err;
     }
   }
+  Pattern rec;
+  rec.circular = true;
+  rec.count1 = count;
+  rec.totalAngle = totalAngle;
+  rec.cx = s.points[center].x;
+  rec.cy = s.points[center].y;
+  recordPattern(s, rec, entities, made);
+  if (created) created->insert(created->end(), made.begin(), made.end());
+  return {};
+}
+
+int patternOf(const Sketch& s, int entity) {
+  if (entity < 0 || entity >= static_cast<int>(s.entities.size())) return -1;
+  const int tag = s.entities[entity].id;
+  if (tag <= 0) return -1;
+  // The newest pattern first: a copy that was patterned again belongs to the later one.
+  for (int i = static_cast<int>(s.patterns.size()) - 1; i >= 0; --i) {
+    const Pattern& p = s.patterns[i];
+    const bool copy = std::find(p.copies.begin(), p.copies.end(), tag) != p.copies.end();
+    const bool source = std::find(p.sources.begin(), p.sources.end(), tag) != p.sources.end();
+    if (!copy && !source) continue;
+    // Still a pattern: an original and a copy are both there.
+    const bool hasSource = std::any_of(p.sources.begin(), p.sources.end(), [&](int t) { return s.entityByTag(t) >= 0; });
+    const bool hasCopy = std::any_of(p.copies.begin(), p.copies.end(), [&](int t) { return s.entityByTag(t) >= 0; });
+    if (hasSource && hasCopy) return i;
+  }
+  return -1;
+}
+
+std::string editPattern(Sketch& s, int pattern, int count1, double spacing1, int count2, double spacing2, double angle) {
+  if (pattern < 0 || pattern >= static_cast<int>(s.patterns.size())) return "Pattern: no such pattern";
+  const Sketch backup = s;
+  const Pattern old = s.patterns[pattern];
+  s.patterns.erase(s.patterns.begin() + pattern);
+  std::vector<int> gone;
+  for (int t : old.copies)
+    if (const int e = s.entityByTag(t); e >= 0) gone.push_back(e);
+  s.removeEntities(gone);
+  std::vector<int> sources;
+  for (int t : old.sources)
+    if (const int e = s.entityByTag(t); e >= 0) sources.push_back(e);
+  if (sources.empty()) {
+    s = backup;
+    return "Pattern: its original curves are gone";
+  }
+  std::string err;
+  if (old.circular) {
+    // The centre: the point still there, else a new one where it was.
+    int center = -1;
+    for (int i = 0; i < static_cast<int>(s.points.size()) && center < 0; ++i)
+      if (std::hypot(s.points[i].x - old.cx, s.points[i].y - old.cy) < 1e-7) center = i;
+    if (center < 0) center = s.addPoint(old.cx, old.cy);
+    err = circularPattern(s, sources, center, count1, angle);
+  } else {
+    err = rectangularPattern(s, sources, angle, count1, spacing1, count2, spacing2);
+  }
+  if (!err.empty()) {
+    s = backup;
+    return err;
+  }
+  // Back in its place in the list.
+  std::rotate(s.patterns.begin() + pattern, s.patterns.end() - 1, s.patterns.end());
   return {};
 }
 

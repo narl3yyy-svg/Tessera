@@ -308,7 +308,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Circle: emit message(tr("Circle: click the centre; type the diameter and press Enter (or click).")); break;
     case Tool::Arc: emit message(tr("Arc: click the centre, the start, then the end (counter-clockwise). The boxes take the radius, then the sweep.")); break;
     case Tool::Point: emit message(tr("Point: click to place points.")); break;
-    case Tool::Project: emit message(tr("Project: click body edges to copy them into the sketch, or inside a face for all its edges.")); break;
+    case Tool::Project: emit message(tr("Project: click body edges to copy them into the sketch, a corner for a point, or inside a face for all its edges.")); break;
     case Tool::Include3D: emit message(tr("Include 3D Geometry: click body edges to bring them in as they are in space, or inside a face for all its edges.")); break;
     case Tool::Spline: emit message(tr("Spline: click the points the curve passes through; Enter, double-click or Esc finishes, clicking the first point closes it.")); break;
     case Tool::Fillet: emit message(tr("Fillet: click a corner (or two curves: lines, arcs, splines, elliptical arcs), then type the radius and press Enter (or click).")); break;
@@ -983,6 +983,39 @@ TopoDS_Edge SketchEditor::bodyEdgeNear(const QPointF& widgetPos) const {
 
 void SketchEditor::projectAt(const QPointF& widgetPos) {
   if (!view_) return;
+  // A body corner under the cursor: projected as a fixed point.
+  {
+    double bestD = 6.0;   // pixels
+    std::optional<gp_Pnt> corner;
+    for (const auto& b : session_.document().bodies()) {
+      if (!view_->isBodyVisible(QString::fromStdString(b.name))) continue;
+      TopTools_IndexedMapOfShape verts;
+      TopExp::MapShapes(b.shape, TopAbs_VERTEX, verts);
+      for (int i = 1; i <= verts.Extent(); ++i) {
+        const gp_Pnt p = BRep_Tool::Pnt(TopoDS::Vertex(verts(i)));
+        const QPointF q = view_->toWidget(p);
+        if (const double d = std::hypot(widgetPos.x() - q.x(), widgetPos.y() - q.y()); d < bestD) {
+          bestD = d;
+          corner = p;
+        }
+      }
+    }
+    if (corner) {
+      double vx, vy;
+      sketch::toSketch(frame_, *corner, vx, vy);
+      for (const auto& pt : sk_.points)
+        if (std::hypot(pt.x - vx, pt.y - vy) < 1e-7) {
+          emit message(tr("There is a point there already."));
+          return;
+        }
+      checkpoint();
+      const int np = sk_.addPoint(vx, vy);
+      sk_.addConstraint({ConstraintType::Fix, {np}, {}, vx, vy});
+      solveAndShow();
+      emit message(tr("Projected the corner as a fixed point."));
+      return;
+    }
+  }
   // The edge nearest the cursor on screen.
   const TopoDS_Edge best = bodyEdgeNear(widgetPos);
   std::vector<TopoDS_Edge> picked;
@@ -3165,6 +3198,11 @@ void SketchEditor::mouseDoubleClick(QMouseEvent* e) {
     if (steps_.size() >= 2) finishSpline(false);
     return;
   }
+  // Double-click a curve of a pattern (with Select): its quantity and spacing again.
+  if (tool_ == Tool::Select) {
+    const Hit c = hitEntity(x, y);
+    if (c.kind == Hit::Entity && editPatternOf(c.index)) return;
+  }
   // Double-click a conic (with Select): change its rho.
   if (tool_ == Tool::Select) {
     const Hit c = hitEntity(x, y);
@@ -4384,7 +4422,14 @@ std::optional<std::vector<QString>> SketchEditor::askFields(const QString& title
     edits.front()->setFocus();
     edits.front()->selectAll();
   }
-  if (dlg.exec() != QDialog::Accepted) return std::nullopt;
+  const bool ok = dlg.exec() == QDialog::Accepted;
+  // The keyboard goes back to the canvas (Escape, tool keys), also where the
+  // window system does not hand the focus back by itself.
+  if (view_) {
+    view_->window()->activateWindow();
+    view_->setFocus(Qt::OtherFocusReason);
+  }
+  if (!ok) return std::nullopt;
   if (box && checked) *checked = box->isChecked();
   std::vector<QString> out;
   for (auto* e : edits) out.push_back(e->text().trimmed());
@@ -4509,6 +4554,59 @@ void SketchEditor::transformApply(int centerPoint, double cx, double cy) {
   picks_.clear();
   solveAndShow();
   emit message(tr("Done. Click curves to go again."));
+}
+
+// Edit Pattern: the kept pattern the curve belongs to, made again with new
+// values. False when the curve is in no pattern (or is a conic or a text's
+// curve, which have their own double-click).
+bool SketchEditor::editPatternOf(int entity) {
+  const int pi = sketch::patternOf(sk_, entity);
+  if (pi < 0) return false;
+  const auto& ent = sk_.entities[entity];
+  if (ent.type == EntityType::Spline && ent.kind == sketch::SplineKind::Conic) return false;
+  const sketch::Pattern pat = sk_.patterns[pi];
+  const QString mm = QString::fromUtf8(unitSymbol(unit_).data());
+  auto lengthOf = [&](double cm) { return QString::number(fromInternal(cm, unit_), 'g', 8) + QStringLiteral(" ") + mm; };
+  auto degrees = [&](double rad) { return QString::number(fromInternal(rad, Unit::Degree), 'g', 8) + QStringLiteral(" deg"); };
+  auto length = [&](const QString& t) {
+    return session_.document().evaluate(t.toStdString(), Unit::Millimeter, localDimensions());
+  };
+  auto angle = [&](const QString& t) { return session_.document().evaluate(t.toStdString(), Unit::Degree, localDimensions()); };
+  auto count = [&](const QString& t) {
+    return static_cast<int>(std::lround(session_.document().evaluate(t.toStdString(), Unit::None, localDimensions())));
+  };
+  sketch::Sketch trial = sk_;
+  std::string err;
+  try {
+    if (pat.circular) {
+      const auto v = askFields(tr("Edit Circular Pattern"),
+                               {{{tr("Quantity"), QStringLiteral("patternCount1"), QString::number(pat.count1)},
+                                 {tr("Angle"), QStringLiteral("patternAngle"), degrees(pat.totalAngle)}}});
+      if (!v) return true;
+      err = sketch::editPattern(trial, pi, count((*v)[0]), 0, 1, 0, angle((*v)[1]));
+    } else {
+      const auto v = askFields(tr("Edit Rectangular Pattern"),
+                               {{{tr("Quantity"), QStringLiteral("patternCount1"), QString::number(pat.count1)},
+                                 {tr("Distance"), QStringLiteral("patternSpacing1"), lengthOf(pat.spacing1)},
+                                 {tr("Quantity (across)"), QStringLiteral("patternCount2"), QString::number(pat.count2)},
+                                 {tr("Distance (across)"), QStringLiteral("patternSpacing2"), lengthOf(pat.spacing2)},
+                                 {tr("Direction"), QStringLiteral("patternAngle"), degrees(pat.angle)}}});
+      if (!v) return true;
+      err = sketch::editPattern(trial, pi, count((*v)[0]), length((*v)[1]), count((*v)[2]), length((*v)[3]), angle((*v)[4]));
+    }
+  } catch (const std::exception& e) {
+    err = e.what();
+  }
+  if (!err.empty()) {
+    emit message(QString::fromStdString(err));
+    return true;
+  }
+  checkpoint();
+  sk_ = std::move(trial);
+  selection_.clear();
+  solveAndShow();
+  emit message(tr("Pattern changed."));
+  return true;
 }
 
 bool SketchEditor::keyPress(QKeyEvent* e) {

@@ -74,7 +74,7 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] CREATE panel as split buttons (Rectangle, Circle, Arc, Slot): the button runs the tool it shows, its arrow lists the others.
 - [x] Intersect (Project ▾): where a clicked body crosses the sketch plane becomes fixed curves (lines, circles, others as splines). Break: a curve split at the crossings either side of the click, every piece kept (collinear lines / arcs of one circle).
 - [x] Project: any curve now (tilted circles, splines ... as fixed splines through points along them).
-- [ ] Patterns kept parametric (edit count / spacing later); Include (live link to the body).
+- [x] Patterns kept parametric: a sketch pattern is kept with the sketch; double-click one of its curves (with Select) to change the quantity, distance, direction or angle, and the copies are made again. Include (live link to the body) is Include 3D Geometry with Projection Link.
 - [x] Fully constrained curves turn black (dark theme: white), under-defined ones stay blue: while editing and in finished sketches in the canvas; the Browser shows a lock on fully constrained sketches.
 
 ### Solid
@@ -85,14 +85,14 @@ Behaviour already known to differ, before the videos; findings from the videos a
 - [x] Sweep / Loft handles (Sweep: the distance arrow; Loft: a takeoff handle at each end).
 - [x] Hole Tap Type: Simple, Clearance (ISO 273 close / normal / loose for M2-M24) and Tapped (drilled at the ISO 68-1 minor diameter, ISO coarse pitch; cosmetic, or Modeled with the thread groove cut in one go).
 - [x] Fine pitches (ISO Metric Fine), inch sizes (UNC / UNF) and a pipe thread's pitch (NPT, by the face's diameter). The pipe thread is cut straight: its taper is not modelled.
-- [ ] Rib, Web, Emboss, Thicken, Boundary Fill, Rule fillet / setback.
+- [x] Rib, Web, Emboss, Thicken, Boundary Fill, Rule Fillet (setback corners: see Fillet Corner Type below).
 - [x] Combine with Keep Tools and New Component output (the result as a body in a component of its own; the target stays).
 - [x] Appearance on bodies and single faces (Apply To), from a panel of swatches; Physical Material (affects mass in Properties).
 
 ### Navigation and display
 - [x] Orbit around a picked point (right-click the model: Set Orbit Center, a green dot marks it; Reset Orbit Center); free orbit vs constrained. Continuous orbit: not built.
 - [x] Display settings > Visual Style: the six styles (Shaded; Shaded with Hidden Edges; Shaded with Visible Edges Only, the default; Wireframe; Wireframe with Hidden Edges; Wireframe with Visible Edges Only). The wireframe hidden-line styles run hidden-line removal for each view direction.
-- [ ] Display settings: environment, ground shadow, layout grid.
+- [x] Display settings: environment, ground shadow, layout grid (Display menu on the navigation bar).
 - [x] Named views: Browser > Named Views with TOP, FRONT, RIGHT, HOME and the design's own; right-click the folder > New Named View saves the camera (kept in the design); double-click or Go To glides there; rename in place, Delete. Home view, Fit (F6).
 - [x] ViewCube: faces, edges and corners turn the view (Z up again, as the familiar cube does); dragging the cube orbits.
 
@@ -112,7 +112,7 @@ Gathered from the captions (the narrators describe each click); `[x]` is built a
 - [x] Double-click ends a line chain but keeps the Line tool (Day 14).
 - [x] P is Project: click a body edge to copy it into the sketch (seen along the sketch normal), or inside a face for all its edges (Days 6, 7, 10, 15, 20). Point has no key, as in the familiar tool.
 - [x] Project: other curve types (splines, tilted circles).
-- [ ] Projection Link that follows body changes; points.
+- [x] Projection Link that follows body changes; points (P, click a body corner: a fixed point; it does not follow the body).
 - [ ] A is Appearance (Tessera: Arc in the sketch).
 - [x] Intersect (Project / Include menu) puts body edges that cross the sketch plane into it (Days 4, 7).
 - [x] Dragging a circle centre (any point) onto a line midpoint (triangle glyph) adds the midpoint constraint on release (Day 14).

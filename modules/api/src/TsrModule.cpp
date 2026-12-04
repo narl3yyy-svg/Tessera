@@ -491,6 +491,19 @@ void bindTsr(py::module_& m) {
     return s.toJson();
   }, py::arg("data"), py::arg("entities"), py::arg("angle"), py::arg("count1"), py::arg("spacing1"),
      py::arg("count2") = 1, py::arg("spacing2") = 0.0, "Rectangular sketch pattern (cm, rad).");
+  m.def("sketch_pattern_of", [](const std::string& data, int entity) {
+    return sketch::patternOf(sketch::Sketch::fromJson(data), entity);
+  }, py::arg("data"), py::arg("entity"), "The kept pattern a curve belongs to, as an original or a copy (-1: none).");
+  m.def("sketch_pattern_edit", [](const std::string& data, int pattern, int count1, double spacing1, int count2,
+                                  double spacing2, double angle) {
+    sketch::Sketch s = sketch::Sketch::fromJson(data);
+    if (auto err = sketch::editPattern(s, pattern, count1, spacing1, count2, spacing2, angle); !err.empty())
+      throw std::runtime_error(err);
+    return s.toJson();
+  }, py::arg("data"), py::arg("pattern"), py::arg("count1"), py::arg("spacing1") = 0.0, py::arg("count2") = 1,
+     py::arg("spacing2") = 0.0, py::arg("angle") = 0.0,
+     "A kept sketch pattern made again with new values (cm, rad): rectangular (count1, spacing1, count2, spacing2, "
+     "angle = its direction) or circular (count1 = quantity, angle = the angle covered). Returns the new sketch JSON.");
   m.def("sketch_pattern_circular", [](const std::string& data, const std::vector<int>& entities, int center, int count,
                                       double total) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);
