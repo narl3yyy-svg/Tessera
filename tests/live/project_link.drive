@@ -1,0 +1,25 @@
+# Live: Project with the Sketch Palette's Projection Link. The top face's right
+# edge is projected linked (it follows the body); Projection Link is then
+# switched off and the front edge projected: that copy stays where it is.
+waitfor tsr.sketch.create
+wait 500
+bdclick Origin                # the XY plane is under the box: start from the Browser
+wait 300
+brclick XY
+wait 400
+key Down
+key Return
+waitfor sketch.line
+wait 600
+vclick 0.05 0.95
+key p
+waitfor palette.projectionLink
+wclick 40 15 20               # right edge of the top face
+wait 300
+click palette.projectionLink
+wait 300
+wclick 20 0 20                # front edge
+wait 300
+shot /tmp/live_project_link.png
+click palette.finish
+wait 800

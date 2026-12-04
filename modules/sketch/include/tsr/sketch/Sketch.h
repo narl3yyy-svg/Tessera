@@ -244,6 +244,14 @@ bool isCurveOffset(const Sketch& s, const Constraint& c);
 // distance sideways). solve() calls it; true when a copy moved.
 bool refreshCurveOffsets(Sketch& s);
 
+// How far a point is from a curve (any entity), measured to the curve itself.
+double curveDistance(const Sketch& s, int entity, double x, double y);
+// The same with a side: positive left of the curve's direction, negative
+// right. Past an open curve's end it is the distance to the curve carried on
+// straight, so the value changes smoothly as the point crosses the curve
+// (what the solver needs for a point kept on a spline).
+double signedCurveDistance(const Sketch& s, int entity, const Point& p);
+
 // Adds a constraint only if the sketch stays solvable and the constraint
 // actually removes a degree of freedom. Returns empty on success, else why not.
 std::string addConstraintChecked(Sketch& s, const Constraint& c);

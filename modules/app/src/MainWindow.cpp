@@ -355,6 +355,7 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   setCentralWidget(viewport_);
   connect(viewport_, &Viewport::contextMenuRequested, this, &MainWindow::showContextMenu);
   connect(viewport_, &Viewport::profileClicked, this, &MainWindow::onProfileClicked);
+  viewport_->setClickFilter([this](const QPointF& pos) { return pickAxisLine(pos); });
   connect(viewport_, &Viewport::dragArrowMoved, this, &MainWindow::onDragArrow);
   connect(viewport_, &Viewport::dragArrowTyped, this, [this](const QString& text) {
     if (sectionPanel_ && !sectionPicking_) {

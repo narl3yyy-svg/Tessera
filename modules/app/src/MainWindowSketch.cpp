@@ -890,6 +890,45 @@ void MainWindow::onProfileClicked(const QString& sketchName, int index) {
   updateProfilePicking();
 }
 
+bool MainWindow::pickAxisLine(const QPointF& widgetPos) {
+  if (!active_ || editor_ || !active_->findChild<QWidget*>(QStringLiteral("axisLine"))) return false;
+  if (active_->textInput(QStringLiteral("axis")) != QLatin1String("Sketch line")) return false;
+  QString name = active_->currentSketch();
+  if (name.isEmpty()) {
+    const auto all = session_.document().sketches();
+    if (!all.empty()) name = qs(all.back().name);
+  }
+  const auto rec = session_.document().sketch(name.toStdString());
+  if (!rec) return false;
+  try {
+    const gp_Ax3 frame = session_.document().planeFrame(rec->plane, rec->offset);
+    const sketch::Sketch sk = sketch::Sketch::fromJson(rec->data);
+    int n = 0, best = 0;
+    double bestGap = 7;   // pixels
+    for (const auto& e : sk.entities) {
+      if (e.type != sketch::EntityType::Line) continue;
+      ++n;
+      const QPointF a = viewport_->toWidget(sketch::toWorld(frame, sk.points[e.a].x, sk.points[e.a].y));
+      const QPointF b = viewport_->toWidget(sketch::toWorld(frame, sk.points[e.b].x, sk.points[e.b].y));
+      const QPointF d = b - a, w = widgetPos - a;
+      const double len2 = d.x() * d.x() + d.y() * d.y();
+      if (len2 < 1e-9) continue;
+      const double t = std::clamp((w.x() * d.x() + w.y() * d.y()) / len2, 0.0, 1.0);
+      const double gap = std::hypot(w.x() - t * d.x(), w.y() - t * d.y());
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = n;
+      }
+    }
+    if (best == 0) return false;
+    active_->setInputForTest(QStringLiteral("axisLine"), QString::number(best));
+    statusBar()->showMessage(tr("Axis: line %1 of %2.").arg(best).arg(name), 3000);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 void MainWindow::updateSketchTriad() {
   const int p = editor_ ? editor_->selectedPoint3D() : -1;
   if (p < 0) {

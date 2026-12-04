@@ -89,6 +89,11 @@ public:
   void setChamferType(ChamferType t);
   bool chamferFlipped() const { return chamferFlip_; }
   void flipChamfer();
+  // Project, Intersect and Include 3D Geometry (Sketch Palette > Feature
+  // Options): Projection Link on, the copies follow the body they came from
+  // when it changes; off, they stay where they were made.
+  bool projectionLink() const { return projectionLink_; }
+  void setProjectionLink(bool on) { projectionLink_ = on; }
 
   void undo();
   void redo();
@@ -387,6 +392,7 @@ private:
   bool filletPicked_ = false;
   ChamferType chamferType_ = ChamferType::Equal;
   bool chamferFlip_ = false;
+  bool projectionLink_ = true;
   // The chamfer at the cursor: its two curves (first one cut back d1) and
   // distances. False (err: why) when it cannot be made.
   bool chamferSizes(double x, double y, int& la, int& lb, double& d1, double& d2, std::string* err = nullptr) const;

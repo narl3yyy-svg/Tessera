@@ -289,6 +289,9 @@ private:
   QStringList preProfiles_;    // their inside points "x,y" (sketch cm)
   bool skipAutoProfile_ = false;
   void onProfileClicked(const QString& sketch, int index);
+  // Revolve with Axis set to Sketch line: a click on a line of the sketch
+  // makes it the axis. True when the click was used.
+  bool pickAxisLine(const QPointF& widgetPos);
   void onEdgeClicked(const QString& body, const TopoDS_Shape& edge);
   void updateEdgePicking();
   // In-canvas drag arrow for the open panel (MainWindowArrow.cpp).

@@ -102,4 +102,40 @@ after = json.loads(tsr.sketch_data(name))
 near(max(p[2] if len(p) > 2 else 0 for p in after["points"]), 3.0)
 near(max(p[0] for p in after["points"]), 4.0)
 assert len(after["entities"]) == 12, after["entities"]
+# Intersect curves ("Body1|section": where the body crosses the sketch plane)
+# follow the body: a box cut at mid height, then made longer and wider.
+tsr.new_document()
+cmd("tsr.primitive.box", length=4.0, width=2.0, height=3.0)
+data = {
+    "points": [[0, 0], [0, 0], [4, 0], [4, 2], [0, 2]],
+    "entities": [{"type": "line", "p": [a, b], "projected": True, "source": "Body1|section"}
+                 for a, b in ((1, 2), (2, 3), (3, 4), (4, 1))],
+    "constraints": [{"type": "fix", "p": [k], "v": float(x), "v2": float(y)}
+                    for k, x, y in ((1, 0, 0), (2, 4, 0), (3, 4, 2), (4, 0, 2))]}
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(data))
+cmd("tsr.feature.extrude", sketch="Sketch1", distance=0.5, operation="New Body")
+near(tsr.mass_properties("Body2")["volume"], 4 * 2 * 0.5)
+tsr.edit_feature(tsr.features()[0]["id"], length=6.0, width=2.5)
+assert tsr.features()[-1]["error"] == "" and tsr.features()[1]["error"] == "", tsr.features()
+P = json.loads(tsr.sketch_data("Sketch1"))["points"]
+assert sorted(map(tuple, P[1:])) == [(0, 0), (0, 2.5), (6, 0), (6, 2.5)], P
+near(tsr.mass_properties("Body2")["volume"], 6 * 2.5 * 0.5)
+
+# A cylinder's section is a circle that follows its diameter.
+tsr.new_document()
+cmd("tsr.primitive.cylinder", diameter=2.0, height=3.0)
+sec = json.loads(tsr.sketch_section("Body1", "XY", 1.0))
+kinds = sorted(e["type"] for e in sec["entities"])
+assert kinds in (["circle"], ["arc", "arc"]), sec["entities"]
+assert all(e["projected"] and e["source"] == "Body1|section" for e in sec["entities"]), sec["entities"]
+cmd("tsr.sketch.create", plane="XY", offset=1.0, data=json.dumps(sec))
+tsr.edit_feature(tsr.features()[0]["id"], diameter=3.0)
+assert tsr.features()[-1]["error"] == "", tsr.features()
+after = json.loads(tsr.sketch_data("Sketch1"))
+for e in after["entities"]:
+    near(e["r"], 1.5)
+    for k in e.get("p", []):
+        near(math.hypot(after["points"][k][0] - after["points"][e["c"]][0],
+                        after["points"][k][1] - after["points"][e["c"]][1]), 1.5)
+
 print("projection follow: OK")

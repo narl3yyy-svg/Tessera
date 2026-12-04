@@ -791,9 +791,13 @@ void SketchEditor::intersectAt(const QPointF& widgetPos) {
     return;
   }
   TopoDS_Shape body;
+  std::string source;   // the curves follow the body's section when it changes
   for (const auto& b : session_.document().bodies())
     for (TopExp_Explorer x(b.shape, TopAbs_FACE); x.More() && body.IsNull(); x.Next())
-      if (x.Current().IsSame(f)) body = b.shape;
+      if (x.Current().IsSame(f)) {
+        body = b.shape;
+        if (projectionLink_) source = b.name + "|section";
+      }
   if (body.IsNull()) return;
   PlaneEdges g;
   try {
@@ -801,7 +805,7 @@ void SketchEditor::intersectAt(const QPointF& widgetPos) {
     section.Approximation(true);
     section.Build();
     if (section.IsDone())
-      for (TopExp_Explorer x(section.Shape(), TopAbs_EDGE); x.More(); x.Next()) (void)projectEdgeShape(TopoDS::Edge(x.Current()), g);
+      for (TopExp_Explorer x(section.Shape(), TopAbs_EDGE); x.More(); x.Next()) (void)projectEdgeShape(TopoDS::Edge(x.Current()), g, source);
   } catch (const Standard_Failure&) {
   }
   if (g.empty()) {
@@ -866,7 +870,7 @@ void SketchEditor::projectAt(const QPointF& widgetPos) {
     return;
   }
   PlaneEdges g;
-  for (const auto& e : picked) (void)projectEdgeShape(e, g, edgeSource(e));
+  for (const auto& e : picked) (void)projectEdgeShape(e, g, projectionLink_ ? edgeSource(e) : std::string());
   if (g.empty() && g.vertices.empty()) {
     emit message(tr("That edge cannot be projected."));
     return;
@@ -978,7 +982,7 @@ void SketchEditor::includeAt(const QPointF& widgetPos) {
   }
   checkpoint();
   std::vector<std::string> sources;   // each copy follows its body edge
-  for (const auto& e : picked) sources.push_back(edgeSource(e));
+  for (const auto& e : picked) sources.push_back(projectionLink_ ? edgeSource(e) : std::string());
   const int n = sketch::includeEdges(sk_, frame_, picked, sources);
   if (n == 0) {
     undo_.pop_back();
@@ -1036,8 +1040,7 @@ int SketchEditor::materialize(const Pick& p) {
   const int pt = sk_.addPoint(p.x, p.y);
   sk_.points[pt].z = p.z;   // 3D Sketch: off the plane
   // Snapped onto a curve or a line's middle: keep it there.
-  if (p.onEntity >= 0 && p.onEntity < static_cast<int>(sk_.entities.size()) &&
-      sk_.entities[p.onEntity].type != EntityType::Spline)
+  if (p.onEntity >= 0 && p.onEntity < static_cast<int>(sk_.entities.size()))
     (void)sketch::addConstraintChecked(sk_, {ConstraintType::PointOnEntity, {pt}, {p.onEntity}});
   if (p.midpointOf >= 0 && p.midpointOf < static_cast<int>(sk_.entities.size()))
     (void)sketch::addConstraintChecked(sk_, {ConstraintType::Midpoint, {pt}, {p.midpointOf}});
@@ -1270,9 +1273,11 @@ SketchEditor::Snap SketchEditor::snapAt(double x, double y, int exclude) const {
   double best = tol;
   for (int i = 0; i < static_cast<int>(sk_.entities.size()); ++i) {
     const auto& e = sk_.entities[i];
-    if (e.type == EntityType::Spline || e.a == exclude || e.b == exclude) continue;
+    if (exclude >= 0 && (e.a == exclude || e.b == exclude)) continue;   // (circles have no a / b: -1)
+    // (A spline's own point cannot be kept on that spline.)
+    if (e.type == EntityType::Spline && (e.projected || std::find(e.fit.begin(), e.fit.end(), exclude) != e.fit.end())) continue;
     double px, py;
-    if (e.type == EntityType::Ellipse) {
+    if (e.type == EntityType::Ellipse || e.type == EntityType::Spline) {
       // The nearest point of the outline (finely sampled, then projected).
       const auto pts = curveSamples(i);
       double bd = 1e300;
@@ -4632,7 +4637,7 @@ void SketchEditor::trimAt(double x, double y, bool breakOnly) {
           const Entity& o = sk_.entities[j];
           // Its own end there: coincident; else on it.
           int sharedEnd = -1;
-          for (int oe : {o.a, o.b})
+          for (int oe : {o.ends().first, o.ends().second})
             if (oe >= 0 && same(sk_.points[oe], p)) sharedEnd = oe;
           bool on = false;
           if (o.type == EntityType::Line) {
@@ -4645,6 +4650,8 @@ void SketchEditor::trimAt(double x, double y, bool breakOnly) {
           } else if (o.type == EntityType::Circle || o.type == EntityType::Arc) {
             const sketch::Point& oc = sk_.points[o.center];
             on = std::abs(std::hypot(p.x - oc.x, p.y - oc.y) - o.radius) < tol;
+          } else {
+            on = sketch::curveDistance(sk_, j, p.x, p.y) < tol;   // splines, conics, ellipses
           }
           if (sharedEnd >= 0)
             sk_.addConstraint({ConstraintType::Coincident, {end, sharedEnd}, {}});

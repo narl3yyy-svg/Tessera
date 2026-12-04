@@ -540,6 +540,10 @@ void bindTsr(py::module_& m) {
     return s.toJson();
   }, py::arg("data"), py::arg("entity"), py::arg("x"), py::arg("y"), py::arg("break_only") = false,
      "Trim (or Break) a spline, conic or ellipse at the point (x, y) (cm) up to the nearest crossings.");
+  m.def("sketch_curve_distance", [](const std::string& data, int entity, double x, double y) {
+    return sketch::curveDistance(sketch::Sketch::fromJson(data), entity, x, y);
+  }, py::arg("data"), py::arg("entity"), py::arg("x"), py::arg("y"),
+     "How far the point (x, y) is from a curve of the sketch (cm).");
   m.def("sketch_crossings", [](const std::string& data, int entity) {
     std::vector<std::pair<double, double>> out;
     for (const auto& p : sketch::crossings(sketch::Sketch::fromJson(data), entity)) out.emplace_back(p.x, p.y);
@@ -592,6 +596,15 @@ void bindTsr(py::module_& m) {
   }, py::arg("body"), py::arg("point"), py::arg("plane"), py::arg("offset") = 0.0,
      "How the body edge at a point looks from a sketch plane when it is an ellipse or a tilted circle: its centre, "
      "long axis end, other half axis and (for an arc) ends, in sketch coordinates (cm).");
+  m.def("sketch_section", [](const std::string& body, const std::string& plane, double offset, const std::string& data) {
+    const auto b = activeSession().document().body(body);
+    if (!b) throw std::runtime_error("no body named '" + body + "'");
+    sketch::Sketch s = sketch::Sketch::fromJson(data);
+    if (sketch::sectionCurves(s, activeSession().document().planeFrame(plane, offset), b->shape, body + "|section") == 0)
+      throw std::runtime_error("Intersect: that body does not cross the sketch plane");
+    return s.toJson();
+  }, py::arg("body"), py::arg("plane"), py::arg("offset") = 0.0, py::arg("data") = std::string(),
+     "Intersect: where a body crosses a sketch plane, as fixed projected curves that follow the body.");
   m.def("sketch_include", [](const std::string& data, const std::string& plane, const std::string& body,
                              const std::vector<int>& edges, double offset) {
     const auto b = activeSession().document().body(body);

@@ -79,6 +79,12 @@ std::optional<ProjectedEllipse> projectedEllipse(const TopoDS_Edge& edge, const 
 int includeEdges(Sketch& s, const gp_Ax3& frame, const std::vector<TopoDS_Edge>& edges,
                  const std::vector<std::string>& sources = {});
 
+// Intersect: where a body crosses the sketch plane, added as fixed projected
+// curves (lines, circles and arcs as they are, ellipses exactly, anything
+// else as a spline through points along it). `source` ("Body1|section")
+// makes them follow the body's section when it changes. Returns how many.
+int sectionCurves(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& body, const std::string& source = {});
+
 // Project to Surface: the sketch's curves `entities` projected along the
 // sketch normal onto `faces`, added as fixed 3D curves (as Include 3D
 // Geometry adds them). Returns how many were made.

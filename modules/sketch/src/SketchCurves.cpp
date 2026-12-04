@@ -5,6 +5,7 @@
 #include "tsr/sketch/SketchOps.h"
 
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepAlgoAPI_Section.hxx>
 #include <BRep_Tool.hxx>
 #include <TopExp_Explorer.hxx>
 #include <BRepProj_Projection.hxx>
@@ -32,8 +33,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <optional>
+#include <set>
 
 namespace tsr::sketch {
 
@@ -111,6 +114,50 @@ std::vector<Point> crossingsOf(const Sketch& flat, int entity, const Curve2d& ta
   }
   return out;
 }
+
+// The nearest place on a curve to a point: its parameter and distance.
+std::pair<double, double> nearestOn(const Curve2d& c, const gp_Pnt2d& q) {
+  double u = c.t0, best = std::numeric_limits<double>::max();
+  try {
+    Geom2dAPI_ProjectPointOnCurve proj(q, c.c, c.t0, c.t1);
+    if (proj.NbPoints() > 0) {
+      u = proj.LowerDistanceParameter();
+      best = proj.LowerDistance();
+    }
+  } catch (const Standard_Failure&) {
+  }
+  for (double ue : {c.t0, c.t1}) {
+    const double d = c.c->Value(ue).Distance(q);
+    if (d < best - 1e-12) {
+      best = d;
+      u = ue;
+    }
+  }
+  return {u, best};
+}
+
+} // namespace
+
+double curveDistance(const Sketch& s, int entity, double x, double y) {
+  if (entity < 0 || entity >= static_cast<int>(s.entities.size())) return std::numeric_limits<double>::max();
+  const auto c = s.isSpace() ? curve2d(flattened(s), entity) : curve2d(s, entity);
+  if (!c) return std::numeric_limits<double>::max();
+  return nearestOn(*c, gp_Pnt2d(x, y)).second;
+}
+
+double signedCurveDistance(const Sketch& s, int entity, const Point& p) {
+  const auto c = s.isSpace() ? curve2d(flattened(s), entity) : curve2d(s, entity);
+  if (!c) throw SketchError("a point is kept on a curve that has no shape");
+  const gp_Pnt2d q(p.x, p.y);
+  const auto [u, best] = nearestOn(*c, q);
+  gp_Pnt2d f;
+  gp_Vec2d t;
+  c->c->D1(u, f, t);
+  if (t.Magnitude() < 1e-12) return best;
+  return (t.X() * (q.Y() - f.Y()) - t.Y() * (q.X() - f.X())) / t.Magnitude();
+}
+
+namespace {
 
 int newPoint(Sketch& s, const gp_Pnt2d& p) { return s.addPoint(p.X(), p.Y()); }
 
@@ -245,6 +292,31 @@ std::string trimCurve(Sketch& s, int entity, double x, double y, bool breakOnly)
       else pieces.push_back(makePiece(s, src, *c, c->t0, *hi, startPt, ph));
     }
     if (hi) pieces.push_back(makePiece(s, src, *c, *hi, c->t1, ph, endPt));
+  }
+  // The new ends stay on the curves they were cut at (coincident where that
+  // is the other curve's own end).
+  {
+    std::set<int> cutEnds;
+    for (int piece : pieces) {
+      const auto [a, b] = s.entities[piece].ends();
+      for (int q : {a, b})
+        if (q >= static_cast<int>(backup.points.size())) cutEnds.insert(q);
+    }
+    const int before = static_cast<int>(backup.entities.size());
+    for (int q : cutEnds) {
+      const Point at = s.points[q];
+      for (int j = 0; j < before; ++j) {
+        if (j == entity) continue;
+        const auto [a, b] = s.entities[j].ends();
+        int shared = -1;
+        for (int oe : {a, b})
+          if (oe >= 0 && std::hypot(s.points[oe].x - at.x, s.points[oe].y - at.y) < 1e-9) shared = oe;
+        if (shared >= 0)
+          s.addConstraint({ConstraintType::Coincident, {q, shared}, {}});
+        else if (curveDistance(s, j, at.x, at.y) < 1e-6)
+          s.addConstraint({ConstraintType::PointOnEntity, {q}, {j}});
+      }
+    }
   }
   // Points kept on an ellipse stay on its pieces (they share the ellipse).
   if (src.type == EntityType::Ellipse && !pieces.empty())
@@ -847,7 +919,7 @@ std::string finishExtend(Sketch& s, const Sketch& backup, int entity, int endPt,
   std::erase_if(s.constraints, [&](const Constraint& k) {
     return k.type == ConstraintType::Distance && k.points.empty() && k.entities.size() == 1 && k.entities[0] == entity;
   });
-  if (s.entities[target].type != EntityType::Spline) s.addConstraint({ConstraintType::PointOnEntity, {endPt}, {target}});
+  s.addConstraint({ConstraintType::PointOnEntity, {endPt}, {target}});
   const SolveResult r = solve(s);
   if (!r.ok) {
     s = backup;
@@ -1032,7 +1104,7 @@ std::string extendCurve(Sketch& s, int entity, double x, double y) {
     }
     sp.a = sp.fit.front();
     sp.b = sp.fit.back();
-    if (s.entities[target].type != EntityType::Spline) s.addConstraint({ConstraintType::PointOnEntity, {np}, {target}});
+    s.addConstraint({ConstraintType::PointOnEntity, {np}, {target}});
     const SolveResult r = solve(s);
     if (!r.ok || curve(s, xyFrame(), entity).IsNull()) {
       s = backup;
@@ -1042,6 +1114,73 @@ std::string extendCurve(Sketch& s, int entity, double x, double y) {
   }
   if (e.type == EntityType::Spline && e.kind == SplineKind::Conic) return "Extend: a conic cannot be extended";
   return "Extend: click near the free end of a line, arc, elliptical arc or spline";
+}
+
+int sectionCurves(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& body, const std::string& source) {
+  std::vector<TopoDS_Edge> edges;
+  try {
+    BRepAlgoAPI_Section section(body, gp_Pln(frame), false);
+    section.Approximation(true);
+    section.Build();
+    if (section.IsDone())
+      for (TopExp_Explorer x(section.Shape(), TopAbs_EDGE); x.More(); x.Next()) edges.push_back(TopoDS::Edge(x.Current()));
+  } catch (const Standard_Failure&) {
+  }
+  auto fixed = [&](double x, double y) {
+    const int p = s.addPoint(x, y);
+    s.addConstraint({ConstraintType::Fix, {p}, {}, x, y});
+    return p;
+  };
+  auto fixedAt = [&](const gp_Pnt& w) {
+    double x = 0, y = 0;
+    toSketch(frame, w, x, y);
+    return fixed(x, y);
+  };
+  int made = 0;
+  for (const TopoDS_Edge& edge : edges) {
+    BRepAdaptor_Curve c(edge);
+    const double t0 = c.FirstParameter(), t1 = c.LastParameter();
+    const gp_Pnt w0 = c.Value(t0), w1 = c.Value(t1);
+    const bool closed = w0.Distance(w1) < 1e-7;
+    int e = -1;
+    if (c.GetType() == GeomAbs_Line) {
+      if (closed) continue;
+      const int a = fixedAt(w0);
+      e = s.addLine(a, fixedAt(w1));
+    } else if (c.GetType() == GeomAbs_Circle) {
+      const gp_Circ circ = c.Circle();
+      const int centre = fixedAt(circ.Location());
+      if (closed) {
+        e = s.addCircleAt(centre, circ.Radius());
+      } else {
+        // Arcs run anticlockwise in the sketch: start where that holds.
+        double cx = 0, cy = 0, ax = 0, ay = 0, mx = 0, my = 0;
+        toSketch(frame, circ.Location(), cx, cy);
+        toSketch(frame, w0, ax, ay);
+        toSketch(frame, c.Value((t0 + t1) / 2), mx, my);
+        const bool ccw = (ax - cx) * (my - cy) - (ay - cy) * (mx - cx) > 0;
+        const int a = fixedAt(ccw ? w0 : w1);
+        e = s.addArc(centre, a, fixedAt(ccw ? w1 : w0));
+        s.entities[e].radius = circ.Radius();
+      }
+      s.addConstraint({ConstraintType::Radius, {}, {e}, circ.Radius()});
+    } else if (const auto el = c.GetType() == GeomAbs_Ellipse ? projectedEllipse(edge, frame) : std::nullopt) {
+      const int centre = fixed(el->cx, el->cy), a = fixed(el->ax, el->ay);
+      e = el->full ? s.addEllipse(centre, a, el->minor)
+                   : s.addEllipticalArc(centre, a, el->minor, fixed(el->sx, el->sy), fixed(el->ex, el->ey));
+      s.addConstraint({ConstraintType::Radius, {}, {e}, el->minor});
+    } else {
+      const int n = 32;
+      std::vector<int> fit;
+      for (int k = 0; k <= n - (closed ? 1 : 0); ++k) fit.push_back(fixedAt(c.Value(t0 + (t1 - t0) * k / n)));
+      if (closed) fit.push_back(fit.front());
+      e = s.addSpline(fit);
+    }
+    s.entities[e].projected = true;
+    s.entities[e].source = source;
+    ++made;
+  }
+  return made;
 }
 
 } // namespace tsr::sketch

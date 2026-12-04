@@ -662,6 +662,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent* e) {
       if (box && paint_) afterAreaSelect(AIS_SelectionScheme_Add);
       else if (box && freeform_ && lasso.size() >= 3) polygonSelect(lasso << e->position(), e->modifiers());
       else if (box) boxSelect(pressPos_, e->position(), e->modifiers());
+      else if (clickFilter_ && e->modifiers() == Qt::NoModifier && clickFilter_(e->position())) updateView();
       else clickSelect(e->position(), e->modifiers());
     }
     return;

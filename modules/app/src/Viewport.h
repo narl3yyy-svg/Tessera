@@ -5,6 +5,7 @@
 // Shift+middle-drag orbits, the wheel zooms about the cursor, left click/drag
 // selects, right click opens the context menu. The ViewCube (top right)
 // snaps to standard views.
+#include <functional>
 #include <QVector>
 #include <array>
 #include "tsr/doc/Document.h"
@@ -357,6 +358,9 @@ public:
   // The point of a shown body under a widget position (ray cast), if any.
   std::optional<gp_Pnt> pointAt(const QPointF& pos) const;
   QPointF lastPressPos() const { return pressPos_; }
+  // Asked first on a plain left click (widget position): true means the
+  // click was used and nothing is selected by it.
+  void setClickFilter(std::function<bool(const QPointF&)> f) { clickFilter_ = std::move(f); }
   // The line of sight through a point of the canvas (widget coordinates).
   std::optional<gp_Lin> rayAt(QPointF widgetPos) const;
   static QString faceSketchSpec(const TopoDS_Face& face);
@@ -495,6 +499,7 @@ private:
   bool constructionPicking_ = false;
   void rebuildConstruction();
   bool profilePicking_ = false;
+  std::function<bool(const QPointF&)> clickFilter_;
   std::vector<TopAbs_ShapeEnum> pickTypes_;
   bool sectionOn_ = false;
   Handle(Graphic3d_ClipPlane) clip_;

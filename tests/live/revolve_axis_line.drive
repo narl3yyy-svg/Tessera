@@ -1,0 +1,15 @@
+# Live: Revolve about a line of the sketch clicked in the canvas. Axis is set
+# to Sketch line, then the square's left side (x = 10 mm) is clicked: the
+# square turns a full turn about its own side.
+waitfor tsr.feature.revolve
+wait 600
+click tsr.feature.revolve
+waitfor panelOk
+wait 600
+choose axis 3                 # Sketch line
+wait 300
+wclick 10 12 0                # on the left side of the square
+wait 500
+shot /tmp/live_revolve_axis_line.png
+click panelOk
+wait 1000

@@ -135,6 +135,23 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
       sync();
     });
     g->addWidget(chamferRow_, chamferAt, 0);
+    // Project, Intersect, Include 3D Geometry: whether the copies stay linked
+    // to the body (and follow it when it changes).
+    projectRow_ = new QWidget;
+    auto* pr = new QHBoxLayout(projectRow_);
+    pr->setContentsMargins(0, 0, 0, 0);
+    projectionLink_ = new QCheckBox(tr("Projection Link"));
+    projectionLink_->setObjectName(QStringLiteral("palette.projectionLink"));
+    projectionLink_->setFocusPolicy(Qt::NoFocus);
+    projectionLink_->setToolTip(tr("On: projected geometry follows the body it came from when the body changes. "
+                                   "Off: it stays where it was made."));
+    projectionLink_->setChecked(true);
+    pr->addWidget(projectionLink_);
+    pr->addStretch(1);
+    connect(projectionLink_, &QCheckBox::toggled, this, [this](bool on) {
+      if (editor_) editor_->setProjectionLink(on);
+    });
+    g->addWidget(projectRow_, chamferAt + 1, 0);
     g->setColumnStretch(0, 1);
   }
   bodyLayout->addWidget(sectionHeader(tr("Feature Options"), featureSection_));
@@ -298,7 +315,8 @@ void SketchPalette::sync() {
   if (!editor_) return;
   const Tool t = editor_->tool();
   const bool chamfer = t == Tool::Chamfer;
-  bool any = chamfer;
+  const bool project = t == Tool::Project || t == Tool::Intersect || t == Tool::Include3D;
+  bool any = chamfer || project;
   for (auto& f : families_) {
     bool mine = false;
     for (auto& [tool, button] : f.buttons) {
@@ -309,6 +327,8 @@ void SketchPalette::sync() {
     any = any || mine;
   }
   chamferRow_->setVisible(chamfer);
+  projectRow_->setVisible(project);
+  projectionLink_->setChecked(editor_->projectionLink());
   chamferType_->setCurrentIndex(static_cast<int>(editor_->chamferType()));
   chamferFlip_->setChecked(editor_->chamferFlipped());
   featureSection_->setVisible(any);

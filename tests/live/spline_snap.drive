@@ -1,0 +1,34 @@
+# Live: a line drawn onto a spline between its fit points stays on the curve
+# (a point-on-curve constraint to the spline itself).
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-spline sketch.spline
+sclick 0 0
+sclick 20 10
+sclick 40 0
+key Return
+key Escape
+click sketch.line
+sclick 10 30
+smove 10 9
+sclick 10 7.5             # on the curve, between its first two points
+key Escape
+key Escape
+# The same onto a circle: a line down to its top.
+menu sketch.group-circle sketch.circle
+sclick -30 0
+sclick -20 0
+key Escape
+click sketch.line
+sclick -33 30
+smove -33 11
+sclick -33 9.6            # on the circle, a little left of its top
+key Escape
+key Escape
+wait 300
+shot /tmp/live_spline_snap.png
+click palette.finish
+wait 600

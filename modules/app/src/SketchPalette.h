@@ -64,6 +64,8 @@ private:
   QWidget* chamferRow_ = nullptr;
   QComboBox* chamferType_ = nullptr;
   QToolButton* chamferFlip_ = nullptr;
+  QWidget* projectRow_ = nullptr;        // Project / Intersect / Include 3D Geometry
+  QCheckBox* projectionLink_ = nullptr;
   QToolButton* lineNormal_ = nullptr;
   QToolButton* lineConstruction_ = nullptr;
   QCheckBox* grid_ = nullptr;

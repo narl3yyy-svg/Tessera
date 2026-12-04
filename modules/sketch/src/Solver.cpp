@@ -13,6 +13,7 @@
 
 #include <Eigen/Dense>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -299,8 +300,9 @@ private:
       return;
     }
     // Splines follow their fit points; constraints act on those points only.
+    // (A point can be kept on the curve itself.)
     for (int i : e)
-      if (E(i).type == EntityType::Spline)
+      if (E(i).type == EntityType::Spline && c.type != ConstraintType::PointOnEntity)
         throw SketchError(std::string("'") + typeName(c.type) + "' cannot apply to a spline; constrain its points");
     // Ellipses: a point can lie on one; other relations act on its centre
     // and axis point.
@@ -411,6 +413,8 @@ private:
           r.push_back(dist(p[0], E(e[0]).center) - E(e[0]).radius);
         } else if (E(e[0]).type == EntityType::Ellipse) {
           r.push_back(onEllipse(p[0], e[0]));
+        } else if (E(e[0]).type == EntityType::Spline) {
+          r.push_back(signedCurveDistance(s_, e[0], P(p[0])));
         } else {
           r.push_back(pointLineDistance(p[0], e[0]));
         }
@@ -638,6 +642,14 @@ struct System {
         const Constraint& c = s.constraints[blk.index];
         for (int p : c.points) point(p);
         for (int e : c.entities) entity(e);
+        // A point on a spline reads the whole curve, which also takes its end
+        // directions from the curves it is tangent or curvature-held to.
+        if (c.type == ConstraintType::PointOnEntity && c.entities.size() == 1 && c.entities[0] >= 0 &&
+            c.entities[0] < ne && s.entities[c.entities[0]].type == EntityType::Spline)
+          for (const Constraint& k : s.constraints)
+            if ((k.type == ConstraintType::Tangent || k.type == ConstraintType::Curvature) &&
+                std::find(k.entities.begin(), k.entities.end(), c.entities[0]) != k.entities.end())
+              for (int e : k.entities) entity(e);
       } else {
         entity(blk.index);
       }

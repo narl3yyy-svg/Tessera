@@ -2,6 +2,8 @@
 #include "tsr/doc/Document.h"
 
 #include "tsr/kernel/Io.h"
+#include <BRepAlgoAPI_Section.hxx>
+#include <map>
 #include <BRepClass3d_SolidClassifier.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
@@ -493,22 +495,10 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
     const auto& p = s.points[point];
     return std::hypot(p.x - q.x, p.y - q.y, p.z - q.z);
   };
-  for (int i = 0; i < static_cast<int>(s.entities.size()); ++i) {
+  // One projected curve moved onto a body edge as it is now.
+  auto follow = [&](int i, const TopoDS_Edge& edge) {
     sketch::Entity& e = s.entities[i];
-    if (!e.projected || e.source.empty()) continue;
     const bool space = e.included;   // Include 3D Geometry: as the edge is in space
-    const auto bar = e.source.find('|');
-    if (bar == std::string::npos) continue;
-    const auto body = doc.body(e.source.substr(0, bar));
-    if (!body) continue;
-    TopoDS_Edge edge;
-    try {
-      const auto found = kernel::resolveEdges(body->shape, e.source.substr(bar + 1));
-      if (found.empty()) continue;
-      edge = TopoDS::Edge(found.front());
-    } catch (const std::exception&) {
-      continue;
-    }
     BRepAdaptor_Curve c(edge);
     const double t0 = c.FirstParameter(), t1 = c.LastParameter();
     const At p0 = at(c.Value(t0), space), p1 = at(c.Value(t1), space);
@@ -519,7 +509,7 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
       place(e.b, swap ? p0 : p1);
     } else if (sketch::isRound(e.type) && c.GetType() == GeomAbs_Circle) {
       const gp_Circ circ = c.Circle();
-      if (std::abs(std::abs(circ.Axis().Direction().Dot(frame.Direction())) - 1) > 1e-9) continue;
+      if (std::abs(std::abs(circ.Axis().Direction().Dot(frame.Direction())) - 1) > 1e-9) return;
       place(e.center, at(circ.Location(), space));
       e.radius = circ.Radius();
       for (auto& k : s.constraints)
@@ -535,7 +525,7 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
     } else if (e.type == sketch::EntityType::Ellipse && !space) {
       // An ellipse, or a circle seen at a tilt: the exact ellipse it shows now.
       const auto el = sketch::projectedEllipse(edge, frame);
-      if (!el || el->full != e.fit.empty()) continue;
+      if (!el || el->full != e.fit.empty()) return;
       place(e.center, At{el->cx, el->cy, 0});
       // The long axis end on the side it was (either end is the same ellipse).
       const At far{el->ax, el->ay, 0}, near{2 * el->cx - el->ax, 2 * el->cy - el->ay, 0};
@@ -555,20 +545,103 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
       std::vector<At> pts;
       for (int k = 0; k <= n; ++k) {
         const At q = at(c.Value(t0 + (t1 - t0) * k / n), space);
-        if (!space && !pts.empty() && std::hypot(q.x - pts.back().x, q.y - pts.back().y) < 1e-7) continue;
+        if (!space && !pts.empty() && std::hypot(q.x - pts.back().x, q.y - pts.back().y) < 1e-7) return;
         pts.push_back(q);
       }
-      if (pts.size() < 2) continue;
+      if (pts.size() < 2) return;
       const bool closed = std::hypot(pts.front().x - pts.back().x, pts.front().y - pts.back().y,
                                      pts.front().z - pts.back().z) < 1e-7 && pts.size() > 3;
       const bool wasClosed = e.fit.size() > 2 && e.fit.front() == e.fit.back();
-      if (closed != wasClosed) continue;
+      if (closed != wasClosed) return;
       if (closed) pts.pop_back();
       const size_t own = e.fit.size() - (closed ? 1 : 0);
-      if (pts.size() != own) continue;
+      if (pts.size() != own) return;
       if (!closed && gap(e.fit.front(), pts.front()) > gap(e.fit.front(), pts.back())) std::reverse(pts.begin(), pts.end());
       for (size_t k = 0; k < own; ++k) place(e.fit[k], pts[k]);
     }
+  };
+  // Intersect curves ("Body1|section"): how well a section edge fits a curve
+  // of the sketch (the gap between them; negative: not the same kind).
+  auto fit = [&](int i, const TopoDS_Edge& edge) -> double {
+    const sketch::Entity& e = s.entities[i];
+    BRepAdaptor_Curve c(edge);
+    const At p0 = at(c.Value(c.FirstParameter()), false), p1 = at(c.Value(c.LastParameter()), false);
+    const bool closed = std::hypot(p0.x - p1.x, p0.y - p1.y) < 1e-7;
+    auto ends = [&](int a, int b) { return std::min(gap(a, p0) + gap(b, p1), gap(a, p1) + gap(b, p0)); };
+    switch (e.type) {
+      case sketch::EntityType::Line:
+        return c.GetType() == GeomAbs_Line ? ends(e.a, e.b) : -1;
+      case sketch::EntityType::Circle:
+        return c.GetType() == GeomAbs_Circle && closed ? gap(e.center, at(c.Circle().Location(), false)) : -1;
+      case sketch::EntityType::Arc:
+        return c.GetType() == GeomAbs_Circle && !closed ? ends(e.a, e.b) : -1;
+      case sketch::EntityType::Ellipse: {
+        if (c.GetType() != GeomAbs_Ellipse) return -1;
+        const auto el = sketch::projectedEllipse(edge, frame);
+        if (!el || el->full != e.fit.empty()) return -1;
+        return el->full ? gap(e.center, At{el->cx, el->cy, 0}) : ends(e.fit[0], e.fit[1]);
+      }
+      case sketch::EntityType::Spline: {
+        if (c.GetType() == GeomAbs_Line || c.GetType() == GeomAbs_Circle || c.GetType() == GeomAbs_Ellipse) return -1;
+        if (e.fit.size() < 2) return -1;
+        const bool wasClosed = e.fit.size() > 2 && e.fit.front() == e.fit.back();
+        if (closed != wasClosed) return -1;
+        return closed ? gap(e.fit.front(), p0) : ends(e.fit.front(), e.fit.back());
+      }
+    }
+    return -1;
+  };
+  std::map<std::string, std::vector<TopoDS_Edge>> sections;   // by body
+  std::map<std::string, std::vector<bool>> taken;
+  for (int i = 0; i < static_cast<int>(s.entities.size()); ++i) {
+    const sketch::Entity& e = s.entities[i];
+    if (!e.projected || e.source.empty()) continue;
+    const auto bar = e.source.find('|');
+    if (bar == std::string::npos) continue;
+    const std::string bodyName = e.source.substr(0, bar);
+    const auto body = doc.body(bodyName);
+    if (!body) continue;
+    if (e.source.substr(bar + 1) == "section") {
+      // Where the body crosses the sketch plane now: each curve onto the
+      // nearest piece of its kind that no other curve has taken.
+      if (!sections.count(bodyName)) {
+        auto& edges = sections[bodyName];
+        try {
+          BRepAlgoAPI_Section section(body->shape, gp_Pln(frame), false);
+          section.Approximation(true);
+          section.Build();
+          if (section.IsDone())
+            for (TopExp_Explorer x(section.Shape(), TopAbs_EDGE); x.More(); x.Next()) edges.push_back(TopoDS::Edge(x.Current()));
+        } catch (const Standard_Failure&) {
+        }
+        taken[bodyName].assign(edges.size(), false);
+      }
+      const auto& edges = sections[bodyName];
+      int best = -1;
+      double bestGap = 0;
+      for (int k = 0; k < static_cast<int>(edges.size()); ++k) {
+        if (taken[bodyName][k]) continue;
+        const double g = fit(i, edges[k]);
+        if (g >= 0 && (best < 0 || g < bestGap)) {
+          best = k;
+          bestGap = g;
+        }
+      }
+      if (best >= 0) {
+        taken[bodyName][best] = true;
+        follow(i, edges[best]);
+      }
+      continue;
+    }
+    TopoDS_Edge edge;
+    try {
+      const auto found = kernel::resolveEdges(body->shape, e.source.substr(bar + 1));
+      if (found.empty()) continue;
+      edge = TopoDS::Edge(found.front());
+    } catch (const std::exception&) {
+      continue;
+    }
+    follow(i, edge);
   }
 }
 
@@ -1396,7 +1469,7 @@ public:
                {"Sketch Y axis", "Sketch X axis", "Construction line", "Sketch line", "X", "Y", "Z",
                 "Construction axis", "Edge"},
                "Axis to turn about. Construction line: the sketch's first construction line. Sketch line: any "
-               "line of the sketch, by its number. Edge: a straight edge of a body, clicked in the canvas."),
+               "line of the sketch, clicked in the canvas or by its number. Edge: a straight edge of a body, clicked in the canvas."),
         {.id = "axisLine", .label = "Axis line", .tooltip = "Which line of the sketch: 1 the first drawn, 2 the next ...",
          .type = InputType::Integer, .defaultValue = std::int64_t{1}, .unit = Unit::None, .min = 1.0,
          .visibleWhen = "axis=Sketch line"},
