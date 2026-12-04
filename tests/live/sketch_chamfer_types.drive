@@ -1,0 +1,36 @@
+# Live: Sketch Chamfer's types from the Sketch Palette. Two distances at one
+# corner of a rectangle (5 mm, Tab, 10 mm), then distance and angle at
+# another (6 mm, Tab, 30 deg).
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-rectangle sketch.rectangle
+sclick 0 0
+sclick 40 30
+menu sketch.panel-modify sketch.menu-sketch-chamfer
+waitfor palette.chamferType
+choose palette.chamferType 2
+sclick 40 30              # the corner
+wait 200
+type 5
+key Tab
+type 10
+key Return
+wait 300
+choose palette.chamferType 1
+sclick 0 30
+wait 200
+type 6
+key Tab
+type 30
+key Return
+wait 300
+smove 20 15
+wait 200
+shot /tmp/live_sketch_chamfer_palette.png
+key Escape
+shot /tmp/live_sketch_chamfer_types.png
+click palette.finish
+wait 600

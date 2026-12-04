@@ -289,13 +289,31 @@ std::string filletCorner(Sketch& s, int la, int lb, double radius, int* arcOut) 
   return {};
 }
 
-std::string chamferCorner(Sketch& s, int la, int lb, double distance, int* lineOut) {
+std::optional<double> chamferAngleDistance(const Sketch& s, int la, int lb, double distance, double angle) {
+  if (!isLine(s, la) || !isLine(s, lb) || la == lb || !(distance > 0)) return std::nullopt;
+  Joints j(s);
+  const Entity A = s.entities[la], B = s.entities[lb];
+  for (int pa : {A.a, A.b})
+    for (int pb : {B.a, B.b})
+      if (j.same(pa, pb)) {
+        const V c = at(s, pa);
+        const V u = unit(at(s, pa == A.a ? A.b : A.a) - c), v = unit(at(s, pb == B.a ? B.b : B.a) - c);
+        const double theta = std::acos(std::clamp(dot(u, v), -1.0, 1.0));   // the corner's angle
+        if (!(angle > 1e-9) || angle + theta >= kPi - 1e-9) return std::nullopt;
+        // The triangle corner, cut on A, cut on B: sines over opposite sides.
+        return distance * std::sin(angle) / std::sin(theta + angle);
+      }
+  return std::nullopt;
+}
+
+std::string chamferCorner(Sketch& s, int la, int lb, double distance, int* lineOut, double distance2) {
+  if (distance2 < 0) distance2 = distance;
   const auto ok = [&](int e) {
     return e >= 0 && e < static_cast<int>(s.entities.size()) &&
            (s.entities[e].type == EntityType::Line || s.entities[e].type == EntityType::Arc);
   };
   if (!ok(la) || !ok(lb) || la == lb) return "Chamfer: pick two lines or arcs that meet at a corner";
-  if (!(distance > 0)) return "Chamfer: the distance must be greater than zero";
+  if (!(distance > 0) || !(distance2 > 0)) return "Chamfer: the distance must be greater than zero";
   Joints j(s);
   const Entity A = s.entities[la], B = s.entities[lb];
   int ea = -1, eb = -1;
@@ -308,7 +326,7 @@ std::string chamferCorner(Sketch& s, int la, int lb, double distance, int* lineO
   if (ea < 0) return "Chamfer: the two curves do not meet at a corner";
   // Where each curve is cut: `distance` from the corner, straight across
   // (along a line; on an arc, the point that far from the corner).
-  const auto cutOn = [&](const Entity& E, int ep, V& out) {
+  const auto cutOn = [&](const Entity& E, int ep, double distance, V& out) {
     const V p = at(s, ep);
     if (E.type == EntityType::Line) {
       const int far = ep == E.a ? E.b : E.a;
@@ -330,7 +348,7 @@ std::string chamferCorner(Sketch& s, int la, int lb, double distance, int* lineO
     return true;
   };
   V t1{}, t2{};
-  if (!cutOn(A, ea, t1) || !cutOn(B, eb, t2)) return "Chamfer: the distance is too large for these curves";
+  if (!cutOn(A, ea, distance, t1) || !cutOn(B, eb, distance2, t2)) return "Chamfer: the distance is too large for these curves";
   if (len(t1 - t2) < 1e-9) return "Chamfer: the curves run on together there";
   const Sketch backup = s;
   int pt1 = ea, pt2 = eb;

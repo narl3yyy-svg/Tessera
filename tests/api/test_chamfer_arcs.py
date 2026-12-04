@@ -51,4 +51,34 @@ try:
     raise AssertionError("a 50 mm chamfer was accepted")
 except RuntimeError as e:
     assert "too large" in str(e), e
+
+# Two distances on the arc and the line: 10 mm on the arc, 5 mm on the line.
+out = json.loads(tsr.sketch_chamfer(json.dumps(al), 0, 1, 1.0, distance2=0.5))
+P, ents = out["points"], out["entities"]
+a, b = P[ents[2]["p"][0]], P[ents[2]["p"][1]]
+assert sorted([round(dist(a, corner), 9), round(dist(b, corner), 9)]) == [0.5, 1.0], (a, b)
+line = ents[1]
+assert abs(min(P[line["p"][0]][0], P[line["p"][1]][0]) - 2.5) < 1e-6, line   # the line cut 5 mm
+
+# Distance and angle between two lines of a rectangle (30 deg from the first):
+# the second is cut back tan(30 deg) times the first; extruded, the area
+# lost is the triangle.
+rect = {"points": [[0, 0], [4, 0], [4, 3], [0, 3]],
+        "entities": [{"type": "line", "p": [0, 1]}, {"type": "line", "p": [1, 2]},
+                     {"type": "line", "p": [2, 3]}, {"type": "line", "p": [3, 0]}]}
+data = tsr.sketch_chamfer(json.dumps(rect), 0, 1, 1.0, angle=math.radians(30))
+tsr.run_command("tsr.sketch.create", plane="XY", data=data)
+tsr.run_command("tsr.feature.extrude", distance=1.0)
+v = tsr.mass_properties("Body1")["volume"]
+assert abs(v - (12 - 0.5 * math.tan(math.radians(30)))) < 1e-6, v
+try:
+    tsr.sketch_chamfer(json.dumps(rect), 0, 1, 1.0, angle=math.radians(95))
+    raise AssertionError("an angle past the corner was accepted")
+except RuntimeError as e:
+    assert "angle" in str(e), e
+try:
+    tsr.sketch_chamfer(json.dumps(al), 0, 1, 1.0, angle=math.radians(30))
+    raise AssertionError("distance and angle on an arc was accepted")
+except RuntimeError as e:
+    assert "two lines" in str(e), e
 print("sketch chamfer with arcs: OK")

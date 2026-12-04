@@ -81,6 +81,15 @@ public:
   void keepPalette();   // the palette's settings into the sketch (saved with it)
   bool construction() const { return construction_; }
 
+  // Sketch Chamfer's type (Sketch Palette > Feature Options): the same
+  // distance on both curves, a distance and an angle from the first curve,
+  // or a distance on each. Flip swaps which curve is first.
+  enum class ChamferType { Equal, DistanceAngle, TwoDistances };
+  ChamferType chamferType() const { return chamferType_; }
+  void setChamferType(ChamferType t);
+  bool chamferFlipped() const { return chamferFlip_; }
+  void flipChamfer();
+
   void undo();
   void redo();
   bool canUndo() const { return !undo_.empty(); }
@@ -370,6 +379,11 @@ private:
   double offsetAt(double x, double y, double magnitude) const;   // signed: the side of the cursor
   std::pair<int, int> filletLines_{-1, -1};
   int firstFilletLine_ = -1;
+  ChamferType chamferType_ = ChamferType::Equal;
+  bool chamferFlip_ = false;
+  // The chamfer at the cursor: its two curves (first one cut back d1) and
+  // distances. False (err: why) when it cannot be made.
+  bool chamferSizes(double x, double y, int& la, int& lb, double& d1, double& d2, std::string* err = nullptr) const;
   int offsetEntity_ = -1;
   bool mirrorLineStage_ = false;      // Mirror: objects picked, now the mirror line
   void mirrorPick(double x, double y);

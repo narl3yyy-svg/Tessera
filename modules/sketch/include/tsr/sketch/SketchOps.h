@@ -60,10 +60,19 @@ std::string trimCurve(Sketch& s, int entity, double x, double y, bool breakOnly 
 // curve's derivative there, 1 = the natural speed; (0, 0) frees it).
 std::string setSplineHandle(Sketch& s, int spline, int index, double tx, double ty);
 
-// Bevels the corner where two lines meet: both lines are shortened by
-// `distance` and joined by a new line. Line length dimensions on the two are
+// Bevels the corner where two lines (or arcs) meet: the first is cut back
+// `distance`, the second `distance2` (negative: the same distance), and the
+// cuts are joined by a new line. Line length dimensions on the two are
 // dropped. Returns empty on success (lineOut: the new line), else why not.
-std::string chamferCorner(Sketch& s, int lineA, int lineB, double distance, int* lineOut = nullptr);
+std::string chamferCorner(Sketch& s, int lineA, int lineB, double distance, int* lineOut = nullptr,
+                          double distance2 = -1);
+
+// Distance and angle chamfer between two lines: how far the second line is
+// cut back when the first is cut back `distance` and the chamfer line makes
+// `angle` (radians) with the first. Empty when the two are not lines meeting
+// at a corner or the angle leaves no chamfer (it must be between zero and
+// what the corner leaves).
+std::optional<double> chamferAngleDistance(const Sketch& s, int lineA, int lineB, double distance, double angle);
 
 // Extends a line's free end nearest (x, y) to the first curve it meets,
 // leaving the new end on that curve. Returns empty on success, else why not.

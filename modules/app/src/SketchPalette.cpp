@@ -3,6 +3,7 @@
 #include "SketchEditor.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -59,12 +60,41 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
     rectCenter_ = toolButton(QStringLiteral("palette.rectCenter"), QStringLiteral("center-rectangle"), tr("Center Rectangle"));
     connect(rect2_, &QToolButton::clicked, this, [this] { if (editor_) editor_->setTool(Tool::Rectangle); sync(); });
     connect(rectCenter_, &QToolButton::clicked, this, [this] { if (editor_) editor_->setTool(Tool::CenterRectangle); sync(); });
-    auto* buttons = new QHBoxLayout;
+    rectRow_ = new QWidget;
+    auto* buttons = new QHBoxLayout(rectRow_);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    buttons->addWidget(featureLabel_, 1);
     buttons->addWidget(rect2_);
     buttons->addWidget(rectCenter_);
-    buttons->addStretch();
-    g->addWidget(featureLabel_, 0, 0);
-    g->addLayout(buttons, 0, 1);
+    g->addWidget(rectRow_, 0, 0);
+
+    // Chamfer: its type, and Flip (which curve the first distance is on).
+    chamferRow_ = new QWidget;
+    auto* ch = new QGridLayout(chamferRow_);
+    ch->setContentsMargins(0, 0, 0, 0);
+    ch->addWidget(new QLabel(tr("Chamfer type")), 0, 0, 1, 2);
+    chamferType_ = new QComboBox;
+    chamferType_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    chamferType_->setMinimumContentsLength(14);
+    chamferType_->setObjectName(QStringLiteral("palette.chamferType"));
+    chamferType_->addItems({tr("Equal distance"), tr("Distance and angle"), tr("Two distances")});
+    chamferFlip_ = new QToolButton;
+    chamferFlip_->setObjectName(QStringLiteral("palette.chamferFlip"));
+    chamferFlip_->setText(QString::fromUtf8("\u21C4"));   // two arrows: swap
+    chamferFlip_->setToolTip(tr("Flip: put the first distance on the other curve"));
+    chamferFlip_->setCheckable(true);
+    ch->addWidget(chamferType_, 1, 0);
+    ch->addWidget(chamferFlip_, 1, 1);
+    ch->setColumnStretch(0, 1);
+    connect(chamferType_, &QComboBox::activated, this, [this](int i) {
+      if (editor_) editor_->setChamferType(static_cast<SketchEditor::ChamferType>(i));
+      sync();
+    });
+    connect(chamferFlip_, &QToolButton::clicked, this, [this] {
+      if (editor_) editor_->flipChamfer();
+      sync();
+    });
+    g->addWidget(chamferRow_, 1, 0);
     g->setColumnStretch(0, 1);
   }
   bodyLayout->addWidget(sectionHeader(tr("Feature Options"), featureSection_));
@@ -217,12 +247,17 @@ void SketchPalette::sync() {
   if (!editor_) return;
   const Tool t = editor_->tool();
   const bool rect = t == Tool::Rectangle || t == Tool::CenterRectangle;
-  featureSection_->setVisible(rect);
+  const bool chamfer = t == Tool::Chamfer;
+  rectRow_->setVisible(rect);
+  chamferRow_->setVisible(chamfer);
+  chamferType_->setCurrentIndex(static_cast<int>(editor_->chamferType()));
+  chamferFlip_->setChecked(editor_->chamferFlipped());
+  featureSection_->setVisible(rect || chamfer);
   // The section header sits right before the section.
   if (auto* lay = body_->layout())
     for (int i = 0; i + 1 < lay->count(); ++i)
       if (lay->itemAt(i + 1)->widget() == featureSection_ && lay->itemAt(i)->widget())
-        lay->itemAt(i)->widget()->setVisible(rect);
+        lay->itemAt(i)->widget()->setVisible(rect || chamfer);
   rect2_->setChecked(t == Tool::Rectangle);
   rectCenter_->setChecked(t == Tool::CenterRectangle);
   lineNormal_->setChecked(!editor_->construction());

@@ -3,6 +3,7 @@
 #include <QPointer>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QToolButton;
 class QWidget;
@@ -47,6 +48,10 @@ private:
   QLabel* featureLabel_ = nullptr;
   QToolButton* rect2_ = nullptr;
   QToolButton* rectCenter_ = nullptr;
+  QWidget* rectRow_ = nullptr;
+  QWidget* chamferRow_ = nullptr;
+  QComboBox* chamferType_ = nullptr;
+  QToolButton* chamferFlip_ = nullptr;
   QToolButton* lineNormal_ = nullptr;
   QToolButton* lineConstruction_ = nullptr;
   QCheckBox* grid_ = nullptr;

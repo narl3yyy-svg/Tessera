@@ -4,6 +4,7 @@
 #include "tsr/sketch/SketchOps.h"
 
 #include <cmath>
+#include <numbers>
 
 using namespace tsr::sketch;
 
@@ -368,6 +369,35 @@ TEST(sketch_chamfer_corner) {
   CHECK_EQ(ps.size(), size_t(1));
   CHECK_NEAR(ps[0].area, 12 - 0.125, 1e-6);
   CHECK(!chamferCorner(s, r.l[2], r.l[3], 9.0).empty());
+}
+
+TEST(sketch_chamfer_two_distances_and_angle) {
+  // Two distances: the first line (bottom) cut back 0.5, the second (right) 1.
+  Sketch s;
+  const Rect r = rect(s, 0, 0, 4, 3);
+  int line = -1;
+  CHECK_EQ(chamferCorner(s, r.l[0], r.l[1], 0.5, &line, 1.0), std::string());
+  const auto& e = s.entities[line];
+  const double xs = s.points[e.a].x + s.points[e.b].x, ys = s.points[e.a].y + s.points[e.b].y;
+  CHECK_NEAR(xs, 3.5 + 4, 1e-9);   // ends at (3.5, 0) and (4, 1)
+  CHECK_NEAR(ys, 0 + 1, 1e-9);
+  CHECK_NEAR(profiles(s, planeFrame("XY"))[0].area, 12 - 0.25, 1e-6);
+  // Distance and angle: 1 along the first line, 30 deg from it; at a right
+  // angle corner the second distance is tan(30 deg).
+  Sketch t;
+  const Rect q = rect(t, 0, 0, 4, 3);
+  const auto d2 = chamferAngleDistance(t, q.l[0], q.l[1], 1.0, std::numbers::pi / 6);
+  CHECK(d2.has_value());
+  CHECK_NEAR(*d2, std::tan(std::numbers::pi / 6), 1e-12);
+  CHECK(!chamferAngleDistance(t, q.l[0], q.l[1], 1.0, std::numbers::pi / 2).has_value());   // no room
+  CHECK(!chamferAngleDistance(t, q.l[0], q.l[2], 1.0, 0.5).has_value());                    // not a corner
+  // At a 60 deg corner, 45 deg from the first line: sin 45 / sin 105.
+  Sketch u;
+  const int o = u.addPoint(0, 0), a = u.addPoint(4, 0), b = u.addPoint(4 * std::cos(std::numbers::pi / 3), 4 * std::sin(std::numbers::pi / 3));
+  const int la = u.addLine(o, a), lb = u.addLine(o, b);
+  CHECK_NEAR(*chamferAngleDistance(u, la, lb, 1.0, std::numbers::pi / 4),
+             std::sin(std::numbers::pi / 4) / std::sin(std::numbers::pi * 105 / 180), 1e-12);
+  CHECK(!chamferCorner(u, la, lb, 1.0, nullptr, 0.0).empty());   // a zero distance is refused
 }
 
 TEST(sketch_extend_line) {

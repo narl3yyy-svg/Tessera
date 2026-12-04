@@ -234,7 +234,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Spline: emit message(tr("Spline: click the points the curve passes through; Enter, double-click or Esc finishes, clicking the first point closes it.")); break;
     case Tool::Fillet: emit message(tr("Fillet: click a corner (or two lines), then type the radius and press Enter (or click).")); break;
     case Tool::Offset: emit message(tr("Offset: click a curve (a spline or ellipse on its own); its connected chain is copied. Move to the side you want, type the distance, Enter (or click).")); break;
-    case Tool::Chamfer: emit message(tr("Chamfer: click a corner (or two lines or arcs), then type the distance and press Enter (or click).")); break;
+    case Tool::Chamfer: emit message(tr("Chamfer: click a corner (or two lines or arcs), then type the distance (Tab: the angle or second distance; the type and Flip are in the Sketch Palette) and press Enter (or click).")); break;
     case Tool::Extend: emit message(tr("Extend: click a line, arc, elliptical arc or spline near the end to lengthen it to the next curve.")); break;
     case Tool::Mirror:
       emit message(selection_.empty() ? tr("Mirror: click the curves to mirror, press Enter, then click the mirror line.")
@@ -294,6 +294,46 @@ void SketchEditor::setTool(Tool t) {
   }
   rebuild();
   if (!preselected.empty()) applyToSelection(preselected);
+}
+
+void SketchEditor::setChamferType(ChamferType t) {
+  if (chamferType_ == t) return;
+  chamferType_ = t;
+  clearHud();   // its boxes follow the type
+  if (tool_ == Tool::Chamfer && !steps_.empty()) updatePreview(cursorX_, cursorY_);
+  emit changed();
+}
+
+void SketchEditor::flipChamfer() {
+  chamferFlip_ = !chamferFlip_;
+  if (tool_ == Tool::Chamfer && !steps_.empty()) updatePreview(cursorX_, cursorY_);
+  emit changed();
+}
+
+bool SketchEditor::chamferSizes(double x, double y, int& la, int& lb, double& d1, double& d2, std::string* err) const {
+  if (filletLines_.first < 0) return false;
+  la = filletLines_.first, lb = filletLines_.second;
+  if (chamferFlip_) std::swap(la, lb);
+  d1 = hudLocked(0) ? hudValue(0) : filletRadiusAt(x, y);
+  switch (chamferType_) {
+    case ChamferType::Equal:
+      d2 = d1;
+      return true;
+    case ChamferType::TwoDistances:
+      d2 = hudLocked(1) ? hudValue(1) : d1;
+      return true;
+    case ChamferType::DistanceAngle: {
+      const double angle = hudLocked(1) ? hudValue(1) : std::numbers::pi / 4;
+      const auto other = sketch::chamferAngleDistance(sk_, la, lb, d1, angle);
+      if (!other) {
+        if (err) *err = "Chamfer: distance and angle needs two lines, and an angle the corner leaves room for";
+        return false;
+      }
+      d2 = *other;
+      return true;
+    }
+  }
+  return false;
 }
 
 void SketchEditor::resetSteps() {
@@ -1949,10 +1989,16 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
         return;
       }
       const double r = hudLocked(0) ? hudValue(0) : filletRadiusAt(x, y);
+      std::string err;
+      int ca = -1, cb = -1;
+      double d1 = 0, d2 = 0;
+      if (tool_ == Tool::Chamfer && !chamferSizes(x, y, ca, cb, d1, d2, &err)) {
+        emit message(QString::fromStdString(err));
+        return;
+      }
       checkpoint();
-      const std::string err = tool_ == Tool::Chamfer
-                                  ? sketch::chamferCorner(sk_, filletLines_.first, filletLines_.second, r)
-                                  : sketch::filletCorner(sk_, filletLines_.first, filletLines_.second, r);
+      err = tool_ == Tool::Chamfer ? sketch::chamferCorner(sk_, ca, cb, d1, nullptr, d2)
+                                   : sketch::filletCorner(sk_, filletLines_.first, filletLines_.second, r);
       resetSteps();
       if (!err.empty()) {
         undo_.pop_back();
@@ -3439,7 +3485,12 @@ void SketchEditor::ensureHud() {
       break;
     case Tool::TwoTangentCircle: fields = {{HudField::Length, tr("Diameter")}}; break;
     case Tool::Fillet: fields = {{HudField::Length, tr("Radius")}}; break;
-    case Tool::Chamfer: fields = {{HudField::Length, tr("Distance")}}; break;
+    case Tool::Chamfer:
+      if (chamferType_ == ChamferType::DistanceAngle) fields = {{HudField::Length, tr("Distance")}, {HudField::Angle, tr("Angle")}};
+      else if (chamferType_ == ChamferType::TwoDistances)
+        fields = {{HudField::Length, tr("Distance 1")}, {HudField::Length, tr("Distance 2")}};
+      else fields = {{HudField::Length, tr("Distance")}};
+      break;
     case Tool::Offset: fields = {{HudField::Length, tr("Offset")}}; break;
     default: return;
   }
@@ -3833,9 +3884,15 @@ void SketchEditor::updateHud(double x, double y) {
               {hudLocked(1) ? hudValue(1) : dist / 3, {x + off * 3, y}}};
       break;
     case Tool::Fillet:
-    case Tool::Chamfer:
       live = {{filletRadiusAt(x, y), {x + off * 3, y - off}}};
       break;
+    case Tool::Chamfer: {
+      const double d = filletRadiusAt(x, y);
+      live = {{d, {x + off * 3, y - off}}};
+      if (chamferType_ == ChamferType::DistanceAngle) live.push_back({std::numbers::pi / 4, {x + off * 3, y - off * 4}});
+      else if (chamferType_ == ChamferType::TwoDistances) live.push_back({hudLocked(0) ? hudValue(0) : d, {x + off * 3, y - off * 4}});
+      break;
+    }
     case Tool::Offset:
       live = {{std::abs(offsetAt(x, y, 0)), {x + off * 3, y - off}}};
       break;
@@ -5463,8 +5520,10 @@ void SketchEditor::updatePreview(double x, double y) {
     case Tool::Chamfer: {
       sketch::Sketch trial = sk_;
       int line = -1;
-      const double d = hudLocked(0) ? hudValue(0) : filletRadiusAt(x, y);
-      if (filletLines_.first >= 0 && sketch::chamferCorner(trial, filletLines_.first, filletLines_.second, d, &line).empty())
+      int ca = -1, cb = -1;
+      double d1 = 0, d2 = 0;
+      if (filletLines_.first >= 0 && chamferSizes(x, y, ca, cb, d1, d2) &&
+          sketch::chamferCorner(trial, ca, cb, d1, &line, d2).empty())
         trialCurves(trial, {line, filletLines_.first, filletLines_.second});
       break;
     }

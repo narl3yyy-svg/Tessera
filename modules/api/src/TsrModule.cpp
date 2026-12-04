@@ -445,11 +445,21 @@ void bindTsr(py::module_& m) {
     return s.toJson();
   }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("radius"),
      "Round the corner between two lines (cm); returns the new sketch JSON.");
-  m.def("sketch_chamfer", [](const std::string& data, int lineA, int lineB, double distance) {
+  m.def("sketch_chamfer", [](const std::string& data, int lineA, int lineB, double distance, double distance2,
+                             std::optional<double> angle) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);
-    if (auto err = sketch::chamferCorner(s, lineA, lineB, distance); !err.empty()) throw std::runtime_error(err);
+    if (angle) {
+      const auto d2 = sketch::chamferAngleDistance(s, lineA, lineB, distance, *angle);
+      if (!d2) throw std::runtime_error("Chamfer: that angle leaves no chamfer at this corner (two lines needed)");
+      distance2 = *d2;
+    }
+    if (auto err = sketch::chamferCorner(s, lineA, lineB, distance, nullptr, distance2); !err.empty())
+      throw std::runtime_error(err);
     return s.toJson();
-  }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("distance"));
+  }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("distance"), py::arg("distance2") = -1.0,
+     py::arg("angle") = py::none(),
+     "Bevel the corner between two lines or arcs (cm): equal distances; distance2 for two distances (line_b's); "
+     "or angle (radians, from line_a) for distance and angle. Returns the new sketch JSON.");
   m.def("sketch_extend", [](const std::string& data, int line, double x, double y) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);
     if (auto err = sketch::extendCurve(s, line, x, y); !err.empty()) throw std::runtime_error(err);
