@@ -233,7 +233,8 @@ void MainWindow::placeOnPlane(const QString& spec, const gp_Ax3& frame, const gp
     if (active_->textInput(QStringLiteral("operation")) == QLatin1String("New Body"))
       active_->setInputForTest(QStringLiteral("operation"), QStringLiteral("Join"));
     active_->pickBody(body);
-  } else if (active_->textInput(QStringLiteral("operation")) != QLatin1String("New Body")) {
+  } else if (active_->textInput(QStringLiteral("operation")) != QLatin1String("New Body") &&
+             active_->textInput(QStringLiteral("operation")) != QLatin1String("New Component")) {
     active_->setInputForTest(QStringLiteral("operation"), QStringLiteral("New Body"));
   }
   startPrimitiveDraw(frame, u, v);

@@ -21,7 +21,7 @@ tsr.undo()
 assert abs(root.bRepBodies.item(0).volume - v0) < 1e-9
 
 opts = [i for c in tsr.commands() if c["id"] == "tsr.primitive.box" for i in c["inputs"] if i["id"] == "operation"]
-assert opts[0]["choices"] == ["New Body", "Join", "Cut", "Intersect"], opts
+assert opts[0]["choices"] == ["New Body", "Join", "Cut", "Intersect", "New Component"], opts
 try:
     tsr.run_command("tsr.primitive.sphere", operation="Weld")
 except RuntimeError:

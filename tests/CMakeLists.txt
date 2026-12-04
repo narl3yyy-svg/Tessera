@@ -141,6 +141,10 @@ if(TSR_WITH_PYTHON)
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_dimension_edit.py)
   add_test(NAME api_control_closed
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_control_closed.py)
+  add_test(NAME api_move_components
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_move_components.py)
+  add_test(NAME api_new_component_op
+           COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_new_component_op.py)
   add_test(NAME api_curve_tags
            COMMAND tessera-cli --script ${CMAKE_CURRENT_SOURCE_DIR}/api/test_curve_tags.py)
   add_test(NAME api_handle_constraints

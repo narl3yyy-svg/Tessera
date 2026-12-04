@@ -227,8 +227,9 @@ kernel::Axis axisOf(const Inputs& in) {
 
 // Operation / target inputs shared by everything that makes solid geometry.
 void addOperationInputs(CommandDef& d) {
-  d.inputs.push_back(choice("operation", "Operation", {"New Body", "Join", "Cut", "Intersect"},
-                            "New Body, or combine with the target body."));
+  d.inputs.push_back(choice("operation", "Operation", {"New Body", "Join", "Cut", "Intersect", "New Component"},
+                            "New Body, or combine with the target body. New Component: a new body in a "
+                            "component of its own."));
   d.inputs.push_back(InputDef{.id = "target", .label = "Target body",
                               .tooltip = "Body to join/cut/intersect. Empty: the most recent body.",
                               .type = InputType::Body, .defaultValue = std::string{}, .optional = true});
@@ -243,7 +244,7 @@ void addParticipants(CommandDef& d) {
 }
 
 std::string validateOperation(const Inputs& in, const Document& doc) {
-  if (getString(in, "operation") == "New Body") return {};
+  if (getString(in, "operation") == "New Body" || getString(in, "operation") == "New Component") return {};
   const std::string target = getString(in, "target");
   if (target.empty() ? doc.bodies().empty() : !doc.body(target))
     return target.empty() ? "Operation: there is no body to combine with; choose New Body"
@@ -329,6 +330,19 @@ void applyToParticipants(Document& doc, const std::string& op, const std::vector
 void applyOperation(Document& doc, const Inputs& in, const TopoDS_Shape& tool, const std::string& what) {
   if (!kernel::isValid(tool)) throw CommandError(what + ": kernel produced an invalid body");
   const std::string op = getString(in, "operation");
+  if (op == "New Component") {
+    // A new body (or bodies, when it falls apart) in a component of its own.
+    std::vector<std::string> before;
+    for (const auto& b : doc.bodies()) before.push_back(b.name);
+    doc.noteTool(tool, "new", "");
+    storeBodies(doc, doc.nextBodyName(), tool, true);
+    Component c;
+    c.name = doc.nextComponentName();
+    for (const auto& b : doc.bodies())
+      if (std::find(before.begin(), before.end(), b.name) == before.end()) c.bodies.push_back(b.name);
+    if (!c.bodies.empty()) doc.setComponent(c);
+    return;
+  }
   if (op != "New Body" && in.count("participants")) {
     std::vector<std::string> names;
     std::stringstream ss(getString(in, "participants"));
@@ -1965,6 +1979,43 @@ private:
   CommandDef def_;
 };
 
+// The bodies named, each followed by the other bodies of its component (as
+// the component is now: a body added to it later moves with it too).
+static std::vector<std::string> withComponents(const Document& doc, const std::vector<std::string>& names) {
+  std::vector<std::string> out;
+  auto add = [&](const std::string& n) {
+    if (std::find(out.begin(), out.end(), n) == out.end()) out.push_back(n);
+  };
+  for (const auto& n : names) {
+    add(n);
+    if (const auto c = doc.componentOfBody(n))
+      if (const auto comp = doc.component(*c))
+        for (const auto& b : comp->bodies)
+          if (doc.body(b)) add(b);
+  }
+  return out;
+}
+
+// Copies of whole components become components themselves: the copies made
+// of each component's bodies (source body name, copy's name) are put in a
+// new component each. Bodies outside any component stay loose copies.
+static void groupCopies(Document& doc, const std::vector<std::pair<std::string, std::string>>& copies) {
+  std::vector<std::pair<std::string, std::vector<std::string>>> byComponent;
+  for (const auto& [source, copy] : copies) {
+    const auto c = doc.componentOfBody(source);
+    if (!c) continue;
+    auto it = std::find_if(byComponent.begin(), byComponent.end(), [&](const auto& g) { return g.first == *c; });
+    if (it == byComponent.end()) it = byComponent.insert(byComponent.end(), {*c, {}});
+    it->second.push_back(copy);
+  }
+  for (const auto& [from, bodies] : byComponent) {
+    Component c;
+    c.name = doc.nextComponentName();
+    c.bodies = bodies;
+    doc.setComponent(c);
+  }
+}
+
 class MoveCopy final : public Command {
 public:
   MoveCopy() {
@@ -1995,6 +2046,8 @@ public:
     InputDef oldAngle = ang("angle", "Angle");
     oldAngle.visibleWhen = "angle=-";
     def_.inputs = {
+        choice("moveObject", "Move Object", {"Bodies", "Components"},
+               "Bodies: the bodies clicked. Components: every body of the components they belong to."),
         {.id = "bodies", .label = "Objects", .tooltip = "Click the bodies to move. Empty: the most recent body.",
          .type = InputType::Bodies, .defaultValue = std::string{}, .optional = true},
         choice("moveType", "Move Type", {"Free Move", "Translate", "Rotate", "Point to Point", "Point to Position"},
@@ -2025,6 +2078,8 @@ public:
     std::vector<std::string> names = splitNames(in.count("bodies") ? getString(in, "bodies") : std::string());
     if (names.empty() && in.count("body") && !getString(in, "body").empty()) names.push_back(getString(in, "body"));
     if (names.empty() && !doc.bodies().empty()) names.push_back(doc.bodies().back().name);
+    // Components: each body brings the rest of its component along.
+    if (in.count("moveObject") && getString(in, "moveObject") == "Components") names = withComponents(doc, names);
     return names;
   }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -2045,7 +2100,9 @@ public:
   void prepare(Inputs& in, CommandContext& ctx) const override {
     const Document& doc = docOf(ctx);
     if (getString(in, "bodies").empty()) {
-      const auto names = targets(in, doc);
+      Inputs plain = in;
+      plain.erase("moveObject");   // the pick itself: its component is added on every replay
+      const auto names = targets(plain, doc);
       std::string joined;
       for (const auto& n : names) joined += (joined.empty() ? "" : ";") + n;
       in["bodies"] = joined;
@@ -2153,6 +2210,7 @@ public:
       };
     }
     const bool copy = getBool(in, "copy");
+    std::vector<std::pair<std::string, std::string>> copies;
     for (size_t i = 0; i < names.size(); ++i) {
       TopoDS_Shape r;
       try {
@@ -2160,9 +2218,14 @@ public:
       } catch (const kernel::KernelError& e) {
         throw CommandError(e.what());
       }
-      if (copy) doc.addBody(doc.nextBodyName(), r);
-      else doc.replaceBody(names[i], r);
+      if (copy) {
+        copies.emplace_back(names[i], doc.nextBodyName());
+        doc.addBody(copies.back().second, r);
+      } else {
+        doc.replaceBody(names[i], r);
+      }
     }
+    if (in.count("moveObject") && getString(in, "moveObject") == "Components") groupCopies(doc, copies);
   }
 
 private:
@@ -5411,7 +5474,9 @@ public:
         {.id = "angle", .label = "Angle", .tooltip = "Turns the body about the shared line.", .type = InputType::Real,
          .defaultValue = 0.0, .unit = Unit::Degree},
         {.id = "copy", .label = "Create Copy", .tooltip = "Keep the body where it is and add an aligned copy.",
-         .type = InputType::Bool, .defaultValue = false}};
+         .type = InputType::Bool, .defaultValue = false},
+        choice("object", "Object", {"Bodies", "Components"},
+               "Bodies: the body clicked moves. Components: its whole component moves with it.")};
   }
   const CommandDef& def() const override { return def_; }
   std::string validate(const Inputs& in, CommandContext& ctx) const override {
@@ -5423,6 +5488,10 @@ public:
     if (!doc.body(b1)) return "From: body '" + b1 + "' does not exist";
     if (!doc.body(b2)) return "To: body '" + b2 + "' does not exist";
     if (b1 == b2) return "To: pick on another body";
+    if (in.count("object") && getString(in, "object") == "Components") {
+      const auto c1 = doc.componentOfBody(b1), c2 = doc.componentOfBody(b2);
+      if (c1 && c2 && *c1 == *c2) return "To: pick on another component";
+    }
     return {};
   }
   void prepare(Inputs& in, CommandContext& ctx) const override {
@@ -7591,10 +7660,23 @@ void Align::apply(const Inputs& in, CommandContext& ctx) const {
     goal.Rotate(gp_Ax1(goal.Location(), goal.Direction()), angle);
   gp_Trsf t;
   t.SetDisplacement(a.frame, goal);
-  const auto body = doc.body(a.body);
-  const TopoDS_Shape moved = BRepBuilderAPI_Transform(body->shape, t, true).Shape();
-  if (in.count("copy") && getBool(in, "copy")) doc.addBody(doc.nextBodyName(), moved);
-  else doc.replaceBody(a.body, moved);
+  // Components: the rest of the picked body's component moves with it.
+  std::vector<std::string> names{a.body};
+  if (in.count("object") && getString(in, "object") == "Components") names = withComponents(doc, names);
+  std::vector<TopoDS_Shape> shapes;
+  for (const auto& n : names) shapes.push_back(doc.body(n)->shape);
+  const bool copy = in.count("copy") && getBool(in, "copy");
+  std::vector<std::pair<std::string, std::string>> copies;
+  for (size_t i = 0; i < names.size(); ++i) {
+    const TopoDS_Shape moved = BRepBuilderAPI_Transform(shapes[i], t, true).Shape();
+    if (copy) {
+      copies.emplace_back(names[i], doc.nextBodyName());
+      doc.addBody(copies.back().second, moved);
+    } else {
+      doc.replaceBody(names[i], moved);
+    }
+  }
+  if (in.count("object") && getString(in, "object") == "Components") groupCopies(doc, copies);
 }
 
 std::vector<JointOriginFrame> jointOriginFrames(const Document& doc) {

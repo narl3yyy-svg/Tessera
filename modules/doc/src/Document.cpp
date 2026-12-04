@@ -2131,7 +2131,7 @@ bool Document::unaffected(const Feature& f, const std::string& key, const Replay
     return str ? *str : std::string();
   };
   if (empty("body")) return false;
-  if (f.inputs.count("operation") && text_("operation") != "New Body" && empty("target")) return false;
+  if (f.inputs.count("operation") && text_("operation") != "New Body" && text_("operation") != "New Component" && empty("target")) return false;
   return true;
 }
 
