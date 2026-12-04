@@ -725,6 +725,62 @@ std::string setSplineHandle(Sketch& s, int spline, int index, double tx, double 
   return {};
 }
 
+bool isHandleRule(const Sketch& s, const Constraint& c) {
+  if (c.type != ConstraintType::TangentHandle || c.points.size() != 1 || c.entities.empty()) return false;
+  const int ne = static_cast<int>(s.entities.size());
+  if (c.entities[0] < 0 || c.entities[0] >= ne) return false;
+  const Entity& sp = s.entities[c.entities[0]];
+  if (sp.type != EntityType::Spline || sp.kind != SplineKind::Fit) return false;
+  if (std::find(sp.fit.begin(), sp.fit.end(), c.points[0]) == sp.fit.end()) return false;
+  const int mode = static_cast<int>(std::lround(c.value));
+  if (mode == 0 || mode == 1) return c.entities.size() == 1;
+  if (mode != 2 && mode != 3) return false;
+  return c.entities.size() == 2 && c.entities[1] >= 0 && c.entities[1] < ne && s.entities[c.entities[1]].type == EntityType::Line;
+}
+
+bool refreshHandles(Sketch& s) {
+  bool changed = false;
+  for (const Constraint& c : s.constraints) {
+    if (c.driven || !isHandleRule(s, c)) continue;
+    const int spline = c.entities[0];
+    const int mode = static_cast<int>(std::lround(c.value));
+    double dx = 1, dy = 0;
+    if (mode == 1) {
+      dx = 0, dy = 1;
+    } else if (mode >= 2) {
+      const Entity& l = s.entities[c.entities[1]];
+      const double lx = s.points[l.b].x - s.points[l.a].x, ly = s.points[l.b].y - s.points[l.a].y;
+      const double n = std::hypot(lx, ly);
+      if (n < 1e-12) continue;
+      dx = (mode == 2 ? lx : -ly) / n;
+      dy = (mode == 2 ? ly : lx) / n;
+    }
+    const std::vector<int> fit = s.entities[spline].fit;
+    const bool closed = fit.size() > 2 && fit.front() == fit.back();
+    for (int i = 0; i < static_cast<int>(fit.size()) - (closed ? 1 : 0); ++i) {
+      if (fit[i] != c.points[0]) continue;
+      const Entity& e = s.entities[spline];
+      // The handle as it is: its own direction and length, or (not set) the
+      // way the curve runs there at the natural speed.
+      double tx = 0, ty = 0;
+      if (i < static_cast<int>(e.handles.size())) tx = e.handles[i].x, ty = e.handles[i].y;
+      double len = std::hypot(tx, ty);
+      if (len < 1e-9) {
+        len = 1;
+        for (const SplineHandle& h : splineHandles(s, spline))
+          if (h.index == i) tx = h.tx, ty = h.ty;
+      }
+      const double sg = tx * dx + ty * dy < 0 ? -1.0 : 1.0;
+      const double nx = sg * dx * len, ny = sg * dy * len;
+      if (std::hypot(nx - tx, ny - ty) < 1e-12 && i < static_cast<int>(e.handles.size()) &&
+          std::hypot(e.handles[i].x, e.handles[i].y) > 1e-9)
+        continue;
+      if (setSplineHandle(s, spline, i, nx, ny).empty()) changed = true;
+    }
+  }
+  return changed;
+}
+
 int projectToSurface(Sketch& s, const gp_Ax3& frame, const TopoDS_Shape& faces, const std::vector<int>& entities,
                      bool closest, const gp_Dir* direction) {
   if (faces.IsNull()) return 0;

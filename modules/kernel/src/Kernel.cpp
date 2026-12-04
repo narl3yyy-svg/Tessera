@@ -4063,18 +4063,48 @@ bool isValid(const TopoDS_Shape& s) {
   return a.IsValid();
 }
 
+namespace {
+// A flat face's area from its boundary (Green's theorem, four Gauss points
+// on each of many steps along every edge); -1 when the face is not flat.
+double flatFaceArea(const TopoDS_Face& f) {
+  const BRepAdaptor_Surface surf(f, false);
+  if (surf.GetType() != GeomAbs_Plane) return -1;
+  const gp_Pln pl = surf.Plane();
+  const gp_Pnt o = pl.Location();
+  const gp_Vec n(pl.Axis().Direction());
+  static const double gx[4] = {-0.8611363115940526, -0.3399810435848563, 0.3399810435848563, 0.8611363115940526};
+  static const double gw[4] = {0.3478548451374538, 0.6521451548625461, 0.6521451548625461, 0.3478548451374538};
+  double total = 0;
+  for (TopExp_Explorer ex(f, TopAbs_EDGE); ex.More(); ex.Next()) {
+    const TopoDS_Edge e = TopoDS::Edge(ex.Current());
+    if (BRep_Tool::Degenerated(e)) continue;
+    const BRepAdaptor_Curve c(e);
+    const double t0 = c.FirstParameter(), t1 = c.LastParameter();
+    if (!std::isfinite(t0) || !std::isfinite(t1)) return -1;
+    const GeomAbs_CurveType type = c.GetType();
+    const int steps = type == GeomAbs_Line ? 1 : type == GeomAbs_Circle || type == GeomAbs_Ellipse ? 64 : 512;
+    double sum = 0;
+    for (int k = 0; k < steps; ++k) {
+      const double a = t0 + (t1 - t0) * k / steps, b = t0 + (t1 - t0) * (k + 1) / steps;
+      for (int g = 0; g < 4; ++g) {
+        gp_Pnt p;
+        gp_Vec d;
+        c.D1((a + b) / 2 + gx[g] * (b - a) / 2, p, d);
+        sum += gw[g] * (b - a) / 2 * gp_Vec(o, p).Crossed(d).Dot(n);
+      }
+    }
+    total += e.Orientation() == TopAbs_REVERSED ? -sum : sum;
+  }
+  return std::abs(total) / 2;
+}
+} // namespace
+
 MassProperties massProperties(const TopoDS_Shape& s) {
   MassProperties m;
   if (s.IsNull()) return m;
   GProp_GProps vol, surf;
   BRepGProp::SurfaceProperties(s, surf);
   m.area = surf.Mass();
-  // A surface body (no solid) has no volume; its centre is the area's.
-  if (!TopExp_Explorer(s, TopAbs_SOLID).More()) {
-    const gp_Pnt c = surf.CentreOfMass();
-    m.centerOfMass = {c.X(), c.Y(), c.Z()};
-    return m;
-  }
   // Free-form (B-spline, Bezier) faces: the adaptive integration, which the
   // fixed-order one is not accurate enough for on rational surfaces.
   bool freeForm = false;
@@ -4093,6 +4123,42 @@ MassProperties massProperties(const TopoDS_Shape& s) {
       const GeomAbs_CurveType t = BRepAdaptor_Curve(e).GetType();
       splineEdges = t == GeomAbs_BSplineCurve || t == GeomAbs_BezierCurve || t == GeomAbs_OtherCurve || t == GeomAbs_OffsetCurve;
     }
+  // The area too: a flat face bounded by spline edges is integrated round
+  // its boundary in small steps (the fixed-order integration over the face
+  // can be 0.1% off there, and the adaptive one is worse).
+  if (splineEdges) {
+    double area = 0;
+    for (TopExp_Explorer fx(s, TopAbs_FACE); fx.More(); fx.Next()) {
+      const TopoDS_Face f = TopoDS::Face(fx.Current());
+      const double flat = flatFaceArea(f);
+      if (flat >= 0) {
+        area += flat;
+        continue;
+      }
+      // A swept spline (the side of an extruded or revolved spline profile)
+      // is integrated span by span once it is a B-spline surface.
+      TopoDS_Shape face = f;
+      const GeomAbs_SurfaceType t = BRepAdaptor_Surface(f, false).GetType();
+      if (t == GeomAbs_SurfaceOfExtrusion || t == GeomAbs_SurfaceOfRevolution || t == GeomAbs_OffsetSurface ||
+          t == GeomAbs_OtherSurface) {
+        try {
+          BRepBuilderAPI_NurbsConvert conv(f, true);
+          if (conv.IsDone() && !conv.Shape().IsNull()) face = conv.Shape();
+        } catch (const Standard_Failure&) {
+        }
+      }
+      GProp_GProps g;
+      BRepGProp::SurfaceProperties(face, g);
+      area += g.Mass();
+    }
+    m.area = area;
+  }
+  // A surface body (no solid) has no volume; its centre is the area's.
+  if (!TopExp_Explorer(s, TopAbs_SOLID).More()) {
+    const gp_Pnt c = surf.CentreOfMass();
+    m.centerOfMass = {c.X(), c.Y(), c.Z()};
+    return m;
+  }
   if (freeForm) BRepGProp::VolumeProperties(s, vol, 1e-9, true);
   else if (splineEdges) BRepGProp::VolumePropertiesGK(s, vol, 1e-10, false, true, true);   // (and the centre of mass)
   else BRepGProp::VolumeProperties(s, vol);

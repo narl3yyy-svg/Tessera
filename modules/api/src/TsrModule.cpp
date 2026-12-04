@@ -509,12 +509,13 @@ void bindTsr(py::module_& m) {
   }, py::arg("data"), py::arg("entities"), py::arg("dx") = 0.0, py::arg("dy") = 0.0, py::arg("angle") = 0.0,
      py::arg("scale") = 1.0, py::arg("cx") = 0.0, py::arg("cy") = 0.0, py::arg("copy") = false,
      "Move / turn / scale sketch curves (or copies of them).");
-  m.def("sketch_offset", [](const std::string& data, int entity, double distance) {
+  m.def("sketch_offset", [](const std::string& data, int entity, double distance, bool chain) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);
-    if (auto err = sketch::offsetChain(s, entity, distance); !err.empty()) throw std::runtime_error(err);
+    if (auto err = sketch::offsetChain(s, entity, distance, nullptr, chain); !err.empty()) throw std::runtime_error(err);
     return s.toJson();
-  }, py::arg("data"), py::arg("entity"), py::arg("distance"),
-     "Offset the chain through an entity (cm; closed chains: positive is outward); returns the new sketch JSON.");
+  }, py::arg("data"), py::arg("entity"), py::arg("distance"), py::arg("chain") = true,
+     "Offset the chain through an entity (cm; closed chains: positive is outward), or with chain=False that curve "
+     "alone; returns the new sketch JSON.");
   m.def("insert_dxf", [](const std::string& path, const std::string& plane, double scale) {
     std::ifstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("cannot read " + path);
@@ -693,6 +694,19 @@ void bindTsr(py::module_& m) {
   }, py::arg("data"), py::arg("locked") = std::vector<int>{}, py::arg("dense") = false,
      "Solve a sketch (JSON): ok, the degrees of freedom left, the solved sketch and which points and "
      "entities are fully determined. locked: points held where they are. dense: use dense matrices only.");
+  m.def("sketch_constrain", [](const std::string& data, const std::string& constraint) {
+    // The constraint goes through the sketch's own reader, then is added the
+    // way the editor adds one: only if it fits and takes a freedom away.
+    auto j = nlohmann::json::parse(data);
+    j["constraints"].push_back(nlohmann::json::parse(constraint));
+    sketch::Sketch s = sketch::Sketch::fromJson(j.dump());
+    const sketch::Constraint c = s.constraints.back();
+    s.constraints.pop_back();
+    if (const std::string err = sketch::addConstraintChecked(s, c); !err.empty()) throw std::runtime_error(err);
+    return s.toJson();
+  }, py::arg("data"), py::arg("constraint"),
+     "Add one constraint (JSON, as in a sketch's \"constraints\") as the editor does: refused with the reason when "
+     "it conflicts or is already implied. Returns the solved sketch JSON.");
   m.def("sketch_data", [](const std::string& name) {
     const auto rec = activeSession().document().sketch(name);
     if (!rec) throw std::runtime_error("no sketch named '" + name + "'");

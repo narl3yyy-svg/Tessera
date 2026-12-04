@@ -105,6 +105,11 @@ enum class ConstraintType {
   AlongX,
   AlongY,
   AlongZ,
+  // A fit point spline's tangent handle held in a direction: entities[0] the
+  // spline, points[0] its fit point; value 0 horizontal, 1 vertical, 2
+  // parallel to the line entities[1], 3 perpendicular to it. The handle keeps
+  // its length (the curve's fullness there); refreshHandles turns it.
+  TangentHandle,
   // Dimensions (value in cm or radians):
   Distance,           // points[0]-points[1]; or a line's length; or points[0] to line entities[0]
   HorizontalDistance, // signed x distance points[0] -> points[1] (or along a line)
@@ -123,6 +128,10 @@ struct Constraint {
   std::vector<int> entities;
   double value = 0;
   double value2 = 0;
+  // Fix in a 3D sketch: the height the point stays at (has3: set; older
+  // sketches hold x and y only).
+  double value3 = 0;
+  bool has3 = false;
   // Dimensions only: the expression the value came from ("width / 2"), empty
   // for a plain number. Evaluated again when the design recomputes.
   std::string expression;
@@ -247,6 +256,14 @@ bool isCurveOffset(const Sketch& s, const Constraint& c);
 // Rebuilds every such copy from its original (points along it, moved the
 // distance sideways). solve() calls it; true when a copy moved.
 bool refreshCurveOffsets(Sketch& s);
+
+// A TangentHandle constraint that names a fit point spline, one of its fit points
+// and (parallel / perpendicular) a line.
+bool isHandleRule(const Sketch& s, const Constraint& c);
+// Turns every constrained tangent handle to its direction (keeping its
+// length, and the side it already points to). solve() calls it; true when a
+// handle changed.
+bool refreshHandles(Sketch& s);
 
 // How far a point is from a curve (any entity), measured to the curve itself.
 double curveDistance(const Sketch& s, int entity, double x, double y);

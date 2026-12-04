@@ -1,0 +1,26 @@
+# Live: Offset with Chain Selection switched off in the Sketch Palette copies
+# only the side clicked, not the whole rectangle.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-rectangle sketch.rectangle
+sclick 0 0
+sclick 40 30
+key Escape
+key o
+waitfor palette.offsetChain
+check palette.offsetChain
+wait 200
+shot /tmp/live_offset_chain_palette.png
+sclick 20 30              # the top side alone
+smove 20 42
+wait 200
+type 10
+key Return
+wait 300
+key Escape
+shot /tmp/live_offset_chain.png
+click palette.finish
+wait 600

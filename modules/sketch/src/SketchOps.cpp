@@ -597,14 +597,18 @@ std::vector<ChainSegment> chainOf(const Sketch& s, int entity, bool* closed) {
   return chain;
 }
 
-std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>* created) {
+std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>* created, bool wholeChain) {
   if (std::abs(distance) < 1e-9) return "Offset: the distance must not be zero";
   bool closed = false;
   if (entity >= 0 && entity < static_cast<int>(s.entities.size()) &&
       (s.entities[entity].type == EntityType::Spline || s.entities[entity].type == EntityType::Ellipse))
     return offsetCurve(s, entity, distance, created);
-  const auto chain = chainOf(s, entity, &closed);
+  auto chain = chainOf(s, entity, &closed);
   if (chain.empty()) return "Offset: pick a line, arc, circle, ellipse or spline";
+  if (!wholeChain && s.entities[entity].type != EntityType::Circle) {   // the picked curve alone
+    chain = {{entity, true}};
+    closed = false;
+  }
   const Sketch backup = s;
   std::vector<int> made;
 

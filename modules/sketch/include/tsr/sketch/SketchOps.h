@@ -47,8 +47,10 @@ std::vector<ChainSegment> chainOf(const Sketch& s, int entity, bool* closed = nu
 // closed chain positive is outward; for an open one, to the right of its
 // first curve's a -> b direction). New lines are parallel to the originals
 // and new arcs share their centres. Returns empty on success, else why not.
-// `created` receives the new entities.
-std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>* created = nullptr);
+// `created` receives the new entities. wholeChain false: the picked curve
+// alone (to the right of its a -> b direction), not the chain it is part of.
+std::string offsetChain(Sketch& s, int entity, double distance, std::vector<int>* created = nullptr,
+                        bool wholeChain = true);
 
 // A parallel copy of a spline, conic or ellipse `distance` sideways (closed
 // curves: positive is outward; open ones: to the right of their direction),

@@ -489,6 +489,7 @@ void followProjections(const Document& doc, sketch::Sketch& s, const gp_Ax3& fra
     if (auto* f = fixOf(point)) {
       f->value = q.x;
       f->value2 = q.y;
+      if (f->has3) f->value3 = q.z;
     }
   };
   auto gap = [&](int point, const At& q) {

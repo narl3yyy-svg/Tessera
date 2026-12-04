@@ -152,6 +152,22 @@ SketchPalette::SketchPalette(SketchEditor* editor, QWidget* parent) : QDialog(pa
       if (editor_) editor_->setProjectionLink(on);
     });
     g->addWidget(projectRow_, chamferAt + 1, 0);
+    // Offset: the whole connected chain, or the clicked curve alone.
+    offsetRow_ = new QWidget;
+    auto* orow = new QHBoxLayout(offsetRow_);
+    orow->setContentsMargins(0, 0, 0, 0);
+    offsetChain_ = new QCheckBox(tr("Chain Selection"));
+    offsetChain_->setObjectName(QStringLiteral("palette.offsetChain"));
+    offsetChain_->setFocusPolicy(Qt::NoFocus);
+    offsetChain_->setToolTip(tr("On: the curves connected to the one you click are offset together. "
+                                "Off: only the curve you click."));
+    offsetChain_->setChecked(true);
+    orow->addWidget(offsetChain_);
+    orow->addStretch(1);
+    connect(offsetChain_, &QCheckBox::toggled, this, [this](bool on) {
+      if (editor_) editor_->setOffsetChain(on);
+    });
+    g->addWidget(offsetRow_, chamferAt + 2, 0);
     g->setColumnStretch(0, 1);
   }
   bodyLayout->addWidget(sectionHeader(tr("Feature Options"), featureSection_));
@@ -316,7 +332,8 @@ void SketchPalette::sync() {
   const Tool t = editor_->tool();
   const bool chamfer = t == Tool::Chamfer;
   const bool project = t == Tool::Project || t == Tool::Intersect || t == Tool::Include3D;
-  bool any = chamfer || project;
+  const bool offset = t == Tool::Offset;
+  bool any = chamfer || project || offset;
   for (auto& f : families_) {
     bool mine = false;
     for (auto& [tool, button] : f.buttons) {
@@ -329,6 +346,8 @@ void SketchPalette::sync() {
   chamferRow_->setVisible(chamfer);
   projectRow_->setVisible(project);
   projectionLink_->setChecked(editor_->projectionLink());
+  offsetRow_->setVisible(offset);
+  offsetChain_->setChecked(editor_->offsetChain());
   chamferType_->setCurrentIndex(static_cast<int>(editor_->chamferType()));
   chamferFlip_->setChecked(editor_->chamferFlipped());
   featureSection_->setVisible(any);

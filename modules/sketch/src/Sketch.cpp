@@ -33,6 +33,7 @@ constexpr TypeName kTypeNames[] = {
     {ConstraintType::AlongX, "alongX"},
     {ConstraintType::AlongY, "alongY"},
     {ConstraintType::AlongZ, "alongZ"},
+    {ConstraintType::TangentHandle, "handle"},
     {ConstraintType::Distance, "distance"},
     {ConstraintType::HorizontalDistance, "horizontalDistance"},
     {ConstraintType::VerticalDistance, "verticalDistance"},
@@ -404,6 +405,7 @@ std::string Sketch::toJson() const {
     if (!c.entities.empty()) jc["e"] = c.entities;
     if (c.value != 0) jc["v"] = c.value;
     if (c.value2 != 0) jc["v2"] = c.value2;
+    if (c.has3) jc["v3"] = c.value3;
     if (!c.expression.empty()) jc["expr"] = c.expression;
     if (c.hasLabel) {
       jc["lx"] = c.labelX;
@@ -491,6 +493,10 @@ Sketch Sketch::fromJson(const std::string& text) {
       c.entities = jc.value("e", std::vector<int>{});
       c.value = jc.value("v", 0.0);
       c.value2 = jc.value("v2", 0.0);
+      if (jc.contains("v3")) {
+        c.value3 = jc.at("v3").get<double>();
+        c.has3 = true;
+      }
       c.expression = jc.value("expr", std::string{});
       c.driven = jc.value("driven", false);
       c.name = jc.value("name", std::string{});

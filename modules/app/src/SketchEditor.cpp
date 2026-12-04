@@ -233,7 +233,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Include3D: emit message(tr("Include 3D Geometry: click body edges to bring them in as they are in space, or inside a face for all its edges.")); break;
     case Tool::Spline: emit message(tr("Spline: click the points the curve passes through; Enter, double-click or Esc finishes, clicking the first point closes it.")); break;
     case Tool::Fillet: emit message(tr("Fillet: click a corner (or two curves: lines, arcs, splines, elliptical arcs), then type the radius and press Enter (or click).")); break;
-    case Tool::Offset: emit message(tr("Offset: click a curve (a spline or ellipse on its own); its connected chain is copied. Move to the side you want, type the distance, Enter (or click).")); break;
+    case Tool::Offset: emit message(tr("Offset: click a curve (a spline or ellipse on its own); its connected chain is copied (Chain Selection in the Sketch Palette: off for that curve alone). Move to the side you want, type the distance, Enter (or click).")); break;
     case Tool::Chamfer: emit message(tr("Chamfer: click a corner (or two lines or arcs), then type the distance (Tab: the angle or second distance; the type and Flip are in the Sketch Palette) and press Enter (or click).")); break;
     case Tool::Extend: emit message(tr("Extend: click a line, arc, elliptical arc or spline near the end to lengthen it to the next curve.")); break;
     case Tool::Mirror:
@@ -244,10 +244,10 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Coincident: emit message(tr("Coincident: click two points, or a point and a curve.")); break;
     case Tool::HorizontalVertical:
       emit message(sk_.isSpace() ? tr("Horizontal/Vertical (3D sketch): click a line; it is held along the axis it mostly runs, X, Y or Z.")
-                                 : tr("Horizontal/Vertical: click a line."));
+                                 : tr("Horizontal/Vertical: click a line, or the end of a spline's tangent handle."));
       break;
-    case Tool::Parallel: emit message(tr("Parallel: click two lines.")); break;
-    case Tool::Perpendicular: emit message(tr("Perpendicular: click two lines.")); break;
+    case Tool::Parallel: emit message(tr("Parallel: click two lines, or a spline's tangent handle and a line.")); break;
+    case Tool::Perpendicular: emit message(tr("Perpendicular: click two lines, or a spline's tangent handle and a line.")); break;
     case Tool::Equal: emit message(tr("Equal: click two lines, or two circles/arcs.")); break;
     case Tool::Tangent: emit message(tr("Tangent: click a line and a circle/arc, two circles/arcs, or a spline or elliptical arc and the curve at its end.")); break;
     case Tool::ProjectSurface:
@@ -998,6 +998,8 @@ bool SketchEditor::showsHandles(int spline) const {
   const auto& e = sk_.entities[spline];
   if (e.type != EntityType::Spline || e.kind != sketch::SplineKind::Fit || e.projected) return false;
   if (dragHandle_.spline == spline) return true;
+  // Tools that can constrain a handle show every spline's handles.
+  if (tool_ == Tool::HorizontalVertical || tool_ == Tool::Parallel || tool_ == Tool::Perpendicular) return true;
   for (const auto& s : selection_) {
     if (s.kind == Hit::Entity && s.index == spline) return true;
     if (s.kind == Hit::Point && std::find(e.fit.begin(), e.fit.end(), s.index) != e.fit.end()) return true;
@@ -1029,7 +1031,10 @@ void SketchEditor::moveHandle(const HandleHit& hh, double x, double y) {
     const double sg = hh.back ? -1 : 1;
     const double tx = sg * (x - h.x) / h.arm, ty = sg * (y - h.y) / h.arm;
     if (std::hypot(tx, ty) < 1e-3) return;   // on the point itself: no direction
-    if (sketch::setSplineHandle(sk_, hh.spline, hh.index, tx, ty).empty()) rebuild();
+    if (sketch::setSplineHandle(sk_, hh.spline, hh.index, tx, ty).empty()) {
+      sketch::refreshHandles(sk_);   // a constrained handle keeps its direction: only its length follows
+      rebuild();
+    }
     return;
   }
 }
@@ -1055,7 +1060,8 @@ int SketchEditor::materialize(const Pick& p) {
     const int curve = projectArc(bodyEdges_.arcs[p.bodyArc], bodyEdges_.sourceOf(bodyEdges_.arcSources, p.bodyArc));
     (void)sketch::addConstraintChecked(sk_, {ConstraintType::PointOnEntity, {pt}, {curve}});
   } else if (p.bodyPoint) {
-    sk_.addConstraint({ConstraintType::Fix, {pt}, {}, p.x, p.y});
+    // (A 3D sketch: the corner's height is held too.)
+    sk_.addConstraint({ConstraintType::Fix, {pt}, {}, p.x, p.y, p.z, sk_.isSpace()});
   }
   if (p.onXAxis) (void)sketch::addConstraintChecked(sk_, {ConstraintType::Horizontal, {0, pt}, {}});
   if (p.onYAxis) (void)sketch::addConstraintChecked(sk_, {ConstraintType::Vertical, {0, pt}, {}});
@@ -2103,7 +2109,7 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
       }
       const double d = offsetAt(x, y, hudLocked(0) ? hudValue(0) : 0);
       checkpoint();
-      const std::string err = sketch::offsetChain(sk_, offsetEntity_, d);
+      const std::string err = sketch::offsetChain(sk_, offsetEntity_, d, nullptr, offsetChain_);
       resetSteps();
       if (!err.empty()) {
         undo_.pop_back();
@@ -2927,6 +2933,14 @@ void SketchEditor::mouseDoubleClick(QMouseEvent* e) {
   if (tool_ == Tool::Select)
     if (const HandleHit hh = handleAt(x, y); hh.spline >= 0) {
       checkpoint();
+      // A constraint on the handle goes with it.
+      const int fitPoint = sk_.entities[hh.spline].fit.at(hh.index);
+      for (int i = static_cast<int>(sk_.constraints.size()) - 1; i >= 0; --i) {
+        const Constraint& c = sk_.constraints[i];
+        if (c.type == ConstraintType::TangentHandle && !c.entities.empty() && c.entities[0] == hh.spline &&
+            c.points.size() == 1 && c.points[0] == fitPoint)
+          sk_.removeConstraint(i);
+      }
       (void)sketch::setSplineHandle(sk_, hh.spline, hh.index, 0, 0);
       solveAndShow();
       emit message(tr("Tangent handle freed: the curve sets its own direction there again."));
@@ -2943,6 +2957,8 @@ void SketchEditor::mouseDoubleClick(QMouseEvent* e) {
           const double nz = session_.document().evaluate((*v)[0].toStdString(), Unit::Millimeter, localDimensions());
           checkpoint();
           sk_.points[h.index].z = nz;
+          for (auto& c : sk_.constraints)   // a fixed point is fixed at its new height
+            if (c.type == ConstraintType::Fix && c.has3 && c.points.size() == 1 && c.points[0] == h.index) c.value3 = nz;
           solveAndShow();
         } catch (const std::exception& ex) {
           emit message(tr("Height: %1").arg(QString::fromUtf8(ex.what())));
@@ -3041,6 +3057,17 @@ void SketchEditor::constraintPick(double x, double y) {
                            tool_ == Tool::Tangent || tool_ == Tool::Curvature || tool_ == Tool::Concentric ||
                            tool_ == Tool::HorizontalVertical ||
                            (tool_ == Tool::Midpoint && !picks_.empty());
+  // A spline's tangent handle (its end dot) can be held level, upright,
+  // parallel or perpendicular to a line.
+  if (tool_ == Tool::HorizontalVertical || tool_ == Tool::Parallel || tool_ == Tool::Perpendicular)
+    if (const HandleHit hh = handleAt(x, y); hh.spline >= 0) {
+      Pick p{{Hit::Entity, hh.spline}, x, y};
+      p.handle = hh.index;
+      picks_.push_back(p);
+      rebuild();
+      evaluateConstraintPicks();
+      return;
+    }
   Hit h = wantsEntity ? hitEntity(x, y) : hitTest(x, y);
   if (h.kind == Hit::Label || h.kind == Hit::None) return;
   picks_.push_back({h, x, y});
@@ -3111,9 +3138,29 @@ void SketchEditor::evaluateConstraintPicks() {
   };
 
   const Hit a = picks_[0].hit;
+  // A tangent handle: level or upright (whichever it is nearer), or parallel
+  // / perpendicular to a line.
+  auto handleRule = [&](const Pick& hp, double mode, int line) {
+    Constraint c{ConstraintType::TangentHandle, {sk_.entities[hp.hit.index].fit.at(hp.handle)}, {hp.hit.index}, mode};
+    if (line >= 0) c.entities.push_back(line);
+    return c;
+  };
+  if (picks_[0].handle >= 0 && tool_ == Tool::HorizontalVertical) {
+    double tx = 1, ty = 0;
+    for (const auto& h : sketch::splineHandles(sk_, a.index))
+      if (h.index == picks_[0].handle) tx = h.tx, ty = h.ty;
+    return done({handleRule(picks_[0], std::abs(tx) >= std::abs(ty) ? 0 : 1, -1)});
+  }
+  if ((tool_ == Tool::Parallel || tool_ == Tool::Perpendicular) && picks_.size() >= 2 &&
+      (picks_[0].handle >= 0 || picks_[1].handle >= 0)) {
+    const Pick& hp = picks_[0].handle >= 0 ? picks_[0] : picks_[1];
+    const Pick& lp = picks_[0].handle >= 0 ? picks_[1] : picks_[0];
+    if (lp.handle >= 0 || !isLine(lp.hit)) return fail(tr("Pick a tangent handle and a line."));
+    return done({handleRule(hp, tool_ == Tool::Parallel ? 2 : 3, lp.hit.index)});
+  }
   switch (tool_) {
     case Tool::HorizontalVertical: {
-      if (!isLine(a)) return fail(tr("Horizontal/Vertical needs a line."));
+      if (!isLine(a)) return fail(tr("Horizontal/Vertical needs a line or a spline's tangent handle."));
       const auto& l = sk_.entities[a.index];
       const double dx = sk_.points[l.b].x - sk_.points[l.a].x, dy = sk_.points[l.b].y - sk_.points[l.a].y;
       if (sk_.isSpace()) {
@@ -3130,10 +3177,11 @@ void SketchEditor::evaluateConstraintPicks() {
     case Tool::Fix: {
       if (a.kind == Hit::Point) {
         const auto& p = sk_.points[a.index];
-        return done({{ConstraintType::Fix, {a.index}, {}, p.x, p.y}});
+        return done({{ConstraintType::Fix, {a.index}, {}, p.x, p.y, p.z, true}});
       }
       std::vector<Constraint> cs;
-      for (int p : sk_.entityPoints(a.index)) cs.push_back({ConstraintType::Fix, {p}, {}, sk_.points[p].x, sk_.points[p].y});
+      for (int p : sk_.entityPoints(a.index))
+        cs.push_back({ConstraintType::Fix, {p}, {}, sk_.points[p].x, sk_.points[p].y, sk_.points[p].z, true});
       if (sk_.entities[a.index].type == EntityType::Circle)
         cs.push_back({ConstraintType::Radius, {}, {a.index}, sk_.entities[a.index].radius});
       return done(cs);
@@ -3617,6 +3665,10 @@ void SketchEditor::ensureHud() {
     e->setToolTip(tr("%1: type a value, Tab for the next box, Enter to create").arg(name));
     e->setAlignment(Qt::AlignCenter);
     e->setFixedWidth(kind == HudField::Count || kind == HudField::Number ? 60 : 110);
+    // The boxes float over the drawing: a click where one sits is a click on
+    // the sketch beneath it (a short line's end can lie under its length
+    // box). They are typed into, and Tab moves between them.
+    e->setAttribute(Qt::WA_TransparentForMouseEvents);
     e->setStyleSheet(QStringLiteral("QLineEdit { background: rgba(30,34,40,215); color: #f0f2f5; border: 1px solid #5b6472;"
                                     " border-radius: 3px; padding: 2px; }"
                                     "QLineEdit:focus { border: 1px solid #5b6472; border-bottom: 2px solid #3d8ee8; }"
@@ -4827,6 +4879,14 @@ std::optional<std::pair<double, double>> SketchEditor::labelAnchor(int ci) const
       return std::make_pair(P[c.points[0]].x + 10 * px, P[c.points[0]].y + 10 * px);
     case ConstraintType::Curvature:   // by the joint
       return std::make_pair(P[c.points[0]].x + 10 * px, P[c.points[0]].y - 12 * px);
+    case ConstraintType::TangentHandle: {   // past the handle's end
+      if (!sketch::isHandleRule(sk_, c)) return std::nullopt;
+      const auto& sp = sk_.entities[c.entities[0]];
+      for (const auto& h : sketch::splineHandles(sk_, c.entities[0]))
+        if (sp.fit[h.index] == c.points[0])
+          return std::make_pair(h.x + h.tx * h.arm + 10 * px, h.y + h.ty * h.arm + 10 * px);
+      return std::make_pair(P[c.points[0]].x + 10 * px, P[c.points[0]].y + 10 * px);
+    }
     default: {
       if (c.entities.empty()) {   // e.g. horizontal between two points
         if (c.points.size() < 2) return std::nullopt;
@@ -5207,6 +5267,10 @@ QString SketchEditor::labelText(const Constraint& c) const {
     case ConstraintType::AlongZ: return QStringLiteral("Z");
     case ConstraintType::Polygon: return QString::fromUtf8("\u2B21");   // a hexagon
     case ConstraintType::Curvature: return QStringLiteral("G2");
+    case ConstraintType::TangentHandle: {
+      static const char* const marks[] = {"\u2501", "\u2503", "\u2225", "\u22A5"};
+      return QString::fromUtf8(marks[std::clamp(static_cast<int>(std::lround(c.value)), 0, 3)]);
+    }
     case ConstraintType::Distance:
     case ConstraintType::HorizontalDistance:
     case ConstraintType::VerticalDistance:
@@ -5486,7 +5550,7 @@ double SketchEditor::offsetAt(double x, double y, double magnitude) const {
   for (double d : {m, -m}) {
     sketch::Sketch trial = sk_;
     std::vector<int> made;
-    if (!sketch::offsetChain(trial, offsetEntity_, d, &made).empty()) continue;
+    if (!sketch::offsetChain(trial, offsetEntity_, d, &made, offsetChain_).empty()) continue;
     double dist = 1e300;
     for (int e : made) {
       const auto& en = trial.entities[e];
@@ -5664,7 +5728,7 @@ void SketchEditor::updatePreview(double x, double y) {
       sketch::Sketch trial = sk_;
       std::vector<int> made;
       const double d = offsetAt(x, y, hudLocked(0) ? hudValue(0) : 0);
-      if (offsetEntity_ >= 0 && std::abs(d) > 1e-9 && sketch::offsetChain(trial, offsetEntity_, d, &made).empty())
+      if (offsetEntity_ >= 0 && std::abs(d) > 1e-9 && sketch::offsetChain(trial, offsetEntity_, d, &made, offsetChain_).empty())
         trialCurves(trial, made);
       break;
     }

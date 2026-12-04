@@ -177,6 +177,18 @@ private:
     const Point& a = P(E(line).a);
     return (dx * (P(p).y - a.y) - dy * (P(p).x - a.x)) / l;
   }
+  // How far a point is off a line in space: the three components of the
+  // offset across the line (two of them independent).
+  void offLine3(int p, int line, std::vector<double>& r) const {
+    double dx, dy, dz;
+    dir3(line, dx, dy, dz);
+    const double l = std::max(std::hypot(dx, dy, dz), 1e-12);
+    const Point& a = P(E(line).a);
+    const double vx = P(p).x - a.x, vy = P(p).y - a.y, vz = P(p).z - a.z;
+    r.push_back((vy * dz - vz * dy) / l);
+    r.push_back((vz * dx - vx * dz) / l);
+    r.push_back((vx * dy - vy * dx) / l);
+  }
   bool isRound(int e) const { return sketch::isRound(E(e).type); }
   // How far a point is off an ellipse: in its own axes (s/A)^2 + (t/B)^2 = 1,
   // scaled to a distance.
@@ -279,6 +291,12 @@ private:
       r.push_back(P(p[0]).y - P(p[1]).y);
       return;
     }
+    // A tangent handle's direction is set where handles are refreshed
+    // (refreshHandles); the points it sits on are not moved by it.
+    if (c.type == ConstraintType::TangentHandle) {
+      if (!isHandleRule(s_, c)) bad();
+      return;
+    }
     // An offset copy of a spline or an ellipse is rebuilt from its original
     // after each solve (refreshCurveOffsets); its points are held meanwhile.
     if (c.type == ConstraintType::Offset && e.size() == 2 && isCurveOffset(s_, c)) return;
@@ -312,6 +330,7 @@ private:
         throw SketchError(std::string("'") + typeName(c.type) + "' cannot apply to an ellipse; constrain its centre and axis point");
     switch (c.type) {
       case ConstraintType::Curvature:   // handled above
+      case ConstraintType::TangentHandle:
         return;
       case ConstraintType::Coincident:
         if (p.size() != 2) bad();
@@ -416,6 +435,8 @@ private:
           r.push_back(onEllipse(p[0], e[0]));
         } else if (E(e[0]).type == EntityType::Spline) {
           r.push_back(signedCurveDistance(s_, e[0], P(p[0])));
+        } else if (space_) {
+          offLine3(p[0], e[0], r);
         } else {
           r.push_back(pointLineDistance(p[0], e[0]));
         }
@@ -425,6 +446,7 @@ private:
         const Entity& l = E(e[0]);
         r.push_back(P(p[0]).x - (P(l.a).x + P(l.b).x) / 2);
         r.push_back(P(p[0]).y - (P(l.a).y + P(l.b).y) / 2);
+        if (space_) r.push_back(P(p[0]).z - (P(l.a).z + P(l.b).z) / 2);
         return;
       }
       case ConstraintType::Concentric:
@@ -434,6 +456,11 @@ private:
         return;
       case ConstraintType::Collinear: {
         if (e.size() != 2 || isRound(e[0]) || isRound(e[1])) bad();
+        if (space_) {
+          offLine3(E(e[1]).a, e[0], r);
+          offLine3(E(e[1]).b, e[0], r);
+          return;
+        }
         r.push_back(pointLineDistance(E(e[1]).a, e[0]));
         r.push_back(pointLineDistance(E(e[1]).b, e[0]));
         return;
@@ -472,9 +499,16 @@ private:
         if (p.size() != 1) bad();
         r.push_back(P(p[0]).x - c.value);
         r.push_back(P(p[0]).y - c.value2);
+        if (space_ && c.has3) r.push_back(P(p[0]).z - c.value3);
         return;
       case ConstraintType::Distance: {
         if (p.size() == 1 && e.size() == 1 && !isRound(e[0])) {
+          if (space_) {
+            std::vector<double> off;
+            offLine3(p[0], e[0], off);
+            r.push_back(std::hypot(off[0], off[1], off[2]) - c.value);
+            return;
+          }
           r.push_back(std::abs(pointLineDistance(p[0], e[0])) - c.value);
           return;
         }
@@ -499,6 +533,17 @@ private:
         return;
       case ConstraintType::Angle: {
         if (e.size() != 2) bad();
+        if (space_) {
+          // The angle between the directions in space, turning the way it
+          // is seen from above the sketch plane (lines in the plane: the
+          // flat angle exactly).
+          double x1, y1, z1, x2, y2, z2;
+          dir3(e[0], x1, y1, z1);
+          dir3(e[1], x2, y2, z2);
+          const double cx = y1 * z2 - z1 * y2, cy = z1 * x2 - x1 * z2, cz = x1 * y2 - y1 * x2;
+          r.push_back(wrapAngle(std::atan2(std::copysign(std::hypot(cx, cy, cz), cz), x1 * x2 + y1 * y2 + z1 * z2) - c.value));
+          return;
+        }
         double x1, y1, x2, y2;
         dir(e[0], x1, y1);
         dir(e[1], x2, y2);
@@ -920,18 +965,53 @@ SolveResult solve(Sketch& s, const std::vector<int>& lockedList) {
       any = true;
       for (int p : s.entities[c.entities[1]].fit) locked.push_back(p);
     }
+  bool handles = false;
+  for (const auto& c : s.constraints) handles = handles || c.type == ConstraintType::TangentHandle;
+  if (handles && !any) {
+    // Constrained tangent handles turn with the geometry they follow; a
+    // spline that then changed may hold a point, so solve once more.
+    const Sketch original = s;
+    SolveResult res;
+    for (int pass = 0; pass < 4; ++pass) {
+      refreshHandles(s);
+      res = solveOnce(s, lockedList);
+      if (!res.ok) {
+        s = original;
+        return res;
+      }
+      if (!refreshHandles(s)) break;
+    }
+    return res;
+  }
   if (!any) return solveOnce(s, lockedList);
   const Sketch original = s;
   SolveResult res;
   for (int pass = 0; pass < 4; ++pass) {
+    if (handles) refreshHandles(s);
     refreshCurveOffsets(s);
     res = solveOnce(s, locked);
     if (!res.ok) {
       s = original;
       return res;
     }
-    if (!refreshCurveOffsets(s)) break;
+    const bool turned = handles && refreshHandles(s);
+    if (!refreshCurveOffsets(s) && !turned) break;
   }
+  // Inside an ellipse an offset folds over once it passes the tightest
+  // curve (the short half axis squared over the long one).
+  for (const auto& c : s.constraints)
+    if (c.type == ConstraintType::Offset && !c.driven && isCurveOffset(s, c) && c.value2 < 0) {
+      const Entity& o = s.entities[c.entities[0]];
+      if (o.type != EntityType::Ellipse) continue;
+      const double A = std::hypot(s.points[o.a].x - s.points[o.center].x, s.points[o.a].y - s.points[o.center].y);
+      const double B = std::abs(o.radius);
+      if (std::abs(c.value) >= std::min(A, B) * std::min(A, B) / std::max(std::max(A, B), 1e-12) - 1e-9) {
+        s = original;
+        res = {};
+        res.message = "The offset is larger than the ellipse's tightest curve.";
+        return res;
+      }
+    }
   // A copy is as determined as the curve it follows.
   for (const auto& c : s.constraints)
     if (c.type == ConstraintType::Offset && !c.driven && isCurveOffset(s, c)) {
@@ -998,7 +1078,7 @@ SolveResult solveOnce(Sketch& s, const std::vector<int>& lockedList) {
   res.dof = sys.analyse(q, m, free);
   auto determined = [&](int param) { return param < 0 || !free[param]; };
   for (size_t i = 0; i < s.points.size(); ++i)
-    res.pointFixed[i] = determined(sys.L.px[i]) && determined(sys.L.py[i]);
+    res.pointFixed[i] = determined(sys.L.px[i]) && determined(sys.L.py[i]) && determined(sys.L.pz[i]);
   for (size_t i = 0; i < s.entities.size(); ++i) {
     bool fixed = determined(sys.L.rad[i]);
     for (int p : s.entityPoints(static_cast<int>(i))) fixed = fixed && res.pointFixed[p];
@@ -1027,7 +1107,26 @@ std::string addConstraintChecked(Sketch& s, const Constraint& c) {
       if (e >= 0 && e < static_cast<int>(s.entities.size()) && s.entities[e].type == EntityType::Spline) return true;
     return false;
   };
-  if (c.type == ConstraintType::Curvature) {
+  if (c.type == ConstraintType::TangentHandle) {
+    if (!isHandleRule(s, c)) return "A tangent handle constraint needs a fit point spline's handle (and a line).";
+    const Entity& sp = s.entities[c.entities[0]];
+    for (const auto& k : s.constraints) {
+      if (k.type == ConstraintType::TangentHandle && !k.entities.empty() && k.entities[0] == c.entities[0] &&
+          k.points == c.points)
+        return "That tangent handle is already constrained.";
+      // An end that leaves in another curve's direction has no handle of its own.
+      const bool end = c.points[0] == sp.fit.front() || c.points[0] == sp.fit.back();
+      if (end && sp.fit.front() != sp.fit.back() && (k.type == ConstraintType::Tangent || k.type == ConstraintType::Curvature) &&
+          std::find(k.entities.begin(), k.entities.end(), c.entities[0]) != k.entities.end())
+        for (int o : k.entities) {
+          if (o == c.entities[0] || o < 0 || o >= static_cast<int>(s.entities.size())) continue;
+          const auto [o0, o1] = s.entities[o].ends();
+          for (int q : {o0, o1})
+            if (q >= 0 && std::hypot(s.points[q].x - s.points[c.points[0]].x, s.points[q].y - s.points[c.points[0]].y) < 1e-6)
+              return "That end already follows the curve it is tangent to.";
+        }
+    }
+  } else if (c.type == ConstraintType::Curvature) {
     for (const auto& k : s.constraints)
       if (k.type == ConstraintType::Curvature && k.entities == c.entities && k.points == c.points)
         return "That joint already has a Curvature constraint.";

@@ -1,0 +1,45 @@
+# Live: a spline's tangent handle held level with Horizontal/Vertical (click
+# the handle's end), and another held parallel to a line. Dragging a fit
+# point afterwards leaves the first handle level.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+menu sketch.group-spline sketch.spline
+sclick 10 10
+sclick 30 20
+sclick 50 10
+key Return
+key Escape
+menu sketch.group-spline sketch.spline
+sclick 10 -40
+sclick 30 -30
+sclick 50 -40
+key Return
+key Escape
+click sketch.line
+sclick -40 -20
+sclick -20 -10
+key Escape
+key Escape
+click sketch.c-horizontal-vertical
+wait 300
+shot /tmp/live_handle_constraint_tool.png
+sclick 37.45 20           # the end of the middle handle of the first spline
+wait 300
+key Escape
+click sketch.c-parallel
+wait 300
+sclick 37.45 -30          # the middle handle of the second spline
+sclick -30 -15            # the line
+wait 300
+key Escape
+key Escape
+sdrag 50 10 50 30          # the first spline's end, up
+wait 300
+sclick 30 20
+shot /tmp/live_handle_constraint.png
+key Escape
+click palette.finish
+wait 600

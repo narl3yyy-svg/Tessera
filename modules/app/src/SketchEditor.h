@@ -94,6 +94,10 @@ public:
   // when it changes; off, they stay where they were made.
   bool projectionLink() const { return projectionLink_; }
   void setProjectionLink(bool on) { projectionLink_ = on; }
+  // Offset's Chain Selection: the whole connected chain (on), or the
+  // clicked curve alone.
+  bool offsetChain() const { return offsetChain_; }
+  void setOffsetChain(bool on) { offsetChain_ = on; }
 
   void undo();
   void redo();
@@ -188,6 +192,7 @@ private:
   struct Pick {
     Hit hit;
     double x = 0, y = 0;
+    int handle = -1;       // constraint tools: this fit point's tangent handle of spline hit.index
     int onEntity = -1;     // lands on this curve: a point-on-curve constraint is added
     int midpointOf = -1;   // at this line's midpoint: a midpoint constraint is added
     int perpendicularTo = -1;   // the new line is perpendicular to this line
@@ -393,6 +398,7 @@ private:
   ChamferType chamferType_ = ChamferType::Equal;
   bool chamferFlip_ = false;
   bool projectionLink_ = true;
+  bool offsetChain_ = true;
   // The chamfer at the cursor: its two curves (first one cut back d1) and
   // distances. False (err: why) when it cannot be made.
   bool chamferSizes(double x, double y, int& la, int& lb, double& d1, double& d2, std::string* err = nullptr) const;
