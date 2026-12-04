@@ -232,7 +232,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Project: emit message(tr("Project: click body edges to copy them into the sketch, or inside a face for all its edges.")); break;
     case Tool::Include3D: emit message(tr("Include 3D Geometry: click body edges to bring them in as they are in space, or inside a face for all its edges.")); break;
     case Tool::Spline: emit message(tr("Spline: click the points the curve passes through; Enter, double-click or Esc finishes, clicking the first point closes it.")); break;
-    case Tool::Fillet: emit message(tr("Fillet: click a corner (or two lines), then type the radius and press Enter (or click).")); break;
+    case Tool::Fillet: emit message(tr("Fillet: click a corner (or two curves: lines, arcs, splines, elliptical arcs), then type the radius and press Enter (or click).")); break;
     case Tool::Offset: emit message(tr("Offset: click a curve (a spline or ellipse on its own); its connected chain is copied. Move to the side you want, type the distance, Enter (or click).")); break;
     case Tool::Chamfer: emit message(tr("Chamfer: click a corner (or two lines or arcs), then type the distance (Tab: the angle or second distance; the type and Flip are in the Sketch Palette) and press Enter (or click).")); break;
     case Tool::Extend: emit message(tr("Extend: click a line, arc, elliptical arc or spline near the end to lengthen it to the next curve.")); break;
@@ -249,7 +249,7 @@ void SketchEditor::setTool(Tool t) {
     case Tool::Parallel: emit message(tr("Parallel: click two lines.")); break;
     case Tool::Perpendicular: emit message(tr("Perpendicular: click two lines.")); break;
     case Tool::Equal: emit message(tr("Equal: click two lines, or two circles/arcs.")); break;
-    case Tool::Tangent: emit message(tr("Tangent: click a line and a circle/arc, or two circles/arcs.")); break;
+    case Tool::Tangent: emit message(tr("Tangent: click a line and a circle/arc, two circles/arcs, or a spline or elliptical arc and the curve at its end.")); break;
     case Tool::ProjectSurface:
       projectMode_ = 0;
       emit message(tr("Project to Surface: click the body faces, then the sketch curves to project onto them; Enter "
@@ -1957,30 +1957,34 @@ void SketchEditor::press2d(double x, double y, Qt::KeyboardModifiers, const QPoi
         std::optional<std::pair<int, int>> corner;
         if (h.kind == Hit::Point) {
           corner = sketch::cornerAt(sk_, h.index);
-        } else if (h.kind == Hit::Entity && (sk_.entities[h.index].type == EntityType::Line ||
-                                             sk_.entities[h.index].type == EntityType::Arc)) {
+        } else if (h.kind == Hit::Entity &&
+                   (sk_.entities[h.index].type == EntityType::Line || sk_.entities[h.index].type == EntityType::Arc ||
+                    (tool_ == Tool::Fillet && sk_.entities[h.index].type != EntityType::Circle &&
+                     sk_.entities[h.index].ends().first >= 0))) {
           if (firstFilletLine_ < 0 || firstFilletLine_ == h.index) {
             firstFilletLine_ = h.index;
-            emit message(tool_ == Tool::Fillet ? tr("Fillet: click the second line or arc.") : tr("Chamfer: click the second line or arc."));
+            emit message(tool_ == Tool::Fillet ? tr("Fillet: click the second curve.") : tr("Chamfer: click the second line or arc."));
             return;
           }
           corner = std::make_pair(firstFilletLine_, h.index);
         }
         if (!corner) {
-          emit message(tool_ == Tool::Fillet ? tr("Fillet: click a corner where two lines or arcs meet, or the two curves.")
+          emit message(tool_ == Tool::Fillet ? tr("Fillet: click a corner where two curves meet, or the two curves.")
                                              : tr("Chamfer: click a corner where two lines or arcs meet, or the two curves."));
           return;
         }
         // The corner point, for the live radius and the box.
-        const auto& la = sk_.entities[corner->first];
-        const auto& lb = sk_.entities[corner->second];
+        const auto [la0, la1] = sk_.entities[corner->first].ends();
+        const auto [lb0, lb1] = sk_.entities[corner->second].ends();
         int cp = -1;
-        for (int pa : {la.a, la.b})
-          for (int pb : {lb.a, lb.b})
-            if (cp < 0 && std::hypot(sk_.points[pa].x - sk_.points[pb].x, sk_.points[pa].y - sk_.points[pb].y) < 1e-6) cp = pa;
+        for (int pa : {la0, la1})
+          for (int pb : {lb0, lb1})
+            if (cp < 0 && pa >= 0 && pb >= 0 &&
+                std::hypot(sk_.points[pa].x - sk_.points[pb].x, sk_.points[pa].y - sk_.points[pb].y) < 1e-6)
+              cp = pa;
         if (cp < 0) {
           firstFilletLine_ = -1;
-          emit message(tr("Fillet: those lines do not meet at a corner."));
+          emit message(tr("Fillet: those curves do not meet at a corner."));
           return;
         }
         filletLines_ = *corner;
@@ -3087,6 +3091,24 @@ void SketchEditor::evaluateConstraintPicks() {
       return done({{ConstraintType::Equal, {}, {a.index, b.index}}});
     case Tool::Tangent: {
       if (a.index == b.index || (isLine(a) && isLine(b))) return fail(tr("Pick a line and a circle/arc, or two circles/arcs."));
+      // A spline or an elliptical arc: tangent where it meets the other curve's end.
+      const auto curvy = [&](const Hit& h) {
+        return h.kind == Hit::Entity &&
+               (sk_.entities[h.index].type == EntityType::Spline || sk_.entities[h.index].type == EntityType::Ellipse);
+      };
+      if (curvy(a) || curvy(b)) {
+        if (a.kind != Hit::Entity || b.kind != Hit::Entity || sk_.entities[a.index].ends().first < 0 ||
+            sk_.entities[b.index].ends().first < 0)
+          return fail(tr("Tangent: a spline or an elliptical arc is tangent where it meets another curve's end."));
+        const auto [a0, a1] = sk_.entities[a.index].ends();
+        const auto [b0, b1] = sk_.entities[b.index].ends();
+        bool meet = false;
+        for (int p : {a0, a1})
+          for (int q : {b0, b1})
+            meet = meet || std::hypot(sk_.points[p].x - sk_.points[q].x, sk_.points[p].y - sk_.points[q].y) < 1e-6;
+        if (!meet) return fail(tr("Tangent: those curves do not meet at their ends."));
+        return done({{ConstraintType::Tangent, {}, {a.index, b.index}}});
+      }
       double internal = 0;
       if (isRound(a) && isRound(b)) {
         const auto& e1 = sk_.entities[a.index];
@@ -5513,8 +5535,14 @@ void SketchEditor::updatePreview(double x, double y) {
       sketch::Sketch trial = sk_;
       int arc = -1;
       const double r = hudLocked(0) ? hudValue(0) : filletRadiusAt(x, y);
-      if (filletLines_.first >= 0 && sketch::filletCorner(trial, filletLines_.first, filletLines_.second, r, &arc).empty())
-        trialCurves(trial, {arc, filletLines_.first, filletLines_.second});
+      if (filletLines_.first >= 0 && sketch::filletCorner(trial, filletLines_.first, filletLines_.second, r, &arc).empty()) {
+        // The arc and the curves it is tangent to (cut splines are new entities).
+        std::vector<int> show = {arc};
+        for (const auto& k : trial.constraints)
+          if (k.type == ConstraintType::Tangent && k.entities.size() == 2 && (k.entities[0] == arc || k.entities[1] == arc))
+            show.push_back(k.entities[0] == arc ? k.entities[1] : k.entities[0]);
+        trialCurves(trial, show);
+      }
       break;
     }
     case Tool::Chamfer: {

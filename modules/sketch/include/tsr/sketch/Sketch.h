@@ -21,6 +21,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tsr::sketch {
@@ -64,6 +65,21 @@ struct Entity {
   // as the sketch replays; empty: the plain value in `radius`.
   std::string expression;
   bool isEllipticalArc() const { return type == EntityType::Ellipse && fit.size() == 2; }
+  // The curve's two end points (start, end); {-1, -1} for curves without
+  // ends (circles, whole ellipses, closed splines).
+  std::pair<int, int> ends() const {
+    switch (type) {
+      case EntityType::Line:
+      case EntityType::Arc: return {a, b};
+      case EntityType::Spline:
+        if (fit.size() >= 2 && fit.front() != fit.back()) return {fit.front(), fit.back()};
+        return {-1, -1};
+      case EntityType::Ellipse:
+        if (fit.size() == 2) return {fit[0], fit[1]};
+        return {-1, -1};
+      default: return {-1, -1};
+    }
+  }
 };
 
 enum class ConstraintType {

@@ -12,8 +12,8 @@
 
 namespace tsr::sketch {
 
-// The two lines that meet at `point` (sharing it or coincident with it), if
-// exactly two do.
+// The two curves with ends (lines, arcs, open splines, elliptical arcs)
+// that meet at `point` (sharing it or coincident with it), if exactly two do.
 std::optional<std::pair<int, int>> cornerAt(const Sketch& s, int point);
 
 // Rounds the corner where two lines (or a line and an arc, or two arcs)
@@ -22,7 +22,12 @@ std::optional<std::pair<int, int>> cornerAt(const Sketch& s, int point);
 // and a radius dimension. Dimensions of the two lines' lengths are dropped
 // (the corner they measured is gone). Returns empty on success, else why
 // not (the sketch is then unchanged). `arcOut` receives the new arc.
+// Splines (fit, control point and conics) and elliptical arcs round too:
+// they are cut back to the touch points (splines become fit point splines
+// that keep their shape; see trimCurve) and the arc stays tangent to them.
 std::string filletCorner(Sketch& s, int lineA, int lineB, double radius, int* arcOut = nullptr);
+// filletCorner for any two curves with ends (found numerically).
+std::string filletCurves(Sketch& s, int curveA, int curveB, double radius, int* arcOut = nullptr);
 
 // The connected chain of lines and arcs through `entity` (ends joined by
 // shared or coincident points), in order. A circle is a chain of one.

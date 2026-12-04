@@ -3,6 +3,10 @@
 #include "tsr/sketch/SketchGeometry.h"
 #include "tsr/sketch/SketchOps.h"
 
+#include <BRepAdaptor_Curve.hxx>
+#include <TopoDS.hxx>
+#include <gp_Ax3.hxx>
+
 #include <cmath>
 #include <numbers>
 
@@ -398,6 +402,64 @@ TEST(sketch_chamfer_two_distances_and_angle) {
   CHECK_NEAR(*chamferAngleDistance(u, la, lb, 1.0, std::numbers::pi / 4),
              std::sin(std::numbers::pi / 4) / std::sin(std::numbers::pi * 105 / 180), 1e-12);
   CHECK(!chamferCorner(u, la, lb, 1.0, nullptr, 0.0).empty());   // a zero distance is refused
+}
+
+TEST(sketch_tangent_at_spline_and_ellipse_ends) {
+  // An elliptical arc (semi-axes 3 and 2) and a line from its start to a
+  // fixed point: Tangent slides the start round until the line touches.
+  Sketch s;
+  const int c = s.addPoint(0, 0), ax = s.addPoint(3, 0);
+  s.addConstraint(C(ConstraintType::Fix, {c}, {}, 0));
+  s.addConstraint(C(ConstraintType::Fix, {ax}, {}, 3));
+  const int st = s.addPoint(3 * std::cos(0.3), 2 * std::sin(0.3)), en = s.addPoint(0, 2), q = s.addPoint(5, 1);
+  const int el = s.addEllipticalArc(c, ax, 2.0, st, en);
+  s.addConstraint(C(ConstraintType::Radius, {}, {el}, 2.0));
+  const int line = s.addLine(st, q);
+  Constraint fq = C(ConstraintType::Fix, {q}, {}, 5);
+  fq.value2 = 1;
+  s.addConstraint(fq);
+  CHECK_EQ(addConstraintChecked(s, C(ConstraintType::Tangent, {}, {el, line})), std::string());
+  const Point &p = s.points[st], &f = s.points[q];
+  CHECK_NEAR(p.x * p.x / 9 + p.y * p.y / 4, 1.0, 1e-9);
+  CHECK_NEAR((f.x - p.x) * p.x / 9 + (f.y - p.y) * p.y / 4, 0.0, 1e-9);   // the line along the ellipse there
+  (void)line;
+  // A fit point spline and a line joined by a Coincident constraint: the
+  // spline is built leaving in the line's direction.
+  Sketch t;
+  const int a = t.addPoint(0, 0), b = t.addPoint(2, 1), d = t.addPoint(3, 3), j = t.addPoint(0, 0), e = t.addPoint(-2, -1);
+  const int sp = t.addSpline({a, b, d});
+  const int l2 = t.addLine(e, j);
+  t.addConstraint(C(ConstraintType::Coincident, {a, j}));
+  CHECK_EQ(addConstraintChecked(t, C(ConstraintType::Tangent, {}, {l2, sp})), std::string());
+  CHECK(!addConstraintChecked(t, C(ConstraintType::Tangent, {}, {sp, l2})).empty());   // already tangent
+  const gp_Ax3 xy(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
+  BRepAdaptor_Curve bc(TopoDS::Edge(curve(t, xy, sp)));
+  gp_Pnt p0;
+  gp_Vec v0;
+  bc.D1(bc.FirstParameter(), p0, v0);
+  CHECK_NEAR(v0.Normalized().X(), 2 / std::sqrt(5.0), 1e-9);
+  CHECK_NEAR(v0.Normalized().Y(), 1 / std::sqrt(5.0), 1e-9);
+  // Curves that do not meet: refused.
+  const int far = t.addLine(5, 5, 6, 7);
+  CHECK(!addConstraintChecked(t, C(ConstraintType::Tangent, {}, {sp, far})).empty());
+}
+
+TEST(sketch_fillet_spline_corner) {
+  // A line meeting a spline: the arc touches both; the spline keeps its far part.
+  Sketch s;
+  const int a = s.addPoint(0, 0), k = s.addPoint(4, 0), m = s.addPoint(5, 1), n = s.addPoint(5, 3);
+  const int line = s.addLine(a, k);
+  s.addSpline({k, m, n});
+  int arc = -1;
+  CHECK_EQ(filletCorner(s, line, 1, 0.3, &arc), std::string());
+  CHECK_EQ(static_cast<int>(s.entities[arc].type), static_cast<int>(EntityType::Arc));
+  CHECK_NEAR(s.points[s.entities[arc].center].y, 0.3, 1e-9);
+  int spline = -1;
+  for (int i = 0; i < static_cast<int>(s.entities.size()); ++i)
+    if (s.entities[i].type == EntityType::Spline) spline = i;
+  CHECK(spline >= 0);
+  CHECK_NEAR(s.points[s.entities[spline].fit.back()].y, 3.0, 1e-12);
+  CHECK(!filletCorner(s, line, spline, -1).empty());
 }
 
 TEST(sketch_extend_line) {

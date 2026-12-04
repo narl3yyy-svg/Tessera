@@ -444,7 +444,7 @@ void bindTsr(py::module_& m) {
     if (auto err = sketch::filletCorner(s, lineA, lineB, radius); !err.empty()) throw std::runtime_error(err);
     return s.toJson();
   }, py::arg("data"), py::arg("line_a"), py::arg("line_b"), py::arg("radius"),
-     "Round the corner between two lines (cm); returns the new sketch JSON.");
+     "Round the corner where two curves meet (lines, arcs, splines, elliptical arcs; cm); returns the new sketch JSON.");
   m.def("sketch_chamfer", [](const std::string& data, int lineA, int lineB, double distance, double distance2,
                              std::optional<double> angle) {
     sketch::Sketch s = sketch::Sketch::fromJson(data);

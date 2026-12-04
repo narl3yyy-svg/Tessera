@@ -156,11 +156,62 @@ private:
   }
   // An end point two lines/arcs have in common, or -1.
   int sharedEnd(int e0, int e1) const {
-    const Entity &a = E(e0), &b = E(e1);
-    if (a.type == EntityType::Circle || b.type == EntityType::Circle) return -1;
-    for (int p : {a.a, a.b})
-      if (p >= 0 && (p == b.a || p == b.b)) return p;
+    const auto [a0, a1] = E(e0).ends();
+    const auto [b0, b1] = E(e1).ends();
+    for (int p : {a0, a1})
+      if (p >= 0 && (p == b0 || p == b1)) return p;
     return -1;
+  }
+  // Like sharedEnd, but ends held together by a Coincident constraint count
+  // too: the first curve's end.
+  int joinedEnd(int e0, int e1) const {
+    if (const int sp = sharedEnd(e0, e1); sp >= 0) return sp;
+    const auto [a0, a1] = E(e0).ends();
+    const auto [b0, b1] = E(e1).ends();
+    for (const auto& k : s_.constraints)
+      if (k.type == ConstraintType::Coincident && k.points.size() == 2)
+        for (int p : {a0, a1})
+          for (int q : {b0, b1})
+            if (p >= 0 && q >= 0 && ((k.points[0] == p && k.points[1] == q) || (k.points[0] == q && k.points[1] == p))) return p;
+    return -1;
+  }
+  // An ellipse's outward normal at a point on it (unit).
+  void ellipseNormal(int ellipse, int p, double& nx, double& ny) const {
+    const Entity& el = E(ellipse);
+    const double ux = P(el.a).x - P(el.center).x, uy = P(el.a).y - P(el.center).y;
+    const double A = std::max(std::hypot(ux, uy), 1e-12), B = std::max(std::abs(el.radius), 1e-12);
+    const double dx = P(p).x - P(el.center).x, dy = P(p).y - P(el.center).y;
+    const double s = (dx * ux + dy * uy) / A, t = (-dx * uy + dy * ux) / A;
+    const double gs = s / (A * A), gt = t / (B * B);   // gradient in the ellipse's own axes
+    nx = (gs * ux - gt * uy) / A;
+    ny = (gs * uy + gt * ux) / A;
+    const double l = std::max(std::hypot(nx, ny), 1e-300);
+    nx /= l;
+    ny /= l;
+  }
+  // A curve's unit normal at its end point p: lines (left of a -> b), arcs
+  // (along the radius), ellipses (outward).
+  bool normalAt(int e, int p, double& nx, double& ny) const {
+    if (E(e).type == EntityType::Line) {
+      double dx, dy;
+      dir(e, dx, dy);
+      const double l = std::max(std::hypot(dx, dy), 1e-12);
+      nx = -dy / l;
+      ny = dx / l;
+      return true;
+    }
+    if (isRound(e)) {
+      const Point& c = P(E(e).center);
+      const double dx = P(p).x - c.x, dy = P(p).y - c.y, l = std::max(std::hypot(dx, dy), 1e-12);
+      nx = dx / l;
+      ny = dy / l;
+      return true;
+    }
+    if (E(e).type == EntityType::Ellipse) {
+      ellipseNormal(e, p, nx, ny);
+      return true;
+    }
+    return false;
   }
 
   // Two points from a constraint: explicit points, or a line's ends.
@@ -192,6 +243,24 @@ private:
         bad();
       r.push_back(P(p[0]).x - P(p[1]).x);
       r.push_back(P(p[0]).y - P(p[1]).y);
+      return;
+    }
+    // Tangent where a fit point spline or an elliptical arc ends on another
+    // curve. A spline is built to leave the joint in the other curve's
+    // direction (SketchGeometry), so the solver only keeps the ends shared;
+    // an ellipse's normal there must match the other curve's.
+    if (c.type == ConstraintType::Tangent && e.size() == 2 && e[0] != e[1] &&
+        (E(e[0]).type == EntityType::Spline || E(e[1]).type == EntityType::Spline ||
+         E(e[0]).type == EntityType::Ellipse || E(e[1]).type == EntityType::Ellipse)) {
+      const int sp = joinedEnd(e[0], e[1]);
+      for (int i : e)
+        if (E(i).type == EntityType::Spline && E(i).kind != SplineKind::Fit)
+          throw SketchError("'tangent' to a spline needs a fit point spline");
+      if (sp < 0) throw SketchError("'tangent' to a spline or an ellipse needs the curves to meet at an end");
+      if (E(e[0]).type == EntityType::Spline || E(e[1]).type == EntityType::Spline) return;
+      double n0x, n0y, n1x, n1y;
+      if (!normalAt(e[0], sp, n0x, n0y) || !normalAt(e[1], sp, n1x, n1y)) bad();
+      r.push_back(n0x * n1y - n0y * n1x);   // normals along one line
       return;
     }
     // Splines follow their fit points; constraints act on those points only.
@@ -533,10 +602,20 @@ std::string addConstraintChecked(Sketch& s, const Constraint& c) {
   if (!after.ok) return "That would over-constrain the sketch (it conflicts with existing constraints).";
   // Curvature shapes the spline where it is built, not through the points the
   // solver moves: it may take no freedom from them (ends already joined).
+  const auto onSpline = [&](const Constraint& k) {
+    if (k.type != ConstraintType::Tangent) return false;
+    for (int e : k.entities)
+      if (e >= 0 && e < static_cast<int>(s.entities.size()) && s.entities[e].type == EntityType::Spline) return true;
+    return false;
+  };
   if (c.type == ConstraintType::Curvature) {
     for (const auto& k : s.constraints)
       if (k.type == ConstraintType::Curvature && k.entities == c.entities && k.points == c.points)
         return "That joint already has a Curvature constraint.";
+  } else if (onSpline(c)) {
+    for (const auto& k : s.constraints)
+      if (onSpline(k) && std::set<int>(k.entities.begin(), k.entities.end()) == std::set<int>(c.entities.begin(), c.entities.end()))
+        return "Those curves are already tangent.";
   } else if (after.dof >= before.dof) {
     return "That constraint is already implied by the existing ones.";
   }

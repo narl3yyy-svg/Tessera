@@ -58,7 +58,8 @@ std::optional<std::pair<int, int>> cornerAt(const Sketch& s, int point) {
   std::vector<int> lines;
   for (int i = 0; i < static_cast<int>(s.entities.size()); ++i) {
     const Entity& e = s.entities[i];
-    if ((e.type == EntityType::Line || e.type == EntityType::Arc) && !e.construction && (j.same(e.a, point) || j.same(e.b, point)))
+    const auto [a, b] = e.ends();
+    if (e.type != EntityType::Circle && a >= 0 && !e.construction && (j.same(a, point) || j.same(b, point)))
       lines.push_back(i);
   }
   if (lines.size() != 2) return std::nullopt;
@@ -213,6 +214,11 @@ std::string filletWithArc(Sketch& s, int la, int lb, double radius, int* arcOut)
 } // namespace
 
 std::string filletCorner(Sketch& s, int la, int lb, double radius, int* arcOut) {
+  const auto curvy = [&](int e) {
+    return e >= 0 && e < static_cast<int>(s.entities.size()) &&
+           (s.entities[e].type == EntityType::Spline || s.entities[e].type == EntityType::Ellipse);
+  };
+  if (curvy(la) || curvy(lb)) return filletCurves(s, la, lb, radius, arcOut);
   const auto isArc = [&](int e) { return e >= 0 && e < static_cast<int>(s.entities.size()) && s.entities[e].type == EntityType::Arc; };
   if (la != lb && radius > 0 && ((isArc(la) && (isArc(lb) || isLine(s, lb))) || (isLine(s, la) && isArc(lb))))
     return filletWithArc(s, la, lb, radius, arcOut);

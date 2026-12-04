@@ -111,8 +111,18 @@ double signedCurvature(const gp_Vec& v, const gp_Vec& a) {
 // derivatives it must have there, in the spline's own direction (unit speed).
 struct G2End {
   bool set = false;
+  bool g2 = true;   // false: Tangent (G1), only the direction is held
   gp_Vec d1, d2;
 };
+
+// The spline and the other curve of a Tangent constraint on a spline ({-1, -1} otherwise).
+std::pair<int, int> splineTangent(const Sketch& s, const Constraint& c, int id) {
+  if (c.type != ConstraintType::Tangent || c.entities.size() != 2) return {-1, -1};
+  if (c.entities[0] == id && c.entities[1] != id) return {id, c.entities[1]};
+  if (c.entities[1] == id && c.entities[0] != id) return {id, c.entities[0]};
+  (void)s;
+  return {-1, -1};
+}
 
 std::pair<G2End, G2End> g2Ends(const Sketch& s, int id) {
   const Entity& e = s.entities.at(id);
@@ -121,24 +131,54 @@ std::pair<G2End, G2End> g2Ends(const Sketch& s, int id) {
     return out;
   bool any = false;
   for (const auto& c : s.constraints)
-    any = any || (c.type == ConstraintType::Curvature && c.entities.size() == 2 && c.entities[0] == id);
+    any = any || (c.type == ConstraintType::Curvature && c.entities.size() == 2 && c.entities[0] == id) ||
+          splineTangent(s, c, id).first >= 0;
   if (!any) return out;
   // The other curves as they are, without these constraints (no loops when
   // two splines are joined to each other).
   Sketch plain = s;
-  std::erase_if(plain.constraints, [](const Constraint& c) { return c.type == ConstraintType::Curvature; });
+  std::erase_if(plain.constraints, [&](const Constraint& c) {
+    if (c.type == ConstraintType::Curvature) return true;
+    if (c.type != ConstraintType::Tangent) return false;
+    for (int k : c.entities)
+      if (k >= 0 && k < static_cast<int>(s.entities.size()) && s.entities[k].type == EntityType::Spline) return true;
+    return false;
+  });
   const gp_Ax3 flat(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1), gp_Dir(1, 0, 0));
   for (const auto& c : s.constraints) {
-    if (c.type != ConstraintType::Curvature || c.entities.size() != 2 || c.points.size() != 2 || c.entities[0] != id) continue;
-    const bool atStart = c.points[0] == e.fit.front();
-    if (!atStart && c.points[0] != e.fit.back()) continue;
-    const int other = c.entities[1];
+    bool atStart = false;
+    int other = -1, joint = -1;
+    bool g2 = true;
+    if (c.type == ConstraintType::Curvature && c.entities.size() == 2 && c.points.size() == 2 && c.entities[0] == id) {
+      atStart = c.points[0] == e.fit.front();
+      if (!atStart && c.points[0] != e.fit.back()) continue;
+      other = c.entities[1];
+      joint = c.points[1];
+    } else if (const auto [sp, o] = splineTangent(s, c, id); sp >= 0 && o >= 0 && o < static_cast<int>(s.entities.size())) {
+      // Tangent (G1): at whichever end the two curves share.
+      // (sharing the point, or at the same place: ends joined by a Coincident constraint).
+      const auto [o0, o1] = s.entities[o].ends();
+      if (o0 < 0) continue;
+      const auto meets = [&](int p) {
+        for (int q : {o0, o1})
+          if (p == q || std::hypot(s.points.at(p).x - s.points.at(q).x, s.points.at(p).y - s.points.at(q).y) < 1e-6)
+            return true;
+        return false;
+      };
+      if (meets(e.fit.front())) atStart = true;
+      else if (!meets(e.fit.back())) continue;
+      other = o;
+      joint = atStart ? e.fit.front() : e.fit.back();
+      g2 = false;
+    } else {
+      continue;
+    }
     if (other < 0 || other >= static_cast<int>(s.entities.size()) || other == id) continue;
     const TopoDS_Shape os = curve(plain, flat, other);
     if (os.IsNull()) continue;
     BRepAdaptor_Curve oc(TopoDS::Edge(os));
-    const gp_Pnt joint(s.points.at(c.points[1]).x, s.points.at(c.points[1]).y, 0);
-    const bool atOtherEnd = oc.Value(oc.LastParameter()).Distance(joint) < oc.Value(oc.FirstParameter()).Distance(joint);
+    const gp_Pnt jp(s.points.at(joint).x, s.points.at(joint).y, 0);
+    const bool atOtherEnd = oc.Value(oc.LastParameter()).Distance(jp) < oc.Value(oc.FirstParameter()).Distance(jp);
     gp_Pnt q;
     gp_Vec d1, d2;
     oc.D2(atOtherEnd ? oc.LastParameter() : oc.FirstParameter(), q, d1, d2);
@@ -150,6 +190,7 @@ std::pair<G2End, G2End> g2Ends(const Sketch& s, int id) {
     const gp_Vec left(-u.Y(), u.X(), 0);
     G2End g;
     g.set = true;
+    g.g2 = g2;
     g.d1 = atStart ? u : -u;   // the spline's own direction
     g.d2 = left * k;           // the same whichever way it is run
     (atStart ? out.first : out.second) = g;
@@ -188,8 +229,10 @@ Handle(Geom_BSplineCurve) conditionedSpline(const Sketch& s, const gp_Ax3& f, co
     const int i = end == 0 ? 0 : n - 1;
     if (g.set) {
       conds.push_back({u[i], 1, g.d1});
-      conds.push_back({u[i], 2, g.d2});
-      ++extraInSpan[end == 0 ? 0 : n - 2];
+      if (g.g2) {
+        conds.push_back({u[i], 2, g.d2});
+        ++extraInSpan[end == 0 ? 0 : n - 2];
+      }
     } else if (hand[i].Magnitude() > 1e-9) {
       conds.push_back({u[i], 1, hand[i]});
     } else {
@@ -331,7 +374,8 @@ TopoDS_Shape curve(const Sketch& s, const gp_Ax3& f, int id) {
         // Fit points, without repeats; a closed spline is periodic. Tangent
         // handles that are set fix the derivative there (chord-length
         // parameters, so length 1 is the natural speed). An end held by a
-        // Curvature (G2) constraint matches the curve it joins exactly.
+        // Curvature (G2) constraint matches the curve it joins exactly; one held
+        // by a Tangent constraint leaves in that curve's direction (G1).
         if (const auto [g0, g1] = g2Ends(s, id); g0.set || g1.set)
           if (const Handle(Geom_BSplineCurve) g = conditionedSpline(s, f, e, g0, g1); !g.IsNull())
             return BRepBuilderAPI_MakeEdge(g).Edge();

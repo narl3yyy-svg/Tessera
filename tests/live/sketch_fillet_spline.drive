@@ -1,0 +1,29 @@
+# Live: Sketch Fillet where a line meets a spline: the corner clicked, 5 mm
+# typed; the spline is cut back and the arc runs smoothly into it.
+waitfor tsr.sketch.create
+click tsr.sketch.create
+plane XY
+waitfor sketch.line
+wait 500
+key l
+sclick 0 0
+sclick 40 0
+key Escape
+menu sketch.group-spline sketch.spline
+sclick 40 0                   # from the line's end
+sclick 50 10
+sclick 50 30
+key Return
+key Escape
+click sketch.sketch-fillet
+sclick 40 0                   # the corner
+wait 200
+type 5
+wait 200
+shot /tmp/live_sketch_fillet_spline_preview.png
+key Return
+wait 300
+key Escape
+shot /tmp/live_sketch_fillet_spline.png
+click palette.finish
+wait 600
