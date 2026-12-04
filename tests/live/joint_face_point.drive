@@ -1,0 +1,18 @@
+# Live: Joint: the block's top face, then Ctrl held while clicking the plate's
+# top near its corner at (40, 40): the joint goes to that corner of the face,
+# not to the face's centre.
+waitfor tsr.assemble.joint
+wait 800
+click tsr.assemble.joint
+waitfor panelOk
+wait 400
+wclick 65 20 30
+wait 300
+hold ctrl
+wclick 37 37 10
+wait 300
+release ctrl
+wait 500
+shot /tmp/live_joint_face_point.png
+click panelOk
+wait 600

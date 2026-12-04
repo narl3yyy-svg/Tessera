@@ -698,6 +698,18 @@ void MainWindow::onEdgeClicked(const QString& body, const TopoDS_Shape& edge) {
     const TopoDS_Shape shape = viewport_->bodyShape(body);
     try {
       QString spec;
+      // Ctrl held over a face: the joint snaps to the point of that face
+      // nearest the click (a corner, the middle of an edge, a round edge's
+      // centre) instead of the face's own centre.
+      if (edge.ShapeType() == TopAbs_FACE && (QGuiApplication::keyboardModifiers() & Qt::ControlModifier)) {
+        if (const auto at = viewport_->pointAt(viewport_->lastPressPos())) {
+          const gp_Pnt p = doc::nearestFaceSnapPoint(edge, *at);
+          active_->pickJointOrigin(body + QStringLiteral("|faceat|%1,%2,%3;").arg(p.X(), 0, 'g', 12).arg(p.Y(), 0, 'g', 12).arg(p.Z(), 0, 'g', 12) +
+                                   QString::fromStdString(kernel::faceReference(shape, edge)));
+          statusBar()->showMessage(tr("Joint origin snapped to a point of the face."), 3000);
+          return;
+        }
+      }
       switch (edge.ShapeType()) {
         case TopAbs_FACE: spec = body + QStringLiteral("|face|") + QString::fromStdString(kernel::faceReference(shape, edge)); break;
         case TopAbs_EDGE: spec = body + QStringLiteral("|edge|") + QString::fromStdString(kernel::edgeReference(shape, edge)); break;

@@ -35,6 +35,7 @@ class QTabWidget;
 class QTreeWidget;
 class QScrollArea;
 class QTreeWidgetItem;
+class QMenu;
 class QFrame;
 class QListWidget;
 class QToolButton;
@@ -107,6 +108,14 @@ public:
 
   QTabWidget* ribbon() const { return ribbon_; }
   QTreeWidget* browser() const { return browser_; }
+  // For tests: the Selection Filters menu, and Copy / Paste New of a component.
+  QMenu* selectionFiltersForTest() { return selectionFilterMenu(this); }
+  bool componentPriority() const { return componentPriority_; }
+  QString pasteNewForTest(const QString& component) {
+    componentClipboard_ = component;
+    return pasteNewComponent();
+  }
+  CommandDialog* activeCommandForTest() const;
   TimelineBar* timeline() const { return timeline_; }
   // V: shows or hides the selected bodies, else the Browser's current item.
   void toggleSelectedVisibility();
@@ -134,6 +143,8 @@ private:
   void refresh();
   void refreshBrowser(const QString& docName);
   // Browser > Named Views: the standard views and the design's own.
+  bool componentPriority_ = false;   // Selection Filters > Components: a click takes the whole component
+  QString componentClipboard_;       // the component copied in the Browser (Paste New)
   bool componentColors_ = false;   // Inspect > Display Component Colors
   QMap<QString, bool> isolated_;
   QString calibratingCanvas_;          // Calibrate: the canvas waiting for clicks
@@ -214,6 +225,9 @@ public:
   void noteToolUsed(const QString& name);
   QString copyBodies(QStringList names);
   QString pasteBodies();
+  QString pasteNewComponent();   // Browser > Paste New: the copied component again, on its own
+  void addActivateRadio(QTreeWidgetItem* item, const QString& component, bool isActive);
+  QMenu* selectionFilterMenu(QWidget* parent);   // Select > Selection Filters: check items
   // A body's physical properties in a window of their own (Browser: right-click, Properties).
   QDialog* showBodyProperties(const QString& body);
   // The feature that last changed a body, selected in the timeline; its id (0: none).

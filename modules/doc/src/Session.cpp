@@ -31,7 +31,14 @@ public:
     def_.feature = false;
   }
   const CommandDef& def() const override { return def_; }
-  std::string validate(const Inputs& in, CommandContext& ctx) const override { return base_.validate(in, ctx); }
+  std::string validate(const Inputs& in, CommandContext& ctx) const override {
+    std::string err = base_.validate(in, ctx);
+    // A body this feature consumed (a Combine's tool) is gone from the design
+    // as it stands now; the replay checks it where the feature runs, and
+    // apply() reports what it finds.
+    if (err.find("does not exist") != std::string::npos) return {};
+    return err;
+  }
   void apply(const Inputs& in, CommandContext& ctx) const override {
     auto& doc = dynamic_cast<Document&>(ctx);
     doc.setFeatureInputs(featureId_, in);

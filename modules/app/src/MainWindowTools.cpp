@@ -203,6 +203,13 @@ void MainWindow::buildUiCommands() {
                                                             : tr("Select Through off: boxes take only what can be seen."),
                                  4000);
       });
+  add("Select", "ui.selectionFilters", "Selection Filters", "select",
+      "What a click may pick, as check items: bodies, faces, edges, vertices; Components takes a whole component.", "",
+      [this] {
+        QMenu* m = selectionFilterMenu(this);
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        m->popup(QCursor::pos());
+      });
   add("Select", "ui.filterDefault", "No Selection Priority", "face", "The default: a click picks the face or edge under the cursor.", "",
       [this] { setSelectionFilter({TopAbs_FACE, TopAbs_EDGE}); });
   add("Select", "ui.filterBodies", "Select Body Priority", "body", "A click picks whole bodies.", "",
@@ -2088,10 +2095,65 @@ ParametersDialog* MainWindow::showParameters() {
   return parameters_;
 }
 
+// Selection Filters: check items for what a click picks. Faces, Edges and
+// Vertices can be combined; with none of them a click takes whole bodies
+// (Bodies), and with Components the rest of the body's component too.
+QMenu* MainWindow::selectionFilterMenu(QWidget* parent) {
+  auto* m = new QMenu(parent);
+  m->setObjectName(QStringLiteral("selectionFilters"));
+  const auto now = viewport_->selectionFilter();
+  auto has = [&](TopAbs_ShapeEnum t) { return std::find(now.begin(), now.end(), t) != now.end(); };
+  QAction* all = m->addAction(tr("Select All"), this, [this] {
+    componentPriority_ = false;
+    setSelectionFilter({TopAbs_FACE, TopAbs_EDGE});
+  });
+  all->setObjectName(QStringLiteral("filter.all"));
+  all->setToolTip(tr("Back to the default: faces and edges."));
+  m->addSeparator();
+  auto check = [&](const char* name, const QString& text, bool on, std::function<void(bool)> run) {
+    QAction* a = m->addAction(text);
+    a->setObjectName(QString::fromLatin1(name));
+    a->setCheckable(true);
+    a->setChecked(on);
+    connect(a, &QAction::toggled, this, std::move(run));
+    return a;
+  };
+  auto toggle = [this](TopAbs_ShapeEnum t) {
+    return [this, t](bool on) {
+      auto types = viewport_->selectionFilter();
+      std::erase(types, t);
+      if (on) types.push_back(t);
+      // Kept in one order, whatever the order of the clicks.
+      std::sort(types.begin(), types.end(), [](TopAbs_ShapeEnum a, TopAbs_ShapeEnum b) { return a < b; });
+      setSelectionFilter(types);
+    };
+  };
+  check("filter.bodies", tr("Bodies"), now.empty(), [this](bool on) {
+    if (on) setSelectionFilter({});
+    else setSelectionFilter({TopAbs_FACE, TopAbs_EDGE});
+  });
+  check("filter.faces", tr("Body Faces"), has(TopAbs_FACE), toggle(TopAbs_FACE));
+  check("filter.edges", tr("Body Edges"), has(TopAbs_EDGE), toggle(TopAbs_EDGE));
+  check("filter.vertices", tr("Body Vertices"), has(TopAbs_VERTEX), toggle(TopAbs_VERTEX));
+  m->addSeparator();
+  check("filter.components", tr("Components"), componentPriority_, [this](bool on) {
+    componentPriority_ = on;
+    if (on && !viewport_->selectionFilter().empty()) setSelectionFilter({});   // components are picked by their bodies
+    statusBar()->showMessage(on ? tr("Selection: a click takes the whole component.")
+                                : tr("Selection: a click takes one body."), 3000);
+  });
+  return m;
+}
+
 void MainWindow::setSelectionFilter(const std::vector<TopAbs_ShapeEnum>& types) {
   viewport_->setSelectionFilter(types);
+  QStringList names;
+  for (TopAbs_ShapeEnum t : types)
+    names << (t == TopAbs_FACE ? tr("faces") : t == TopAbs_EDGE ? tr("edges") : tr("vertices"));
+  const bool plain = types == std::vector<TopAbs_ShapeEnum>{TopAbs_FACE, TopAbs_EDGE};
   const QString what = types.empty()            ? tr("Body priority")
-                        : types.size() > 1         ? tr("No priority (faces and edges)")
+                        : plain                    ? tr("No priority (faces and edges)")
+                        : types.size() > 1         ? names.join(tr(", "))
                         : types[0] == TopAbs_FACE  ? tr("Face priority")
                         : types[0] == TopAbs_EDGE  ? tr("Edge priority")
                                                    : tr("Vertex priority");

@@ -1,0 +1,17 @@
+# Live: click Body1 in the Browser, Shift-click Body3: the range (all three
+# bodies) is selected in the canvas too; Create Selection Set keeps them.
+waitfor tsr.primitive.box
+wait 600
+bclick Body1
+wait 400
+hold shift
+bclick Body3
+release shift
+wait 500
+shot /tmp/live_browser_range.png
+key s
+waitfor toolboxSearch
+type Create Selection Set
+wait 700
+key Return
+wait 700

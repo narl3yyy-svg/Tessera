@@ -34,6 +34,8 @@
 
 #include <QActionGroup>
 #include <QCursor>
+#include <QHeaderView>
+#include <QRadioButton>
 #include <QSettings>
 #include <QClipboard>
 #include <QFormLayout>
@@ -92,6 +94,7 @@ constexpr int kOriginRole = Qt::UserRole + 8;   // an origin plane: its spec ("X
 constexpr int kSketchLockedRole = Qt::UserRole + 9;   // a fully defined sketch
 constexpr int kViewRole = Qt::UserRole + 11;          // a named view: its name ("TOP" ... or the design's)
 constexpr int kViewsFolderRole = Qt::UserRole + 12;   // the Named Views folder
+constexpr int kComponentsFolderRole = Qt::UserRole + 40;   // the Components folder
 constexpr int kComponentRole = Qt::UserRole + 15;     // a component in the Browser: its name
 constexpr int kCanvasRole = Qt::UserRole + 16;        // a canvas in the Browser: its name
 constexpr int kSelectionSetRole = Qt::UserRole + 17;  // a selection set in the Browser: its name
@@ -130,6 +133,14 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
   browser_ = new QTreeWidget;
   browser_->setObjectName(QStringLiteral("browser"));
   browser_->setHeaderHidden(true);
+  // Shift-click takes a range, Ctrl-click adds one, as in the familiar Browser.
+  browser_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  // A narrow second column: the radio button that activates a component.
+  browser_->setColumnCount(2);
+  browser_->header()->setStretchLastSection(false);
+  browser_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+  browser_->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+  browser_->header()->resizeSection(1, 24);
   browser_->setAccessibleName(tr("Browser"));
   // Renaming in place, as in the familiar Browser: click a selected name again, or F2.
   browser_->setEditTriggers(QAbstractItemView::SelectedClicked | QAbstractItemView::EditKeyPressed);
@@ -218,8 +229,14 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
       return;
     }
     // A body: selected in the canvas too, as in the familiar Browser.
-    if (const QString body = item->data(0, kBodyRole).toString(); !body.isEmpty() && !active_ && !editor_)
-      viewport_->selectBodies({body});
+    if (const QString body = item->data(0, kBodyRole).toString(); !body.isEmpty() && !active_ && !editor_) {
+      // Every body selected in the Browser (a Shift-click range, Ctrl-clicks).
+      QStringList bodies{body};
+      for (QTreeWidgetItem* s : browser_->selectedItems())
+        if (const QString b = s->data(0, kBodyRole).toString(); !b.isEmpty() && !bodies.contains(b)) bodies << b;
+      viewport_->selectBodies(bodies);
+      if (bodies.size() > 1) statusBar()->showMessage(tr("%n body(ies) selected.", nullptr, static_cast<int>(bodies.size())), 3000);
+    }
   });
   connect(browser_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
     // A component: activated (the design's name: back to the design), as in the familiar Browser.
@@ -559,6 +576,19 @@ MainWindow::MainWindow(doc::Session& session, api::PythonHost& python, QWidget* 
     }
     QStringList sel = viewport_->selectedBodies();
     sel.removeDuplicates();
+    // Selection Filters > Components: a body brings the rest of its component.
+    if (componentPriority_ && !active_ && !editor_ && !sel.isEmpty() && viewport_->selectionFilter().empty()) {
+      QStringList all = sel;
+      for (const QString& b : sel)
+        if (const auto c = session_.document().componentOfBody(b.toStdString()))
+          if (const auto comp = session_.document().component(*c))
+            for (const auto& o : comp->bodies)
+              if (!all.contains(qs(o))) all << qs(o);
+      if (all.size() != sel.size()) {
+        viewport_->selectBodies(all);   // comes back here with the whole component
+        return;
+      }
+    }
     updateSelectionReadout();
     if (sel.isEmpty()) {
       statusBar()->clearMessage();
@@ -909,6 +939,7 @@ void MainWindow::buildRibbon() {
                                      e.id != QLatin1String("ui.windowSelect") && e.id != QLatin1String("ui.freeformSelect") &&
                                      e.id != QLatin1String("ui.paintSelect") &&
                                      e.id != QLatin1String("ui.selectThrough") &&
+                                     e.id != QLatin1String("ui.selectionFilters") &&
                                      e.id != QLatin1String("ui.createSelectionSet");
                             });
   {
@@ -1472,6 +1503,47 @@ QString MainWindow::copyBodies(QStringList names) {
   statusBar()->showMessage(tr("Copied %n body(ies).", nullptr, static_cast<int>(list.size())), 3000);
   return {};
 }
+
+// The radio button beside a component (or the design's name) in the Browser:
+// a click makes it the active one, as in the familiar Browser.
+void MainWindow::addActivateRadio(QTreeWidgetItem* item, const QString& component, bool isActive) {
+  auto* radio = new QRadioButton;
+  radio->setObjectName(QStringLiteral("browserRadio_") + (component.isEmpty() ? QStringLiteral("root") : component));
+  radio->setAutoExclusive(false);
+  radio->setChecked(isActive);
+  radio->setFocusPolicy(Qt::NoFocus);
+  radio->setToolTip(component.isEmpty() ? tr("Activate the design: new bodies go to the design itself.")
+                                        : tr("Activate %1: new bodies go into it.").arg(component));
+  connect(radio, &QRadioButton::clicked, this, [this, component, radio, isActive] {
+    radio->setChecked(isActive);   // it shows the design's state, which the click below changes
+    if (active_ || editor_) {
+      statusBar()->showMessage(tr("Finish the current command first."), 4000);
+      return;
+    }
+    // Later: activating rebuilds the Browser, and this button with it.
+    QTimer::singleShot(0, this, [this, component] {
+      if (auto err = session_.activateComponent(component.toStdString()); !err.empty()) statusBar()->showMessage(qs(err), 5000);
+      else if (!component.isEmpty()) statusBar()->showMessage(tr("%1 is active: new bodies go into it.").arg(component), 4000);
+    });
+  });
+  browser_->setItemWidget(item, 1, radio);
+}
+
+// Paste New: the copied component's bodies again, in a component of their
+// own, placed with Move/Copy's triad.
+QString MainWindow::pasteNewComponent() {
+  const auto comp = session_.document().component(componentClipboard_.toStdString());
+  if (!comp || comp->bodies.empty()) return tr("Nothing to paste: copy a component first (right-click it, Copy).");
+  auto* dlg = startCommand(QString::fromLatin1(doc::kCmdMove));
+  if (!dlg) return tr("Finish the current command first.");
+  dlg->setInputForTest(QStringLiteral("moveObject"), QStringLiteral("Components"));
+  dlg->setTools(qs(comp->bodies.front()));
+  dlg->setInputForTest(QStringLiteral("copy"), true);
+  statusBar()->showMessage(tr("Place the new component with the triad, then OK."), 4000);
+  return {};
+}
+
+CommandDialog* MainWindow::activeCommandForTest() const { return active_; }
 
 QString MainWindow::pasteBodies() {
   const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
@@ -2197,7 +2269,7 @@ void MainWindow::refresh() {
 void MainWindow::showBrowserMenu(const QPoint& pos) {
   QTreeWidgetItem* it = browser_->itemAt(pos);
   if (!it) return;
-  browser_->setCurrentItem(it);
+  if (!it->isSelected()) browser_->setCurrentItem(it);   // a right-click inside the selection keeps it
   QMenu m(this);
   m.setObjectName(QStringLiteral("browserMenu"));
   QString planeSpec = it->data(0, kOriginRole).toString();
@@ -2278,7 +2350,13 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       else statusBar()->showMessage(tr("%1 saved as %2.").arg(comp, QFileInfo(path).fileName()), 5000);
     });
     saveOut->setObjectName(QStringLiteral("browserSaveComponent"));
-    QAction* g = m.addAction(grounded ? tr("Unground") : tr("Ground"), this, [this, comp, grounded] {
+    // Copy, then Paste New: an independent copy in a component of its own.
+    QAction* copyComp = m.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), tr("Copy"), this, [this, comp] {
+      componentClipboard_ = comp;
+      statusBar()->showMessage(tr("%1 copied: Paste New makes an independent copy.").arg(comp), 4000);
+    });
+    copyComp->setObjectName(QStringLiteral("browserCopyComponent"));
+    QAction* g = m.addAction(grounded ? tr("Unground from Parent") : tr("Ground to Parent"), this, [this, comp, grounded] {
       if (auto err = session_.setGrounded(comp.toStdString(), !grounded); !err.empty())
         statusBar()->showMessage(qs(err), 5000);
     });
@@ -2322,6 +2400,15 @@ void MainWindow::showBrowserMenu(const QPoint& pos) {
       }
       up->setEnabled(!active_ && !editor_);
     }
+  }
+  // Paste New: on the design, the Components folder or any component, once one is copied.
+  if (!componentClipboard_.isEmpty() && session_.document().component(componentClipboard_.toStdString()) &&
+      (!it->parent() || it->data(0, kComponentsFolderRole).toBool() || !it->data(0, kComponentRole).toString().isEmpty())) {
+    QAction* paste = m.addAction(QIcon::fromTheme(QStringLiteral("edit-paste")), tr("Paste New"), this, [this] {
+      if (auto err = pasteNewComponent(); !err.isEmpty()) statusBar()->showMessage(err, 5000);
+    });
+    paste->setObjectName(QStringLiteral("browserPasteNew"));
+    paste->setEnabled(!active_ && !editor_);
   }
   if (it->data(0, kViewsFolderRole).toBool() && !active_) {
     QAction* a = m.addAction(icon(QStringLiteral("look-at")), tr("New Named View"));
@@ -2772,6 +2859,8 @@ void MainWindow::refreshBrowser(const QString& docName) {
   if (!comps.empty()) {
     auto* folder = new QTreeWidgetItem(root, {tr("Components (%1)").arg(comps.size())});
     folder->setIcon(0, icon(QStringLiteral("component")));
+    folder->setData(0, kComponentsFolderRole, true);
+    addActivateRadio(root, QString(), d.activeComponent().empty());
     for (const auto& c : comps) {
       const bool grounded = d.isGrounded(c.name);
       const bool isActive = d.activeComponent() == c.name;
@@ -2790,6 +2879,7 @@ void MainWindow::refreshBrowser(const QString& docName) {
       auto* it = new QTreeWidgetItem(folder, {label});
       it->setIcon(0, icon(QStringLiteral("component")));
       it->setData(0, kComponentRole, qs(c.name));
+      addActivateRadio(it, qs(c.name), isActive);
       if (isActive) {
         QFont f = it->font(0);
         f.setBold(true);

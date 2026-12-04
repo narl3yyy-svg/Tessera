@@ -172,6 +172,11 @@ struct JointOriginFrame {
 };
 std::vector<JointOriginFrame> jointOriginFrames(const Document& doc);
 
+// The points of a face a joint snaps to while Ctrl is held over it (corners,
+// edge middles, round edge centres), and the one nearest a point.
+std::vector<gp_Pnt> faceSnapPoints(const TopoDS_Shape& face);
+gp_Pnt nearestFaceSnapPoint(const TopoDS_Shape& face, const gp_Pnt& to);
+
 // Create Form's control grid as a panel's inputs describe it (kept, or made
 // from the sizes), in the plane's axes (cm), row by row; its rows x columns;
 // whether its rows wrap round (a cylinder).

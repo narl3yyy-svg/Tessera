@@ -977,7 +977,7 @@ void CommandDialog::updateSelectionLabels() {
   for (const auto& [id, label] : jointIds_) {
     const QString spec = stringInput(id);
     const QStringList parts = spec.split(QLatin1Char('|'));
-    label->setText(parts.size() < 2 ? tr("Click a face, edge or point") : tr("%1: %2").arg(parts[0], parts[1]));
+    label->setText(parts.size() < 2 ? tr("Click a face, edge or point") : tr("%1: %2").arg(parts[0], parts[1] == QLatin1String("faceat") ? tr("point on face") : parts[1]));
   }
   for (const auto& [id, label] : verticesInputs_) {
     const int n = count(stringInput(id));

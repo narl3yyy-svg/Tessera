@@ -28,6 +28,8 @@
 #include <QAbstractItemView>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QRadioButton>
+#include <memory>
 #include <QSettings>
 #include "Icons.h"
 #include <QImage>
@@ -1605,6 +1607,78 @@ int smoke(tsr::app::MainWindow& w, tsr::doc::Session& s) {
     QApplication::processEvents();
     if (w.viewport()->orbitCentre()) return fail("orbit centre reset");
   }
+  // Browser: Shift-click ranges, the radio button that activates a component,
+  // Copy / Paste New, and the Selection Filters check items.
+  {
+    using tsr::Inputs;
+    const size_t before = s.document().bodies().size();
+    Inputs box{{"length", 1.0}, {"width", 1.0}, {"height", 1.0}, {"x", 30.0}};
+    if (!s.run(tsr::doc::kCmdBox, box).empty()) return fail("radio: box");
+    const std::string body = s.document().bodies().back().name;
+    if (!s.run(tsr::doc::kCmdNewComponent, {{"name", std::string("RadioPart")}, {"bodies", body}}).empty())
+      return fail("radio: component");
+    QApplication::processEvents();
+    if (w.browser()->selectionMode() != QAbstractItemView::ExtendedSelection) return fail("browser range selection");
+    auto* radio = w.browser()->findChild<QRadioButton*>(QStringLiteral("browserRadio_RadioPart"));
+    auto* rootRadio = w.browser()->findChild<QRadioButton*>(QStringLiteral("browserRadio_root"));
+    if (!radio || !rootRadio || radio->isChecked() || !rootRadio->isChecked()) return fail("browser activate radios");
+    radio->click();
+    QApplication::processEvents();
+    QApplication::processEvents();
+    if (s.document().activeComponent() != "RadioPart") return fail("radio activates the component");
+    radio = w.browser()->findChild<QRadioButton*>(QStringLiteral("browserRadio_RadioPart"));
+    rootRadio = w.browser()->findChild<QRadioButton*>(QStringLiteral("browserRadio_root"));
+    if (!radio || !rootRadio || !radio->isChecked() || rootRadio->isChecked()) return fail("radio shows the active component");
+    rootRadio->click();
+    QApplication::processEvents();
+    QApplication::processEvents();
+    if (!s.document().activeComponent().empty()) return fail("root radio activates the design");
+
+    // Paste New: Move/Copy on the component, as a copy, in a component of its own.
+    if (auto err = w.pasteNewForTest(QStringLiteral("RadioPart")); !err.isEmpty()) return fail("paste new starts");
+    auto* dlg = w.activeCommandForTest();
+    if (!dlg || dlg->commandId() != QLatin1String(tsr::doc::kCmdMove) ||
+        dlg->textInput(QStringLiteral("moveObject")) != QLatin1String("Components"))
+      return fail("paste new dialog");
+    dlg->setInputForTest(QStringLiteral("moveType"), QStringLiteral("Translate"));
+    dlg->setInputForTest(QStringLiteral("x"), 5.0);
+    dlg->accept();
+    QApplication::processEvents();
+    if (s.document().bodies().size() != before + 2) return fail("paste new copies the body");
+    const auto copyOwner = s.document().componentOfBody(s.document().bodies().back().name);
+    if (!copyOwner || *copyOwner == "RadioPart") return fail("paste new makes a component of its own");
+
+    // Selection Filters: check items change what a click picks.
+    const auto was = w.viewport()->selectionFilter();
+    auto trigger = [&](const char* name) {
+      std::unique_ptr<QMenu> m(w.selectionFiltersForTest());
+      auto* a = m->findChild<QAction*>(QString::fromLatin1(name));
+      if (!a) return false;
+      a->trigger();
+      return true;
+    };
+    auto checked = [&](const char* name) {
+      std::unique_ptr<QMenu> m(w.selectionFiltersForTest());
+      auto* a = m->findChild<QAction*>(QString::fromLatin1(name));
+      return a && a->isCheckable() && a->isChecked();
+    };
+    if (!trigger("filter.all")) return fail("selection filters menu");
+    using T = std::vector<TopAbs_ShapeEnum>;
+    if (w.viewport()->selectionFilter() != T{TopAbs_FACE, TopAbs_EDGE} || !checked("filter.faces") || !checked("filter.edges") ||
+        checked("filter.vertices") || checked("filter.bodies"))
+      return fail("selection filters: default");
+    trigger("filter.vertices");
+    trigger("filter.faces");
+    if (w.viewport()->selectionFilter() != T{TopAbs_EDGE, TopAbs_VERTEX} || checked("filter.faces") || !checked("filter.vertices"))
+      return fail("selection filters: combined check items");
+    trigger("filter.components");
+    if (!w.componentPriority() || !w.viewport()->selectionFilter().empty() || !checked("filter.bodies") || !checked("filter.components"))
+      return fail("selection filters: components");
+    trigger("filter.all");
+    if (w.componentPriority() || checked("filter.components")) return fail("selection filters: select all");
+    w.viewport()->setSelectionFilter(was);
+  }
+
   // Marking menu: Create Sketch from the ring starts plane picking / sketch.
   s.newDocument();
   {

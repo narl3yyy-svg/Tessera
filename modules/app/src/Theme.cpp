@@ -119,6 +119,9 @@ QPushButton#finishSketch:hover { background: #33804f; }
 QCheckBox, QLabel { color: %TEXT%; }
 QCheckBox::indicator:unchecked { width: 12px; height: 12px; border: 1px solid #8a93a0; border-radius: 2px; background: transparent; }
 QCheckBox::indicator:unchecked:disabled { border: 1px solid #5b6472; }
+QTreeWidget#browser QRadioButton::indicator { width: 10px; height: 10px; border-radius: 6px; }
+QTreeWidget#browser QRadioButton::indicator:unchecked { border: 1px solid #8a93a0; background: transparent; }
+QTreeWidget#browser QRadioButton::indicator:checked { border: 1px solid #8a93a0; background: %HIGHLIGHT%; }
 QDialog[panel="true"] { background: %BASE%; border: 1px solid #4b525e; border-radius: 4px; }
 QLabel#panelTitle { color: %MUTED%; font-weight: bold; padding: 2px 0 6px 0; border-bottom: 1px solid #4b525e; }
 QToolTip { background: #23272d; color: #e6e9ee; border: 1px solid #4b525e; padding: 4px; }

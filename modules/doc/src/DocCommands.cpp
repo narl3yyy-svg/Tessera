@@ -1885,6 +1885,9 @@ public:
         choice("operation", "Operation", {"Join", "Cut", "Intersect"}, "Join merges, Cut subtracts the tools, Intersect keeps the overlap."),
         {.id = "keep", .label = "Keep tools", .tooltip = "Keep the tool bodies instead of consuming them.",
          .type = InputType::Bool, .defaultValue = false},
+        {.id = "newComponent", .label = "New Component",
+         .tooltip = "The result becomes a body in a component of its own; the target body stays as it is.",
+         .type = InputType::Bool, .defaultValue = false},
     };
   }
   const CommandDef& def() const override { return def_; }
@@ -1917,9 +1920,17 @@ public:
         throw CommandError(e.what());
       }
     }
+    // New Component: the result is a new body in a component of its own (the
+    // target is left as it was, as the familiar option does). Stored before
+    // the tools go, so it never takes a consumed tool's name.
+    const bool asComponent = in.count("newComponent") && getBool(in, "newComponent");
+    if (asComponent) {
+      if (!kernel::isValid(result)) throw CommandError("Combine: kernel produced an invalid body");
+      storeAsNewComponent(doc, result);
+    }
     if (!getBool(in, "keep"))
       for (const auto& t : tools) doc.removeBody(t);
-    storeBodies(doc, target, result, false);
+    if (!asComponent) storeBodies(doc, target, result, false);
   }
 
 private:
@@ -5480,6 +5491,36 @@ JointPick jointOrigin(const Document& doc, const std::string& spec, const char* 
         if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
         out.frame = gp_Ax3(p, n, perpendicular(n));
       }
+    } else if (kind == "faceat") {
+      // A snap point of a face (a corner, the middle of an edge, the centre
+      // of a round edge): "x,y,z;<face>". The point nearest the stored one
+      // is found again on every replay, so it follows the face.
+      const auto semi = ref.find(';');
+      if (semi == std::string::npos) throw CommandError(std::string(label) + ": bad face point");
+      double x = 0, y = 0, z = 0;
+      if (std::sscanf(ref.substr(0, semi).c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3)
+        throw CommandError(std::string(label) + ": bad face point");
+      const TopoDS_Face f = TopoDS::Face(kernel::resolveFaces(body->shape, ref.substr(semi + 1)).front());
+      const gp_Pnt at = nearestFaceSnapPoint(f, gp_Pnt(x, y, z));
+      BRepAdaptor_Surface s(f, true);
+      gp_Dir n = gp::DZ();
+      if (s.GetType() == GeomAbs_Plane) {
+        n = s.Plane().Axis().Direction();
+        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      } else if (s.GetType() == GeomAbs_Cylinder) {
+        n = s.Cylinder().Axis().Direction();
+      } else if (s.GetType() == GeomAbs_Cone) {
+        n = s.Cone().Axis().Direction();
+      } else {
+        double u0, u1, v0, v1;
+        BRepTools::UVBounds(f, u0, u1, v0, v1);
+        gp_Pnt p;
+        gp_Vec du, dv;
+        s.D1((u0 + u1) / 2, (v0 + v1) / 2, p, du, dv);
+        n = gp_Dir(du.Crossed(dv));
+        if (f.Orientation() == TopAbs_REVERSED) n.Reverse();
+      }
+      out.frame = gp_Ax3(at, n, perpendicular(n));
     } else if (kind == "edge") {
       BRepAdaptor_Curve c(TopoDS::Edge(kernel::resolveEdges(body->shape, ref).front()));
       if (c.GetType() == GeomAbs_Circle) {
@@ -5632,6 +5673,12 @@ public:
       if (!b) continue;
       try {
         if (kind == "face") in[id] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
+        if (kind == "faceat") {   // "x,y,z;<face>": a snap point of a face (Ctrl held over it)
+          const std::string rest = spec.substr(bar2 + 1);
+          const auto semi = rest.find(';');
+          if (semi != std::string::npos)
+            in[id] = body + "|faceat|" + rest.substr(0, semi + 1) + kernel::completeFaceReferences(b->shape, rest.substr(semi + 1));
+        }
         if (kind == "edge") in[id] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
       } catch (const kernel::KernelError& e) {
         throw CommandError(std::string("Origin: ") + e.what());
@@ -5699,6 +5746,12 @@ public:
       if (!b) continue;
       try {
         if (kind == "face") in[id] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
+        if (kind == "faceat") {   // "x,y,z;<face>": a snap point of a face (Ctrl held over it)
+          const std::string rest = spec.substr(bar2 + 1);
+          const auto semi = rest.find(';');
+          if (semi != std::string::npos)
+            in[id] = body + "|faceat|" + rest.substr(0, semi + 1) + kernel::completeFaceReferences(b->shape, rest.substr(semi + 1));
+        }
         if (kind == "edge") in[id] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
       } catch (const kernel::KernelError& e) {
         throw CommandError(std::string(id == std::string("from") ? "From: " : "To: ") + e.what());
@@ -5825,6 +5878,12 @@ public:
       if (!b) continue;
       try {
         if (kind == "face") in[id] = body + "|face|" + kernel::completeFaceReferences(b->shape, spec.substr(bar2 + 1));
+        if (kind == "faceat") {   // "x,y,z;<face>": a snap point of a face (Ctrl held over it)
+          const std::string rest = spec.substr(bar2 + 1);
+          const auto semi = rest.find(';');
+          if (semi != std::string::npos)
+            in[id] = body + "|faceat|" + rest.substr(0, semi + 1) + kernel::completeFaceReferences(b->shape, rest.substr(semi + 1));
+        }
         if (kind == "edge") in[id] = body + "|edge|" + kernel::completeEdgeReferences(b->shape, spec.substr(bar2 + 1));
       } catch (const kernel::KernelError& e) {
         throw CommandError(std::string(id == std::string("origin1") ? "Component 1: " : "Component 2: ") + e.what());
@@ -7871,6 +7930,33 @@ void Align::apply(const Inputs& in, CommandContext& ctx) const {
     }
   }
   if (in.count("object") && getString(in, "object") == "Components") groupCopies(doc, copies);
+}
+
+// The points of a face a joint snaps to while Ctrl is held over it: its
+// corners, the middle of each edge and the centre of each round edge.
+std::vector<gp_Pnt> faceSnapPoints(const TopoDS_Shape& face) {
+  std::vector<gp_Pnt> out;
+  for (TopExp_Explorer ex(face, TopAbs_VERTEX); ex.More(); ex.Next())
+    out.push_back(BRep_Tool::Pnt(TopoDS::Vertex(ex.Current())));
+  for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+    BRepAdaptor_Curve c(TopoDS::Edge(ex.Current()));
+    if (c.GetType() == GeomAbs_Circle || c.GetType() == GeomAbs_Ellipse)
+      out.push_back(c.GetType() == GeomAbs_Circle ? c.Circle().Location() : c.Ellipse().Location());
+    const bool closed = c.IsClosed();
+    if (!closed) out.push_back(c.Value((c.FirstParameter() + c.LastParameter()) / 2));
+  }
+  return out;
+}
+
+gp_Pnt nearestFaceSnapPoint(const TopoDS_Shape& face, const gp_Pnt& to) {
+  gp_Pnt best = to;
+  double bestD = std::numeric_limits<double>::max();
+  for (const gp_Pnt& p : faceSnapPoints(face))
+    if (const double d = p.SquareDistance(to); d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  return best;
 }
 
 std::vector<JointOriginFrame> jointOriginFrames(const Document& doc) {
